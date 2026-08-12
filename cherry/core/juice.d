@@ -3674,15 +3674,13 @@ string juiceToD(string juice, string fileName)
 }
 
 /*
- * The spelling of a value as a D string literal: quoted, with everything that
- * needs escaping escaped.
+ * A value as a D string literal: quoted, with everything that needs escaping
+ * escaped.
  *
- * The lexer hands a string's *content*, fully unescaped, and the translator
- * needs to write that content back into generated code twice removed -- as a
- * template argument that is itself a string.  One canonical escaper applied
- * once per remove keeps both trips honest; reusing the source spelling would
- * not, because a wysiwyg string's backslashes mean nothing in the source and
- * everything in a double-quoted literal.
+ * Applied once per remove, and the translator needs two of them: a string
+ * value becomes a literal, and that literal becomes the text of a template
+ * argument which is itself a literal.  Both trips are the same operation, so
+ * they are the same function.
  */
 private string dStringLiteral(string value) pure
 {
@@ -3795,10 +3793,22 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
                             p.value.type == ValueToken.Type.floatLiteral ||
                             p.value.type == ValueToken.Type.stringLiteral)
                         {
-                            // What travels is a D expression for the value -- a
-                            // number keeps its lexeme, base and all, and a
-                            // string is respelled from its content by the
-                            // escaper above.
+                            // What travels is a D expression for the value.  A
+                            // number keeps its lexeme, base and all.
+                            //
+                            // A string is respelled from its *content* rather
+                            // than passed on as it was written, although
+                            // `text` does hand back the source spelling,
+                            // delimiters and escapes and all -- and although
+                            // every string form the lexer takes is, today,
+                            // also a D form meaning the same thing, so copying
+                            // it would work.  Going through the content is
+                            // what keeps that from being load-bearing: JUICE
+                            // owns its own escape set and its own table of
+                            // named entities, and either may grow something D
+                            // does not have.  Decoding once here and spelling
+                            // it in D leaves the generated code independent of
+                            // how the markup wrote it.
                             immutable expr = p.value.type == ValueToken.Type.stringLiteral
                                 ? dStringLiteral(p.value.get!string)
                                 : p.value.text;
@@ -4054,4 +4064,38 @@ unittest
     // A plain name is untouched by any of this.
     static assert(juiceToD(`{ width: 800 }`, "t.juice")
         .canFind(`width = juiceLiteral!(typeof(width), "800");`));
+}
+
+unittest
+{
+    // What a string carries is its content, however the markup spelled it.
+    //
+    // The lexer keeps both -- `text` is the source spelling, escapes and
+    // delimiters included, and `get!string` is what it decodes to -- and the
+    // translator goes through the decoded one, so an escape means here what it
+    // meant there and not what D would make of the same characters.
+    static class Bucket
+    {
+        string title;
+    }
+
+    auto escaped = new Bucket;
+    with (escaped) { mixin(juiceToD(`{ title: "a\nb" }`, "t.juice")); }
+    assert(escaped.title == "a\nb", "an escape decoded once, not twice and not never");
+    assert(escaped.title.length == 3);
+
+    auto wysiwyg = new Bucket;
+    with (wysiwyg) { mixin(juiceToD("{ title: `a\\nb` }", "t.juice")); }
+    assert(wysiwyg.title == `a\nb`, "and a wysiwyg string keeps its backslash");
+    assert(wysiwyg.title.length == 4);
+
+    // A quote inside a string survives being written back out as a literal
+    // inside a literal -- the two removes the escaper is applied across.
+    auto quoted = new Bucket;
+    with (quoted) { mixin(juiceToD(`{ title: "say \"hi\"" }`, "t.juice")); }
+    assert(quoted.title == `say "hi"`);
+
+    auto unicode = new Bucket;
+    with (unicode) { mixin(juiceToD(`{ title: "вишня" }`, "t.juice")); }
+    assert(unicode.title == "вишня");
 }
