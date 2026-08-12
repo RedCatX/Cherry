@@ -786,6 +786,37 @@ final class PropertyRegistry
         return _instance;
 	}
 
+   /**
+    * The property a type registered under a name, or null if it registered
+    * none by that name.
+    *
+    * Costs one hash probe: the index it reads is the one registration already
+    * builds to refuse duplicates, so nothing new is stored to answer this.
+    *
+    * **Exactly the type that registered it**, with no walk up the base
+    * classes.  Every caller that looks a property up by name has the owner
+    * written down beside it -- markup says `Grid.row`, naming both halves --
+    * and resolving a name against ancestors would let `Button.width` quietly
+    * answer with Element's, hiding a misspelling instead of reporting it.
+    *
+    * Attached properties are found the same way as any other; they are
+    * registered by their owner like the rest.  The caller writes the value
+    * with setValue, which is the whole of what an attached property is.
+    */
+    immutable(Property) find(immutable(RttiClassType) ownerType, string name) const
+    in {
+        assert(ownerType !is null);
+    }
+    do {
+        synchronized ( PropertyRegistry.classinfo )
+        {
+            if (auto id = (ownerType.name ~ '.' ~ name) in _propertyByName)
+                return _properties[*id].property;
+
+            return null;
+        }
+    }
+
 protected:
    /*
     * Under the same lock as setFlag.  What is left here -- isPotentiallyInherited
