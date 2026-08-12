@@ -1,5 +1,37 @@
 module cherry.core.juice;
 
+/*
+ * JUICE is markup that becomes D at compile time, and that one fact settles
+ * most of what follows.  A file is read with `import`, parsed here, and turned
+ * into statements that a string mixin drops into the method that asked for
+ * them -- so a window built from markup is a window built by ordinary D, with
+ * nothing left to load and nothing to fail at startup.
+ *
+ * **Values are converted by the type they land on.** A property is assigned in
+ * the generated code, so its type is right there for the compiler to name, and
+ * juiceLiteral turns the lexeme into a value of it: a string reaches the type's
+ * own `static T fromJuice(string)`, an enum reaches its member, a number
+ * reaches a declared constructor, and anything that already fits passes
+ * through.  This is where WPF puts TypeConverter, and the difference is when it
+ * runs: a malformed thickness or colour is a build error pointing -- through
+ * the `#line` this emits -- at the line of the juice file that wrote it, not an
+ * exception when the window opens.  The exception is a converter that has to
+ * build a class: brushes bind to a dispatcher and cannot be made at compile
+ * time, so those report when the generated code runs.
+ *
+ * **A dotted name is an attached property**, and it is written through the
+ * property registry into setValue -- `Grid.row: 1` finds what Grid registered
+ * under `row` and sets it.  Not through Grid's own setRow: that helper is a
+ * wrapper over the same call, and reaching for it would teach this module a
+ * naming convention for methods when the mechanism underneath takes a property
+ * and a value.  Nothing here knows any control exists.
+ *
+ * Both of those rest on one rule kept elsewhere: **a property is registered
+ * under exactly the name of its accessor**.  That is what lets the markup name
+ * be the D name for an ordinary property, and the registry key for an attached
+ * one; see Property.name.
+ */
+
 import std.algorithm;
 import std.exception;
 import std.range;

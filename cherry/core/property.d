@@ -583,8 +583,13 @@ final immutable class Property
     * is the name of the accessor, and a registry that spelled it otherwise
     * would be describing a property nobody can write.
     *
-    * Nothing looks a property up by this -- it is for diagnostics, and for
-    * anything above that wants to say which property it means.
+    * Markup looks a property up by this, which is the second reason the two
+    * names have to agree: `Grid.row: 1` in a juice file finds what Grid
+    * registered under `row`, and would find nothing if the registry spelled it
+    * `Row` while the accessor spelled it `row`.  See PropertyRegistry.find and
+    * the banner in juice.d.  Nothing else looks anything up by it -- elsewhere
+    * it is for diagnostics, and for anything above that wants to say which
+    * property it means.
     */
     @property string name() pure const nothrow
     {
