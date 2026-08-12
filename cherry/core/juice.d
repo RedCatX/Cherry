@@ -3453,6 +3453,84 @@ unittest
 }
 
 /**
+ * A juice literal, restored as a value of the type the property wants -- the
+ * type converter of this markup.
+ *
+ * The translator cannot convert anything itself: it is a string-to-string
+ * function and the types of properties do not exist yet when it runs.  So it
+ * emits `margin = juiceLiteral!(typeof(margin), "10,5");` and leaves both
+ * halves to the D compiler, which is compiling the generated code inside the
+ * object it configures -- `typeof` names the property's own type there, and
+ * this template turns the lexeme into a value of it.  WPF resolves the same
+ * question with TypeConverter objects consulted while XAML loads; here the
+ * markup compiles, so its conversions resolve while it compiles, and a bad
+ * value breaks the build pointing -- through `#line` -- at the juice file.
+ *
+ * The lexeme arrives exactly as it stood in the markup, quotes included, and
+ * is restored to what it spells in D by mixing it back in.  From there, in
+ * order:
+ *
+ * $(NUMBERED_LIST
+ *   * what the lexeme already is converts implicitly -- a number to a number,
+ *     a string to a string property -- and passes through untouched;
+ *   * a string against an enum names one of its members: `"horizontal"`;
+ *   * a string against a type with `static T fromJuice(string)` is handed to
+ *     it.  **For a value type the call is forced to compile time**, so a
+ *     malformed literal is a build error on the markup line; a class cannot be
+ *     built at compile time -- a brush binds to its thread's dispatcher -- so
+ *     the reference path constructs when the generated code runs, and pays for
+ *     it by reporting garbage only then;
+ *   * a number against a type with a **declared** constructor taking it is
+ *     built with that constructor: `height: 100` on a row is GridLength(100).
+ *     Declared, because D gives every plain struct a field-by-field literal,
+ *     and `Color(0.5)` through that would be a "colour" with one red field
+ *     rather than a conversion anybody asked for;
+ *   * anything else refuses to compile, naming the type and the way in.
+ * )
+ *
+ * `fromJuice` on the type itself, rather than a registry of converters,
+ * because a registry is for looking things up at run time and nothing here
+ * runs: the target type is written out in the generated code, so the method
+ * is found the way any method is.  A future runtime loader wraps the same
+ * methods into the registry it will need; nothing about them would change.
+ */
+template juiceLiteral(T, string lexeme)
+{
+    // The lexeme as the typed value it spells in D.
+    private enum raw = mixin(lexeme);
+    private alias R = typeof(raw);
+
+    static if (is(R : T))
+    {
+        enum T juiceLiteral = raw;
+    }
+    else static if (is(T == enum) && is(R == string))
+    {
+        import std.conv : to;
+        enum T juiceLiteral = to!T(raw);
+    }
+    else static if (is(R == string) && is(typeof(T.fromJuice(raw)) == T))
+    {
+        static if (is(T == class) || is(T == interface))
+            @property T juiceLiteral() { return T.fromJuice(raw); }
+        else
+            enum T juiceLiteral = T.fromJuice(raw);
+    }
+    else static if (!is(R == string) && __traits(hasMember, T, "__ctor")
+                    && is(typeof(T(raw)) == T))
+    {
+        enum T juiceLiteral = T(raw);
+    }
+    else
+    {
+        static assert(false,
+            "No way to make a " ~ T.stringof ~ " of the juice value " ~ lexeme
+            ~ ".  A type takes conversions by declaring static "
+            ~ T.stringof ~ " fromJuice(string), or a constructor from a number.");
+    }
+}
+
+/**
  * The D source that builds the components described by a juice file.
  *
  * Used as `mixin(LoadComponents!("mainwin.juice"));` -- a string mixin, not a
@@ -3554,4 +3632,107 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
     }
 
     return result;
+}
+version (unittest)
+{
+   /*
+    * The mechanism is tested on fixtures of its own rather than on the
+    * framework's types, so that core keeps proving it without importing a
+    * single module above itself.  Each fixture is the smallest thing one
+    * branch of the dispatch needs.
+    */
+
+    /// A value type with a converter and a declared constructor.
+    private struct Span
+    {
+        float amount = 0;
+
+        this(float amount) pure nothrow @nogc
+        {
+            this.amount = amount;
+        }
+
+        static Span fromJuice(string s)
+        {
+            import std.conv : to;
+            return Span(to!float(s));
+        }
+    }
+
+    // Fields and no declared constructor: what the field-literal trap looks
+    // like.  D would happily build one from a number field by field, and the
+    // dispatch must not.
+    private struct Bare
+    {
+        float first = 0;
+        float second = 0;
+    }
+
+    /// A reference type with a converter -- the path that cannot run at
+    /// compile time.
+    private class Ink
+    {
+        string spec;
+
+        this(string spec)
+        {
+            this.spec = spec;
+        }
+
+        static Ink fromJuice(string s)
+        {
+            return new Ink(s);
+        }
+    }
+
+    private enum Lean { left, right }
+}
+
+unittest
+{
+    // What already fits passes through untouched, which is what keeps every
+    // juice file written before conversion meaning exactly what it meant.
+    static assert(juiceLiteral!(string, `"hello"`) == "hello");
+    static assert(juiceLiteral!(int, `42`) == 42);
+    static assert(juiceLiteral!(float, `800`) == 800.0f, "an int literal fits a float property");
+    static assert(juiceLiteral!(float, `12.5`) == 12.5f);
+    static assert(juiceLiteral!(int, `0x1F`) == 31, "the lexeme keeps its base");
+}
+
+unittest
+{
+    // A string against an enum names a member, at compile time.
+    static assert(juiceLiteral!(Lean, `"right"`) == Lean.right);
+    static assert(!__traits(compiles, juiceLiteral!(Lean, `"sideways"`)),
+                  "a name the enum does not have is a build error");
+}
+
+unittest
+{
+    // A value type converts at compile time -- the assertion itself is proof,
+    // and so is the garbage case being a compile error rather than a throw.
+    static assert(juiceLiteral!(Span, `"2.5"`).amount == 2.5f);
+    static assert(!__traits(compiles, juiceLiteral!(Span, `"banana"`)));
+
+    // A number reaches the declared constructor.
+    static assert(juiceLiteral!(Span, `7`).amount == 7);
+
+    // But never the field-by-field literal D declares on its own: without
+    // this refusal a number against Bare would fill `first` and call it a
+    // conversion.
+    static assert(!__traits(compiles, juiceLiteral!(Bare, `7`)));
+
+    // No converter, no conversion.
+    static assert(!__traits(compiles, juiceLiteral!(Bare, `"1,2"`)));
+    static assert(!__traits(compiles, juiceLiteral!(int, `"42"`)),
+                  "a quoted number is a string, and int declares no converter");
+}
+
+unittest
+{
+    // The reference path constructs when the code runs -- the one branch that
+    // cannot fold, because a class is built with new.
+    auto ink = juiceLiteral!(Ink, `"#abc"`);
+    assert(ink.spec == "#abc");
+    assert(juiceLiteral!(Ink, `"#abc"`) !is ink, "made per read, not memoised");
 }
