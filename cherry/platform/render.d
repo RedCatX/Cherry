@@ -85,6 +85,50 @@ struct Thickness
     }
 
    /**
+    * The markup spelling: one, two or four numbers separated by commas, with
+    * room around them allowed -- `"10"`, `"10, 5"`, `"1,2,3,4"`.
+    *
+    * The three forms are exactly the three constructors, meaning exactly what
+    * they mean there; WPF reads the same three.  Anything else -- three
+    * numbers, an empty side, a word -- throws, and on the markup path that is
+    * a build error on the juice line, because the conversion runs at compile
+    * time.  See juiceLiteral in cherry.core.juice for the machinery.
+    *
+    * Written with an index loop rather than a splitter on purpose: this runs
+    * under CTFE, where the simplest code is the code that works.
+    */
+    static Thickness fromJuice(string s) pure
+    {
+        import std.conv : to;
+        import std.string : strip;
+
+        float[4] parts;
+        size_t count;
+        size_t start;
+
+        foreach (i; 0 .. s.length + 1)
+        {
+            if (i < s.length && s[i] != ',')
+                continue;
+
+            if (count == parts.length)
+                throw new Exception("A thickness takes at most four numbers: " ~ s);
+
+            parts[count++] = to!float(strip(s[start .. i]));
+            start = i + 1;
+        }
+
+        switch (count)
+        {
+            case 1:  return Thickness(parts[0]);
+            case 2:  return Thickness(parts[0], parts[1]);
+            case 4:  return Thickness(parts[0], parts[1], parts[2], parts[3]);
+            default: throw new Exception(
+                "A thickness is one, two or four numbers, not " ~ s);
+        }
+    }
+
+   /**
     * The width an element gives away to its margin, and the height.
     *
     * The sizing pass asks for these two and never for the four sides: what it
@@ -110,6 +154,29 @@ unittest
 
     assert(Thickness.init == Thickness(0),
            "nothing around it, which is what an element has until told otherwise");
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+
+    // The three spellings mean what the three constructors mean.
+    assert(Thickness.fromJuice("10") == Thickness(10));
+    assert(Thickness.fromJuice("10, 5") == Thickness(10, 5));
+    assert(Thickness.fromJuice("1,2,3,4") == Thickness(1, 2, 3, 4));
+    assert(Thickness.fromJuice(" 2.5 , 0.5 ") == Thickness(2.5f, 0.5f),
+           "room around a number is not part of it");
+
+    // At compile time too, which is where the markup path runs it.
+    enum folded = Thickness.fromJuice("1,2,3,4");
+    static assert(folded == Thickness(1, 2, 3, 4));
+
+    // What is not a thickness.
+    assertThrown(Thickness.fromJuice("1,2,3"));
+    assertThrown(Thickness.fromJuice("1,2,3,4,5"));
+    assertThrown(Thickness.fromJuice("wide"));
+    assertThrown(Thickness.fromJuice("1,,2"));
+    assertThrown(Thickness.fromJuice(""));
 }
 
 /// An axis-aligned rectangle: origin plus size.
