@@ -82,6 +82,40 @@ struct GridLength
         return result;
     }
 
+   /**
+    * The markup spelling: `"auto"`, `"*"`, `"2.5*"` or `"100"` -- the four
+    * XAML forms, meaning autoSize, star(1), star(2.5) and pixels.
+    *
+    * Lowercase `auto`, because JUICE is written in the case of the D it
+    * becomes -- its property names are accessor names -- and `auto` here is
+    * the keyword's own spelling.  A plain number needs no quotes in markup at
+    * all: `height: 100` reaches the constructor by itself, and the quoted form
+    * exists so the one property can also say the other three things.
+    *
+    * Anything else throws, and on the markup path that is a build error on
+    * the juice line, because the conversion runs at compile time.  What the
+    * number may be is not judged here: fromJuice parses, and the property it
+    * lands on validates, the same division of labour every setter follows.
+    */
+    static GridLength fromJuice(string s) pure
+    {
+        import std.conv : to;
+        import std.string : strip;
+
+        immutable spelling = strip(s);
+
+        if (spelling == "auto")
+            return autoSize();
+
+        if (spelling == "*")
+            return star();
+
+        if (spelling.length && spelling[$ - 1] == '*')
+            return star(to!float(strip(spelling[0 .. $ - 1])));
+
+        return GridLength(to!float(spelling));
+    }
+
     @property float value() pure const nothrow @nogc
     {
         return _value;
@@ -1935,4 +1969,45 @@ unittest
     assert(grid.desiredSize.width == 0, "a size is not negative, however hard it is pulled");
     assert(first.arrangedRect.x == 0);
     assert(second.arrangedRect.x == -80, "twenty along and a hundred back");
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+
+    // The four markup spellings, and what each of them is.
+    assert(GridLength.fromJuice("auto").isAuto);
+    assert(GridLength.fromJuice("*") == GridLength.star(1));
+    assert(GridLength.fromJuice("2.5*") == GridLength.star(2.5f));
+    assert(GridLength.fromJuice("100") == GridLength(100));
+    assert(GridLength.fromJuice(" 2 * ") == GridLength.star(2), "room around it is not part of it");
+
+    // At compile time too, which is where the markup path runs it.
+    static assert(GridLength.fromJuice("2*") == GridLength.star(2));
+
+    // What is not a length.
+    assertThrown(GridLength.fromJuice("wide"));
+    assertThrown(GridLength.fromJuice("Auto"), "juice is written in the case of the D it becomes");
+    assertThrown(GridLength.fromJuice("**"));
+    assertThrown(GridLength.fromJuice(""));
+}
+
+unittest
+{
+    // The whole markup path: a definition configured by generated code, the
+    // conversion resolved by the definition's own property type.
+    import cherry.core.juice : juiceLiteral, juiceToD;
+
+    auto byWord = new RowDefinition;
+    with (byWord) { mixin(juiceToD(`{ height: "auto" }`, "t.juice")); }
+    assert(byWord.height.isAuto);
+
+    auto byStar = new RowDefinition;
+    with (byStar) { mixin(juiceToD(`{ height: "2*" }`, "t.juice")); }
+    assert(byStar.height == GridLength.star(2));
+
+    // A bare number is not even quoted: it reaches the declared constructor.
+    auto byNumber = new ColumnDefinition;
+    with (byNumber) { mixin(juiceToD(`{ width: 100 }`, "t.juice")); }
+    assert(byNumber.width == GridLength(100));
 }
