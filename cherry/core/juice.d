@@ -8,6 +8,11 @@ import std.ascii : isAlpha, isAlphaNum, isDigit, isHexDigit, toUpper, toLower;
 import std.typecons;
 import std.conv : text;
 
+import cherry.core.obj : CherryObject;
+import cherry.core.property : Property, PropertyRegistry;
+import cherry.core.rtti : Rtti, RttiClassType;
+import cherry.core.value : Value;
+
 enum dchar[string] NamedCharacterEntities = 
 [
     "quot": '\&quot;',
@@ -3531,6 +3536,90 @@ template juiceLiteral(T, string lexeme)
 }
 
 /**
+ * Writes an attached property named by markup: `Grid.row: 1`.
+ *
+ * An attached property has no accessor to assign to on the object receiving
+ * it -- that is what makes it attached -- so the translator cannot write a
+ * property expression the way it does for everything else.  What it can write
+ * is this: the owner named in the markup, resolved to its type at compile
+ * time, and the property name looked up in the registry, which after the
+ * naming rule holds exactly the name the markup spells.
+ *
+ * **Through setValue, not through the owner's static helpers.** `Grid.setRow`
+ * is a convenience wrapper over this same call; going through the wrapper
+ * would put a naming convention for methods into the translator, when the
+ * mechanism every attached property is actually made of takes a property and
+ * a value.  Nothing here knows Grid exists.
+ *
+ * A misspelled owner fails to compile, because the caller spells it
+ * `getRtti!Grid()`.  A misspelled property name is caught here and reported
+ * with the file and line of the markup that wrote it -- the same coordinates
+ * `#line` gives the compiler for everything else.
+ *
+ * A number is converted to the property's own numeric type first.  It has to
+ * be: Value carries the D type it was built from, an int Value against a float
+ * property passes the assignability check, and the bits are then read back as
+ * a float -- 12 arrives as 1.7e-44.  What is done here is what the compiler
+ * would have done in `spacing = 12`, and nothing more; a conversion needing a
+ * converter -- a string into a Thickness -- is not attempted, and waits for
+ * the runtime converter registry that a runtime markup loader will need.
+ */
+void setJuiceProperty(V)(CherryObject target,
+                         immutable(RttiClassType) owner,
+                         string name,
+                         V value,
+                         string file,
+                         uint line)
+{
+    auto property = PropertyRegistry.get().find(owner, name);
+
+    if (property is null)
+        throw new JUICEException(file, line,
+            owner.name ~ " has no property named '" ~ name ~ "'");
+
+    static if (__traits(isArithmetic, V) && !is(V == bool))
+    {
+        target.setValue(property, numericValue(property.type, value, file, line));
+    }
+    else
+    {
+        target.setValue(property, Value(value));
+    }
+}
+
+/*
+ * A number as a Value of the type asked for.
+ *
+ * Only the widths that exist as property types are built; anything else says
+ * so rather than storing bytes of one type under the name of another, which is
+ * the failure this whole function exists to prevent.
+ */
+private Value numericValue(V)(immutable(Rtti) type, V value, string file, uint line)
+{
+    if (type.type == Rtti.Type.Float)
+    {
+        if (type.size == 4)
+            return Value(cast(float) value);
+        if (type.size == 8)
+            return Value(cast(double) value);
+    }
+    else if (type.type == Rtti.Type.Integer)
+    {
+        switch (type.size)
+        {
+            case 1: return Value(cast(byte)  value);
+            case 2: return Value(cast(short) value);
+            case 4: return Value(cast(int)   value);
+            case 8: return Value(cast(long)  value);
+            default: break;
+        }
+    }
+
+    throw new JUICEException(file, line,
+        "cannot make a " ~ type.name ~ " out of the number written here");
+}
+
+/**
  * The D source that builds the components described by a juice file.
  *
  * Used as `mixin(LoadComponents!("mainwin.juice"));` -- a string mixin, not a
@@ -3610,6 +3699,12 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
 {
     string result;
 
+    // What an attached property is written on.  The root object has no name of
+    // its own -- the generated code is mixed into one of its own methods -- so
+    // there it is `this`; a nested object is named, and naming it is clearer
+    // than relying on the `with` it is wrapped in.
+    string receiver = "this";
+
     void writeLine(string text, uint line)
     {
         import std.conv : to;
@@ -3627,6 +3722,7 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
 				{
                     writeLine(p.objectName ~ " = new " ~ p.objectType ~ "();", p.line);
 					writeLine("with (" ~ p.objectName ~ ") {", p.line);
+                    receiver = p.objectName;
 				}
                 p.next();
                 break;
@@ -3635,6 +3731,31 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
                 {
                     string propertyName = p.property;
                     uint line = p.line;
+
+                    // A dot makes it an attached property: everything before
+                    // the last one is the type that registered it, the rest is
+                    // the name it registered.  Nothing else in the grammar puts
+                    // a dot in a property name.
+                    size_t dot = propertyName.length;
+
+                    foreach (i; 0 .. propertyName.length)
+                        if (propertyName[i] == '.')
+                            dot = i;
+
+                    immutable attached = dot < propertyName.length;
+                    immutable owner    = attached ? propertyName[0 .. dot] : null;
+                    immutable member   = attached ? propertyName[dot + 1 .. $] : propertyName;
+
+                    // The call an attached property is written through; see
+                    // setJuiceProperty for why it goes to setValue rather than
+                    // to the owner's own helpers.
+                    string attachedCall(string valueExpr)
+                    {
+                        return "setJuiceProperty(" ~ receiver ~ ", getRtti!(" ~ owner
+                             ~ ")(), " ~ dStringLiteral(member) ~ ", " ~ valueExpr ~ ", "
+                             ~ dStringLiteral(p.file) ~ ", " ~ text(line) ~ ");";
+                    }
+
                     p.next();
                     if (p.event == ParserEvent.value)
 					{
@@ -3642,22 +3763,34 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
                             p.value.type == ValueToken.Type.floatLiteral ||
                             p.value.type == ValueToken.Type.stringLiteral)
                         {
-                            // Through the converter.  What travels is a D
-                            // expression for the value -- a number keeps its
-                            // lexeme, base and all, and a string is respelled
-                            // from its content by the escaper above -- wrapped
-                            // once more into the string literal the template
-                            // parameter is.  The wrapper is identity for
-                            // anything that already fits, so a plain
-                            // `width: 800` costs nothing; see juiceLiteral for
-                            // what the rest buys.
+                            // What travels is a D expression for the value -- a
+                            // number keeps its lexeme, base and all, and a
+                            // string is respelled from its content by the
+                            // escaper above.
                             immutable expr = p.value.type == ValueToken.Type.stringLiteral
                                 ? dStringLiteral(p.value.get!string)
                                 : p.value.text;
 
-                            writeLine(propertyName ~ " = juiceLiteral!(typeof("
-                                      ~ propertyName ~ "), " ~ dStringLiteral(expr) ~ ");",
-                                      line);
+                            if (attached)
+                            {
+                                // No converter on this path: there is no
+                                // property expression to take a typeof, so the
+                                // value arrives as the type it is written as
+                                // and is fitted to the property's own numeric
+                                // type inside the call.
+                                writeLine(attachedCall(expr), line);
+                            }
+                            else
+                            {
+                                // Through the converter, wrapped once more into
+                                // the string literal the template parameter is.
+                                // It is identity for anything that already
+                                // fits, so a plain `width: 800` costs nothing;
+                                // see juiceLiteral for what the rest buys.
+                                writeLine(propertyName ~ " = juiceLiteral!(typeof("
+                                          ~ propertyName ~ "), " ~ dStringLiteral(expr) ~ ");",
+                                          line);
+                            }
                         }
                         else if (p.value.type == ValueToken.Type.identifier ||
                                  p.value.type == ValueToken.Type._true ||
@@ -3667,7 +3800,10 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
                             // Verbatim: an identifier is already a D
                             // expression naming what it means, and true, false
                             // and null are their own conversions.
-                            writeLine(propertyName ~ " = " ~ p.value.text ~ ";", line);
+                            if (attached)
+                                writeLine(attachedCall(p.value.text), line);
+                            else
+                                writeLine(propertyName ~ " = " ~ p.value.text ~ ";", line);
                         }
                         else
 						{
@@ -3684,7 +3820,11 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
 					{
                         string objectName = p.objectName;
                         result ~= translateJuice(p);
-                        writeLine(propertyName ~ " = " ~ objectName ~ ";", line);
+
+                        if (attached)
+                            writeLine(attachedCall(objectName), line);
+                        else
+                            writeLine(propertyName ~ " = " ~ objectName ~ ";", line);
 					}
 				}
                 break;
@@ -3857,4 +3997,29 @@ unittest
     assert(b.width == 800);
     assert(b.span.amount == 2.5f);
     assert(b.lean == Lean.right);
+}
+
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    // A dotted name is written through the registry, on `this` at the root.
+    enum atRoot = juiceToD(`{ Grid.row: 1, Grid.columnSpan: 2 }`, "t.juice");
+
+    static assert(atRoot.canFind(
+        `setJuiceProperty(this, getRtti!(Grid)(), "row", 1, "t.juice", 1);`));
+    static assert(atRoot.canFind(
+        `setJuiceProperty(this, getRtti!(Grid)(), "columnSpan", 2, "t.juice", 1);`));
+
+    // And on the object's own name inside a nested one, where `this` would be
+    // the enclosing method's.
+    enum nested = juiceToD("{\n  content: Panel => inner {\n    Grid.row: 3\n  }\n}", "t.juice");
+
+    static assert(nested.canFind(
+        `setJuiceProperty(inner, getRtti!(Grid)(), "row", 3, "t.juice", 3);`));
+    static assert(nested.canFind("content = inner;"), "and the object itself still lands");
+
+    // A plain name is untouched by any of this.
+    static assert(juiceToD(`{ width: 800 }`, "t.juice")
+        .canFind(`width = juiceLiteral!(typeof(width), "800");`));
 }

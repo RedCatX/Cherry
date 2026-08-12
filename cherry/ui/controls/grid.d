@@ -2036,3 +2036,68 @@ unittest
     assert(rowLength is null, "registered by the base, not by the subclass");
     assert(registry.find(getRtti!DefinitionBase(), "length") is DefinitionBase.lengthProperty);
 }
+
+version (unittest)
+{
+   /*
+    * A child that configures itself from markup, the way an application does:
+    * the generated code lands in one of its own methods, which is what makes
+    * `this` the object being configured.
+    */
+    private static class Marked : Filler
+    {
+        void initializeComponents()
+        {
+            import cherry.core.juice : juiceLiteral, juiceToD, setJuiceProperty;
+
+            mixin(juiceToD(`{ Grid.row: 1, Grid.column: 0, Grid.columnSpan: 2 }`,
+                           "t.juice"));
+        }
+
+        void misspell()
+        {
+            import cherry.core.juice : juiceLiteral, juiceToD, setJuiceProperty;
+
+            mixin(juiceToD("{\n    Grid.rowe: 1\n}", "t.juice"));
+        }
+    }
+}
+
+unittest
+{
+    // Attached properties written in markup, end to end: the grid lays the
+    // child out exactly where setRow and setColumnSpan would have put it.
+    auto grid = new Grid;
+    grid.addColumn(GridLength(100));
+    grid.addColumn(GridLength(100));
+    grid.addRow(GridLength(50));
+    grid.addRow(GridLength(50));
+
+    auto child = new Marked;
+    grid.addChild(child);
+    child.initializeComponents();
+
+    assert(Grid.getRow(child) == 1);
+    assert(Grid.getColumnSpan(child) == 2);
+
+    layOut(grid, Size(200, 100));
+
+    assert(child.arrangedRect == Rect(0, 50, 200, 50),
+           "the second row, across both columns");
+}
+
+unittest
+{
+    // A name the owner never registered is caught where it is written, and
+    // reported with the markup's own coordinates rather than the generated
+    // line -- the same courtesy #line does for everything that fails to
+    // compile.
+    import std.algorithm.searching : canFind;
+    import std.exception : collectExceptionMsg;
+
+    immutable msg = collectExceptionMsg((new Marked).misspell());
+
+    assert(msg.length, "a misspelling is refused, not ignored");
+    assert(msg.canFind("rowe"), msg);
+    assert(msg.canFind("t.juice(2)"), "file and line of the markup: " ~ msg);
+}
