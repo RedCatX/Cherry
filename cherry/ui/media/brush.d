@@ -38,6 +38,25 @@ import cherry.ui.styledelement;
 abstract class Brush : StyledElement, Paint
 {
    /**
+    * The markup spelling: a colour, made into the solid brush of it --
+    * `background: "#ff0000"` paints red, the way WPF's BrushConverter reads
+    * the same attribute.  The forms of the colour are Color.fromJuice's.
+    *
+    * The one converter in the framework that runs when the generated code
+    * runs rather than when it compiles: a brush is a CherryObject, it binds to
+    * its thread's dispatcher as it is built, and no dispatcher exists at
+    * compile time.  What that costs is that a misspelled colour here is an
+    * exception while the window is being put together, not a build error --
+    * see juiceLiteral in cherry.core.juice for the two paths.
+    */
+    static Brush fromJuice(string s)
+    {
+        import cherry.ui.media.brush : SolidColorBrush;
+
+        return new SolidColorBrush(Color.fromJuice(s));
+    }
+
+   /**
     * Changes whenever anything about this brush changes how it looks.
     *
     * A backend caches the device resource it builds from a brush and needs to
@@ -373,4 +392,46 @@ unittest
     assert(seen.spread == GradientSpread.repeat);
     assert(seen.stops.length == 2 && seen.stops[1].color == Color.rgb(0, 0, 1));
     assert(seen.revision == ramp.revision);
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+
+    // A colour becomes the solid brush of it.
+    auto red = cast(SolidColorBrush) Brush.fromJuice("#ff0000");
+    assert(red !is null);
+    assert(red.color == Color.rgb(1, 0, 0));
+
+    // Made fresh each time, like every other `new`.
+    assert(Brush.fromJuice("#ff0000") !is red);
+
+    // The colour's own refusals travel out through it -- at run time here,
+    // which is the price of the reference path.
+    assertThrown(Brush.fromJuice("crimson"));
+}
+
+unittest
+{
+    // The markup path for both kinds of converter at once: a value type that
+    // folded at compile time, an enum by member name, and a reference type
+    // built as the generated code runs.
+    // juiceLiteral has to be in scope wherever generated code is mixed in;
+    // a module that imports cherry.core whole, as an application does, gets it
+    // along with LoadComponents.
+    import cherry.core.juice : juiceLiteral, juiceToD;
+    import cherry.platform.render : Thickness;
+    import cherry.ui.controls.stackpanel : Orientation, StackPanel;
+
+    auto panel = new StackPanel;
+
+    with (panel)
+    {
+        mixin(juiceToD(`{ margin: "10,5", orientation: "horizontal", spacing: 12 }`,
+                       "t.juice"));
+    }
+
+    assert(panel.margin == Thickness(10, 5));
+    assert(panel.orientation == Orientation.horizontal);
+    assert(panel.spacing == 12);
 }
