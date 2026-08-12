@@ -3674,13 +3674,13 @@ string juiceToD(string juice, string fileName)
 }
 
 /*
- * A value as a D string literal: quoted, with everything that needs escaping
+ * A string as a D string literal: quoted, with everything that needs escaping
  * escaped.
  *
- * Applied once per remove, and the translator needs two of them: a string
- * value becomes a literal, and that literal becomes the text of a template
- * argument which is itself a literal.  Both trips are the same operation, so
- * they are the same function.
+ * What the translator needs it for is the one remove it cannot avoid: a value
+ * reaches juiceLiteral as a template argument that is itself a string, so the
+ * D expression for that value -- which for a string from the markup is already
+ * a quoted literal -- has to be spelled as the text of one.
  */
 private string dStringLiteral(string value) pure
 {
@@ -3720,9 +3720,10 @@ unittest
     assert(dStringLiteral("bell\x07") == `"bell\x07"`);
     assert(dStringLiteral("вишня") == "\"вишня\"", "UTF-8 rides through untouched");
 
-    // The two-remove round trip the translator makes: escaping the escaped
-    // form yields a literal whose mixin is the literal of the value.
-    assert(dStringLiteral(dStringLiteral(`say "hi"`)) == `"\"say \\\"hi\\\"\""`);
+    // What the translator actually asks of it: a lexeme that is already a
+    // quoted literal, spelled as the text of one.
+    assert(dStringLiteral(`"Cherry"`) == `"\"Cherry\""`);
+    assert(dStringLiteral(`"say \"hi\""`) == `"\"say \\\"hi\\\"\""`);
 }
 
 string translateJuice(ref Parser!string p, bool inRootObject = false)
@@ -3793,25 +3794,22 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
                             p.value.type == ValueToken.Type.floatLiteral ||
                             p.value.type == ValueToken.Type.stringLiteral)
                         {
-                            // What travels is a D expression for the value.  A
-                            // number keeps its lexeme, base and all.
+                            // The lexeme, exactly as the markup wrote it: a
+                            // number with its base, a string with its quotes
+                            // and its escapes.
                             //
-                            // A string is respelled from its *content* rather
-                            // than passed on as it was written, although
-                            // `text` does hand back the source spelling,
-                            // delimiters and escapes and all -- and although
-                            // every string form the lexer takes is, today,
-                            // also a D form meaning the same thing, so copying
-                            // it would work.  Going through the content is
-                            // what keeps that from being load-bearing: JUICE
-                            // owns its own escape set and its own table of
-                            // named entities, and either may grow something D
-                            // does not have.  Decoding once here and spelling
-                            // it in D leaves the generated code independent of
-                            // how the markup wrote it.
-                            immutable expr = p.value.type == ValueToken.Type.stringLiteral
-                                ? dStringLiteral(p.value.get!string)
-                                : p.value.text;
+                            // Every spelling this lexer takes is also a D
+                            // spelling meaning the same thing -- the three
+                            // string forms are D's three, the escape switch
+                            // refuses anything outside D's set, and the four
+                            // named entities are declared with D's own entity
+                            // syntax and so cannot leave it.  So the source
+                            // text is already the D that means it, and
+                            // decoding it here only to spell it again would be
+                            // the same work twice with one more place to get
+                            // it wrong.  Whatever the escapes mean, they are
+                            // read once, by the compiler.
+                            immutable expr = p.value.text;
 
                             if (attached)
                             {
@@ -4068,12 +4066,12 @@ unittest
 
 unittest
 {
-    // What a string carries is its content, however the markup spelled it.
+    // A string means the same thing after the trip through generated code that
+    // it meant in the markup, in each of the spellings the lexer takes.
     //
-    // The lexer keeps both -- `text` is the source spelling, escapes and
-    // delimiters included, and `get!string` is what it decodes to -- and the
-    // translator goes through the decoded one, so an escape means here what it
-    // meant there and not what D would make of the same characters.
+    // The lexeme travels verbatim, so what reads the escapes is the D
+    // compiler; these are the cases that would catch it if some spelling the
+    // markup allows ever stopped being D that means the same.
     static class Bucket
     {
         string title;
