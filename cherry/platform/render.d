@@ -20,9 +20,86 @@ struct Color
         return Color(r, g, b, a);
     }
 
+   /**
+    * The markup spelling: `#rgb`, `#argb`, `#rrggbb` or `#aarrggbb`, hex in
+    * either case -- the four forms WPF reads.  Alpha, when present, comes
+    * first; when absent it is opaque.  The short forms double each digit, so
+    * `#f80` is `#ff8800` exactly.
+    *
+    * Anything else throws, and on the markup path that is a build error on
+    * the juice line, because the conversion runs at compile time.  Named
+    * colours are deliberately absent -- a table is its own piece of work.
+    */
+    static Color fromJuice(string s) pure
+    {
+        if (s.length == 0 || s[0] != '#')
+            throw new Exception("A colour starts with '#': " ~ s);
+
+        immutable digits = s[1 .. $];
+
+        if (digits.length != 3 && digits.length != 4 &&
+            digits.length != 6 && digits.length != 8)
+            throw new Exception("A colour is 3, 4, 6 or 8 hex digits: " ~ s);
+
+        // One channel: a doubled digit for the short forms, a digit pair for
+        // the long ones.
+        immutable wide = digits.length >= 6;
+
+        float channel(size_t index)
+        {
+            static int hexDigit(char ch)
+            {
+                if (ch >= '0' && ch <= '9') return ch - '0';
+                if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+                if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+                throw new Exception("Not a hex digit: " ~ ch);
+            }
+
+            if (wide)
+            {
+                immutable high = hexDigit(digits[index * 2]);
+                immutable low  = hexDigit(digits[index * 2 + 1]);
+                return (high * 16 + low) / 255.0f;
+            }
+
+            immutable one = hexDigit(digits[index]);
+            return (one * 16 + one) / 255.0f;
+        }
+
+        immutable channels = wide ? digits.length / 2 : digits.length;
+        immutable alpha = channels == 4;
+
+        return Color(channel(alpha ? 1 : 0),
+                     channel(alpha ? 2 : 1),
+                     channel(alpha ? 3 : 2),
+                     alpha ? channel(0) : 1);
+    }
+
     enum white = Color(1, 1, 1, 1);
     enum black = Color(0, 0, 0, 1);
     enum transparent = Color(0, 0, 0, 0);
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+
+    // The four spellings, and that alpha comes first when it comes at all.
+    assert(Color.fromJuice("#ff0000") == Color(1, 0, 0, 1));
+    assert(Color.fromJuice("#80ff0000") == Color(1, 0, 0, 128 / 255.0f));
+    assert(Color.fromJuice("#fff") == Color.white, "a short digit doubles");
+    assert(Color.fromJuice("#0f00") == Color(1, 0, 0, 0),
+           "short alpha doubles the same way");
+    assert(Color.fromJuice("#F80") == Color.fromJuice("#ff8800"), "case does not matter");
+
+    // At compile time too, which is where the markup path runs it.
+    static assert(Color.fromJuice("#000") == Color.black);
+
+    // What is not a colour.
+    assertThrown(Color.fromJuice("ff0000"));
+    assertThrown(Color.fromJuice("#ff000"), "five and seven are not among the lengths");
+    assertThrown(Color.fromJuice("#gg0000"));
+    assertThrown(Color.fromJuice(""));
 }
 
 /// A point in device-independent coordinates.
