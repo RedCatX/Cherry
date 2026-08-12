@@ -3552,6 +3552,60 @@ string juiceToD(string juice, string fileName)
     return translateJuice(p, true);
 }
 
+/*
+ * The spelling of a value as a D string literal: quoted, with everything that
+ * needs escaping escaped.
+ *
+ * The lexer hands a string's *content*, fully unescaped, and the translator
+ * needs to write that content back into generated code twice removed -- as a
+ * template argument that is itself a string.  One canonical escaper applied
+ * once per remove keeps both trips honest; reusing the source spelling would
+ * not, because a wysiwyg string's backslashes mean nothing in the source and
+ * everything in a double-quoted literal.
+ */
+private string dStringLiteral(string value) pure
+{
+    static immutable hex = "0123456789abcdef";
+
+    string result = `"`;
+
+    foreach (ch; value)
+    {
+        switch (ch)
+        {
+            case '"':  result ~= `\"`;  break;
+            case '\\': result ~= `\\`;  break;
+            case '\n': result ~= `\n`;  break;
+            case '\r': result ~= `\r`;  break;
+            case '\t': result ~= `\t`;  break;
+
+            default:
+                // Bytes below space are the only ones a literal cannot carry;
+                // everything else, multi-byte UTF-8 included, rides through.
+                if (ch < 0x20)
+                    result ~= `\x` ~ hex[ch >> 4] ~ hex[ch & 0xF];
+                else
+                    result ~= ch;
+        }
+    }
+
+    return result ~ `"`;
+}
+
+unittest
+{
+    assert(dStringLiteral("Cherry") == `"Cherry"`);
+    assert(dStringLiteral(`say "hi"`) == `"say \"hi\""`);
+    assert(dStringLiteral("a\\b") == `"a\\b"`);
+    assert(dStringLiteral("line\nbreak") == `"line\nbreak"`);
+    assert(dStringLiteral("bell\x07") == `"bell\x07"`);
+    assert(dStringLiteral("вишня") == "\"вишня\"", "UTF-8 rides through untouched");
+
+    // The two-remove round trip the translator makes: escaping the escaped
+    // form yields a literal whose mixin is the literal of the value.
+    assert(dStringLiteral(dStringLiteral(`say "hi"`)) == `"\"say \\\"hi\\\"\""`);
+}
+
 string translateJuice(ref Parser!string p, bool inRootObject = false)
 {
     string result;
@@ -3586,12 +3640,33 @@ string translateJuice(ref Parser!string p, bool inRootObject = false)
 					{
                         if (p.value.type == ValueToken.Type.integerLiteral ||
                             p.value.type == ValueToken.Type.floatLiteral ||
-                            p.value.type == ValueToken.Type.stringLiteral ||
-                            p.value.type == ValueToken.Type.identifier ||
-                            p.value.type == ValueToken.Type._true ||
-                            p.value.type == ValueToken.Type._false ||
-                            p.value.type == ValueToken.Type._null)
+                            p.value.type == ValueToken.Type.stringLiteral)
                         {
+                            // Through the converter.  What travels is a D
+                            // expression for the value -- a number keeps its
+                            // lexeme, base and all, and a string is respelled
+                            // from its content by the escaper above -- wrapped
+                            // once more into the string literal the template
+                            // parameter is.  The wrapper is identity for
+                            // anything that already fits, so a plain
+                            // `width: 800` costs nothing; see juiceLiteral for
+                            // what the rest buys.
+                            immutable expr = p.value.type == ValueToken.Type.stringLiteral
+                                ? dStringLiteral(p.value.get!string)
+                                : p.value.text;
+
+                            writeLine(propertyName ~ " = juiceLiteral!(typeof("
+                                      ~ propertyName ~ "), " ~ dStringLiteral(expr) ~ ");",
+                                      line);
+                        }
+                        else if (p.value.type == ValueToken.Type.identifier ||
+                                 p.value.type == ValueToken.Type._true ||
+                                 p.value.type == ValueToken.Type._false ||
+                                 p.value.type == ValueToken.Type._null)
+                        {
+                            // Verbatim: an identifier is already a D
+                            // expression naming what it means, and true, false
+                            // and null are their own conversions.
                             writeLine(propertyName ~ " = " ~ p.value.text ~ ";", line);
                         }
                         else
@@ -3735,4 +3810,51 @@ unittest
     auto ink = juiceLiteral!(Ink, `"#abc"`);
     assert(ink.spec == "#abc");
     assert(juiceLiteral!(Ink, `"#abc"`) !is ink, "made per read, not memoised");
+}
+
+unittest
+{
+    import std.algorithm.searching : canFind;
+
+    // What the translator writes for each kind of value.  Literals go through
+    // the converter carrying their lexeme untouched; identifiers and the three
+    // keywords stay verbatim, because they already are the D that means them.
+    enum code = juiceToD("{\n    title: \"Cherry\",\n    width: 800,\n"
+                       ~ "    scale: 1.5,\n    lean: Lean.right,\n"
+                       ~ "    raised: true,\n    brush: null\n}", "t.juice");
+
+    static assert(code.canFind(`title = juiceLiteral!(typeof(title), "\"Cherry\"");`));
+    static assert(code.canFind(`width = juiceLiteral!(typeof(width), "800");`));
+    static assert(code.canFind(`scale = juiceLiteral!(typeof(scale), "1.5");`));
+    static assert(code.canFind("lean = Lean.right;"));
+    static assert(code.canFind("raised = true;"));
+    static assert(code.canFind("brush = null;"));
+    static assert(code.canFind(`#line 2 "t.juice"`),
+                  "so a refused conversion points into the markup");
+}
+
+unittest
+{
+    // The generated code really assigns, conversions included -- the whole
+    // markup path end to end, on the fixtures above.
+    static class Bucket
+    {
+        string title;
+        float width = 0;
+        Span span;
+        Lean lean;
+    }
+
+    auto b = new Bucket;
+
+    with (b)
+    {
+        mixin(juiceToD(`{ title: "Cherry", width: 800, span: "2.5", lean: "right" }`,
+                       "t.juice"));
+    }
+
+    assert(b.title == "Cherry");
+    assert(b.width == 800);
+    assert(b.span.amount == 2.5f);
+    assert(b.lean == Lean.right);
 }
