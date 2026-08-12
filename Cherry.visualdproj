@@ -762,6 +762,13 @@
     <Folder name="containers">
      <File path="cherry\core\containers\collection.d" />
     </Folder>
+    <Folder name="juice">
+     <File path="cherry\core\juice\convert.d" />
+     <File path="cherry\core\juice\package.d" />
+     <File path="cherry\core\juice\parser.d" />
+     <File path="cherry\core\juice\syntax.d" />
+     <File path="cherry\core\juice\translator.d" />
+    </Folder>
     <Folder name="threading">
      <File path="cherry\core\threading\dispatcher.d" />
      <File path="cherry\core\threading\frame.d" />
@@ -773,7 +780,6 @@
      <File path="cherry\core\threading\types.d" />
     </Folder>
     <File path="cherry\core\application.d" />
-    <File path="cherry\core\juice.d" />
     <File path="cherry\core\multicast.d" />
     <File path="cherry\core\obj.d" />
     <File path="cherry\core\obj_test.d" />
