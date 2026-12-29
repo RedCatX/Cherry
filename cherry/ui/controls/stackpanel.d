@@ -29,6 +29,7 @@ import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Rect, Size;
+import cherry.ui.controls.panel;
 import cherry.ui.element;
 
 /**
@@ -60,7 +61,7 @@ enum Orientation
  * Not sealed.  WPF's is not either, and a virtualizing variant is the obvious
  * thing to derive.
  */
-class StackPanel : Element
+class StackPanel : Panel
 {
     shared static this()
     {
@@ -179,7 +180,7 @@ protected:
         // would be a hole with nothing in it.
         size_t inLine = 0;
 
-        auto view = children;
+        auto view = logicalChildren;
 
         foreach (i; 0 .. view.length)
         {
@@ -262,7 +263,7 @@ protected:
         // really placed starts at nothing however many came before it.
         bool placed = false;
 
-        auto view = children;
+        auto view = logicalChildren;
 
         foreach (i; 0 .. view.length)
         {
@@ -754,4 +755,54 @@ unittest
     hidden.visible = true;
     layOut(panel, Size(200, 400));
     assert(last.arrangedRect.y == 100, "and back again");
+}
+
+unittest
+{
+    // The collection and the layout are one thing: changing the order changes
+    // who stands where.
+    auto panel = new StackPanel;
+    auto a = new Rung(10);
+    auto b = new Rung(20);
+    auto c = new Rung(30);
+
+    auto children = panel.children;
+    children = [cast(Element) a, b, c];
+
+    layOut(panel, Size(100, 400));
+    assert(a.arrangedRect.y == 0 && b.arrangedRect.y == 10 && c.arrangedRect.y == 30);
+
+    panel.children.move(2, 0);
+    layOut(panel, Size(100, 400));
+    assert(c.arrangedRect.y == 0 && a.arrangedRect.y == 30 && b.arrangedRect.y == 40);
+}
+
+unittest
+{
+    // A handler run by the arranging of one child takes a child out of the
+    // panel.  The walk goes on over the children it started with, so nobody
+    // is stepped over -- an element that was would stay unplaced, and so
+    // invisible.
+    import cherry.ui.event : RoutedEventArgs;
+
+    foreach (victim; 0 .. 3)
+    {
+        auto panel = new StackPanel;
+        Rung[3] rungs = [new Rung(10), new Rung(10), new Rung(10)];
+
+        foreach (rung; rungs)
+            panel.children.add(rung);
+
+        rungs[0].onSizeChanged ~= (Element sender, RoutedEventArgs args) {
+            if (rungs[victim].parent !is null)
+                panel.children.remove(rungs[victim]);
+        };
+
+        layOut(panel, Size(100, 400));
+
+        assert(panel.children.length == 2);
+
+        foreach (i, rung; rungs)
+            assert(i == victim || rung.actualWidth == 100, "placed all the same");
+    }
 }

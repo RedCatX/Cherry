@@ -509,6 +509,10 @@ class Element : Visual
 
    /**
     * Number of direct children.
+    *
+    * An override goes with one of logicalChildren: the two answer for the same
+    * children.  This one is separate only because it can answer without
+    * building anything.
     */
     @property size_t childCount() const pure nothrow @nogc
     {
@@ -516,19 +520,41 @@ class Element : Visual
     }
 
    /**
-    * Read-only, indexable forward range over the direct children.
-    * The view is a snapshot of the current child list; structural changes
-    * made after obtaining it are not reflected in the view.
+    * The direct children, wherever this element keeps them: a read-only,
+    * indexable forward range.
+    *
+    * **This is the one place that knows.** An element keeps its children in
+    * the list below, a Panel in its `children` collection, and everything that
+    * walks the tree -- layout, drawing, the mouse, the Tab key -- asks here.  A
+    * container with a storage of its own overrides this and childCount, and
+    * nothing that walks it has to be told.
+    *
+    * The view is a snapshot: structural changes made after obtaining it are
+    * not reflected in it.  A layout pass depends on that.  Arranging a child
+    * raises its onSizeChanged, a handler is free to take a sibling out, and a
+    * walk over the live list would then step over an element that nobody has
+    * placed yet.
     */
-    @property ChildrenView children() pure nothrow @nogc
+    @property ChildrenView logicalChildren()
     {
         return ChildrenView(_children);
     }
 
+   /**
+    * The same view under its old name.
+    *
+    * It goes when the child list below does.  `children` is then what a Panel
+    * has and an element without a collection does not.
+    */
+    @property ChildrenView children()
+    {
+        return logicalChildren;
+    }
+
     /// The child element at the specified index.
-    Element childAt(size_t index) const 
-    { 
-        assert(false, "The element has no children"); 
+    Element childAt(size_t index)
+    {
+        return logicalChildren[index];
     }
 
    /**
@@ -559,21 +585,8 @@ class Element : Visual
             throw new Exception("Child index is out of range.");
 
         _children = _children[0 .. index] ~ child ~ _children[index .. $];
-        child._parent = this;
 
-        // Here rather than in onAttached: a subclass may override that hook and
-        // has no obligation to chain, and one that forgot would break layout
-        // for its whole subtree with nothing at the call site to show for it.
-        // What a tree does when it changes shape belongs to the tree.
-        invalidateMeasure();
-        child.invalidateMeasure();
-
-        // It has never been drawn in this tree, whatever it did in the last
-        // one.  Arranging will usually ask on its own, but only when the
-        // placement changes -- a child re-added at the very rectangle it had
-        // before would otherwise arrive invisible.
-        child.invalidateVisual();
-
+        adoptChild(child);
         child.onAttached(this);
     }
 
@@ -596,19 +609,8 @@ class Element : Visual
             }
         }
 
-        immutable vacated = child.arrangedRect;
-
-        child._parent = null;
-
+        releaseChild(child);
         invalidateMeasure();
-        child.markLayoutDirty();
-
-        // The hole a departing child leaves is the parent's to fill: the
-        // child cannot ask for it, having just lost the tree the region was
-        // expressed in.  arrangedRect is already in this element's space,
-        // which is exactly what the region form wants.
-        invalidateVisual(vacated);
-
         child.onDetached(this);
     }
 
@@ -625,12 +627,7 @@ class Element : Visual
 
         foreach (child; detached)
         {
-            // Same reasoning as removeChild: the hole is this element's to
-            // fill, and arrangedRect is already in its coordinate space.
-            invalidateVisual(child.arrangedRect);
-
-            child._parent = null;
-            child.markLayoutDirty();
+            releaseChild(child);
             child.onDetached(this);
         }
     }
@@ -759,11 +756,10 @@ class Element : Visual
     * pre-order (children visited left to right).  Excludes the element
     * itself.  The tree must not be mutated while iterating.
     */
-    auto descendants() pure nothrow
+    auto descendants()
     {
         DescendantRange r;
-        foreach_reverse (child; _children)
-            r._stack ~= child;
+        r.push(this);
         return r;
     }
 
@@ -1150,13 +1146,13 @@ class Element : Visual
     /// ditto
     override @property size_t visualChildCount()
     {
-        return _children.length;
+        return childCount;
     }
 
     /// ditto
     override Visual visualChild(size_t index)
     {
-        return _children[index];
+        return childAt(index);
     }
 
    /**
@@ -1554,7 +1550,7 @@ protected:
     {
         Size desired;
 
-        foreach (child; _children)
+        foreach (child; logicalChildren)
         {
             child.measure(availableSize);
 
@@ -1573,7 +1569,7 @@ protected:
     */
     Size arrangeOverride(Size finalSize)
     {
-        foreach (child; _children)
+        foreach (child; logicalChildren)
             child.arrange(Rect(0, 0, finalSize.width, finalSize.height));
 
         return finalSize;
@@ -1643,6 +1639,52 @@ protected:
     }
 
 private:
+   /*
+    * What gaining a child does to the tree, whichever storage the child went
+    * into: the list of this class or an Elements collection.
+    *
+    * Here rather than in onAttached: a subclass may override that hook and
+    * has no obligation to chain, and one that forgot would break layout for
+    * its whole subtree with nothing at the call site to show for it.  What a
+    * tree does when it changes shape belongs to the tree.
+    *
+    * The hook itself is left to the caller, to be called last: it is somebody
+    * else's code, and it may change the tree again.
+    */
+    void adoptChild(Element child)
+    {
+        child._parent = this;
+
+        invalidateMeasure();
+        child.invalidateMeasure();
+
+        // It has never been drawn in this tree, whatever it did in the last
+        // one.  Arranging will usually ask on its own, but only when the
+        // placement changes -- a child re-added at the very rectangle it had
+        // before would otherwise arrive invisible.
+        child.invalidateVisual();
+    }
+
+   /*
+    * What losing a child does to the tree.
+    *
+    * This element's own measure is left to the caller along with the hook:
+    * several children can go at once, and one invalidation covers them all.
+    */
+    void releaseChild(Element child)
+    {
+        immutable vacated = child.arrangedRect;
+
+        child._parent = null;
+        child.markLayoutDirty();
+
+        // The hole a departing child leaves is the parent's to fill: the
+        // child cannot ask for it, having just lost the tree the region was
+        // expressed in.  arrangedRect is already in this element's space,
+        // which is exactly what the region form wants.
+        invalidateVisual(vacated);
+    }
+
    /*
     * The one width range and the one height range an element may end up in,
     * from Width, Height and the four bounds together.
@@ -1948,10 +1990,18 @@ class ElementParentException : Exception
 *   $(LI Only an element without a parent can be added. Adding sets its
 *        parent to the owner $(I before) $(D onChanged) is raised, so handlers
 *        already see a consistent state.)
+*   $(LI Every change invalidates the layout and the picture of the owner, the
+*        same way $(D Element.addChild) does. The owner has nothing to
+*        subscribe to and nothing to forget.)
+*   $(LI $(D onAttached) and $(D onDetached) of the elements are called last,
+*        when the notification is over, so these two may change the collection
+*        again while an $(D onChanged) handler may not. They are called even
+*        if a handler throws: the change stands, and the element has to know
+*        about it.)
 *   $(LI The owner and its ancestors cannot be added. The root of a tree has
 *        no parent either, so the rule above would let it in under its own
 *        descendant.)
-*   $(LI Removing resets the parent to $(D null) $(I after) the
+*   $(LI Removing resets the parent to $(D null) only when the
 *        $(D OperationKind.beforeRemove) handlers have run. If a handler throws,
 *        the removal is cancelled and the parents stay untouched. By the time
 *        $(D OperationKind.removed) is raised the elements are out of the
@@ -2080,6 +2130,31 @@ class Elements : Collection!Element
     Element elementAt(size_t index) const
     {
         return item(index).get!Element;
+    }
+
+    /**
+    * The elements as they stand now, in a view that later changes do not
+    * touch.
+    *
+    * This is what to walk when the walk runs code that may change the
+    * collection; the ranges of $(D c[]) and $(D c[a .. b]) are invalidated by
+    * any change. The array under the view is kept until the next change, so
+    * walking a collection that stays the same allocates nothing.
+    */
+    @property ChildrenView snapshot()
+    {
+        if (_snapshot.length != length)
+        {
+            // A new array every time: the old one may still be walked.
+            auto elements = new Element[](length);
+
+            foreach (i, ref element; elements)
+                element = elementAt(i);
+
+            _snapshot = elements;
+        }
+
+        return ChildrenView(_snapshot);
     }
 
     /**
@@ -2225,38 +2300,82 @@ protected:
     }
 
     /**
-    * Keeps the $(D parent) of the elements in sync with the collection and
-    * then raises $(D onChanged).
+    * Brings the tree in step with the collection, raises $(D onChanged) and
+    * then tells the elements what happened to them.
     */
     override void notify(OperationKind kind, size_t index, size_t newIndex,
                          size_t count, Value oldValue = Value.init,
                          Value[] removedItems = null)
     {
-        switch (kind)
+        _snapshot = null;
+
+        final switch (kind)
         {
             case OperationKind.append:
             case OperationKind.insert:
-                elementAt(index)._parent = _owner;
+            {
+                auto added = elementAt(index);
+
+                _owner.adoptChild(added);
+
+                scope (exit) added.onAttached(_owner);
+
                 super.notify(kind, index, newIndex, count, oldValue);
                 break;
+            }
 
             case OperationKind.set:
+            {
                 // only single items can be replaced, see opIndexAssign
-                if (!oldValue.empty)
-                    oldValue.get!Element._parent = null;
-                elementAt(index)._parent = _owner;
+                auto replaced = oldValue.get!Element;
+                auto added = elementAt(index);
+
+                _owner.releaseChild(replaced);
+                _owner.adoptChild(added);
+
+                scope (exit)
+                {
+                    replaced.onDetached(_owner);
+                    added.onAttached(_owner);
+                }
+
+                super.notify(kind, index, newIndex, count, oldValue);
+                break;
+            }
+
+            case OperationKind.move:
+                _owner.invalidateMeasure();
+
+                // The order is also who is drawn over whom, and two elements
+                // that overlap can trade places without either rectangle
+                // changing -- which is all arranging would have noticed.
+                elementAt(newIndex).invalidateVisual();
+
                 super.notify(kind, index, newIndex, count, oldValue);
                 break;
 
             case OperationKind.beforeRemove:
-                // a handler can still cancel the removal by throwing
+                // Nothing yet: a handler can still cancel the removal by
+                // throwing.
                 super.notify(kind, index, newIndex, count, oldValue);
-                foreach (i; index .. index + count)
-                    elementAt(i)._parent = null;
                 break;
 
-            default:
+            case OperationKind.removed:
+            {
+                foreach (item; removedItems)
+                    _owner.releaseChild(item.get!Element);
+
+                _owner.invalidateMeasure();
+
+                scope (exit)
+                {
+                    foreach (item; removedItems)
+                        item.get!Element.onDetached(_owner);
+                }
+
                 super.notify(kind, index, newIndex, count, oldValue, removedItems);
+                break;
+            }
         }
     }
 
@@ -2269,6 +2388,9 @@ private:
     }
 
     Element _owner;
+
+    // What snapshot() handed out last, or null since the last change.
+    Element[] _snapshot;
 }
 
 /// Elements keeps the parent of every element in step with the collection.
@@ -2463,13 +2585,21 @@ struct DescendantRange
         return _stack[$ - 1];
     }
 
-    void popFront() pure nothrow
+    void popFront()
     {
         auto node = _stack[$ - 1];
         _stack = _stack[0 .. $ - 1];
 
-        foreach_reverse (child; node._children)
-            _stack ~= child;
+        push(node);
+    }
+
+    /// Puts the children of a node on the stack, the first one on top.
+    private void push(Element node)
+    {
+        auto view = node.logicalChildren;
+
+        foreach_reverse (i; 0 .. view.length)
+            _stack ~= view[i];
     }
 
     private Element[] _stack;

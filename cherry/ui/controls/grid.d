@@ -9,6 +9,7 @@ import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Rect, Size;
+import cherry.ui.controls.panel;
 import cherry.ui.element;
 import cherry.ui.styledelement;
 
@@ -376,12 +377,8 @@ class ColumnDefinition : DefinitionBase
  * A grid with no definitions at all is one row and one column of a single star,
  * which makes it an ordinary single-cell container -- the same thing a plain
  * Element is, so nothing is lost by reaching for a Grid early.
- *
- * Not a Panel, because there is still no Panel: what WPF puts there is Children
- * (Element has it), Background (Control has it) and IsItemsHost (there are no
- * templates), so the base class would be empty.
  */
-class Grid : Element
+class Grid : Panel
 {
     shared static this()
     {
@@ -537,8 +534,7 @@ class Grid : Element
    /**
     * Adds a row, and the same for a column.
     *
-    * Shaped like addChild rather than as a collection object: the framework has
-    * one way of adding things to an element and this is it.  The overload
+    * Methods rather than a collection object like Panel.children.  The overload
     * taking a length is the one almost every caller wants, and it hands back
     * the definition it made so that a bound can be put on it.
     */
@@ -698,7 +694,7 @@ protected:
 
         publishActualLengths();
 
-        auto view = children;
+        auto view = logicalChildren;
 
         foreach (i; 0 .. view.length)
         {
@@ -956,7 +952,7 @@ private:
     */
     void growAutoTracks(ref Axis columns, ref Axis rows, Size availableSize)
     {
-        auto view = children;
+        auto view = logicalChildren;
 
         foreach (i; 0 .. view.length)
         {
@@ -1088,7 +1084,7 @@ private:
     */
     void measureChildren(ref Axis columns, ref Axis rows)
     {
-        auto view = children;
+        auto view = logicalChildren;
 
         foreach (i; 0 .. view.length)
         {
@@ -2127,4 +2123,81 @@ unittest
     assert(msg.length, "a misspelling is refused, not ignored");
     assert(msg.canFind("rowe"), msg);
     assert(msg.canFind("t.juice(2)"), "file and line of the markup: " ~ msg);
+}
+
+version (unittest)
+{
+    import cherry.ui.controls.stackpanel : StackPanel;
+
+   /*
+    * An interface with panels inside panels, written the way an application
+    * would write it.
+    */
+    private static class Form : Grid
+    {
+        StackPanel buttons;
+
+        this()
+        {
+            import cherry.core.juice.compiler : JuiceCompiler;
+
+            addColumn(GridLength(100));
+            addColumn(GridLength.star(1));
+
+            mixin(JuiceCompiler.loadFromText(
+                `Form {
+                     columnSpacing: 10,
+                     children: [
+                         StackPanel => buttons {
+                             spacing: 4,
+                             children: [ Filler { height: 20 }, Filler { height: 30 } ]
+                         },
+                         Filler { Grid.column: 1 }
+                     ]
+                 }`,
+                "t.juice", __LINE__));
+        }
+    }
+}
+
+unittest
+{
+    // Children written in markup, two panels deep.
+    auto form = new Form;
+
+    assert(form.children.length == 2);
+    assert(form.children[0] is form.buttons);
+    assert(form.buttons.children.length == 2);
+    assert(form.buttons.children[1].parent is form.buttons);
+
+    layOut(form, Size(300, 200));
+
+    assert(form.children[1].arrangedRect == Rect(110, 0, 190, 200));
+    assert(form.buttons.children[1].arrangedRect == Rect(0, 24, 100, 30));
+}
+
+unittest
+{
+    // The base class is there to be derived from and not to be written.
+    import cherry.core.juice.compiler : JuiceCompiler;
+    import cherry.ui.controls.panel : Panel;
+
+    static class Wrong : Grid
+    {
+        void build()()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Wrong { children: [ Panel {} ] }`, "t.juice", __LINE__));
+        }
+
+        void good()()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Wrong { children: [ Filler {} ] }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto wrong = new Wrong;
+    static assert(!__traits(compiles, wrong.build()));
+    static assert(__traits(compiles, wrong.good()));
 }

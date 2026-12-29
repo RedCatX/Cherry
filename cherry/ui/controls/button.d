@@ -823,3 +823,38 @@ unittest
     assert(!b.window.platform.host.onKeyDown(Key.enter, ModifierKeys.none, false));
     assert(!b.window.platform.host.onKeyDown(Key.escape, ModifierKeys.none, false));
 }
+
+unittest
+{
+    // Buttons inside a panel are found by everything that looks for them
+    // through the window: the Tab key, Enter and the mouse.
+    import cherry.ui.controls.stackpanel : StackPanel;
+
+    auto w = makeWindow();
+    auto panel = new StackPanel;
+    auto first = new Button;
+    auto second = new Button;
+
+    first.height = 40;
+    second.height = 40;
+    second.isDefault = true;
+
+    panel.children.add(first);
+    panel.children.add(second);
+    w.window.addChild(panel);
+    w.window.updateLayout();
+
+    int clicks;
+    second.onClick ~= (Element sender, RoutedEventArgs args) { ++clicks; };
+
+    w.platform.host.onKeyDown(Key.enter, ModifierKeys.none, false);
+    assert(clicks == 1);
+
+    w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
+    assert(first.isFocused);
+    w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
+    assert(second.isFocused);
+
+    w.platform.host.onMouseMove(20, 60);
+    assert(second.isMouseOver && !first.isMouseOver);
+}
