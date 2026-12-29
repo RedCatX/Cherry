@@ -16,13 +16,13 @@ module cherry.core.juice;
  *        the error.  Knows nothing about reading one.)
  *   $(LI `parser` -- the lexer and the event parser, one type, reading text and
  *        reporting what it found.  Knows nothing about D.)
- *   $(LI `translator` -- markup into D source, with `#line` pointing back into
- *        the juice file.)
+ *   $(LI `compiler` -- markup into D source, with `#line` pointing back into
+ *        the juice file, and LoadComponents to mix the result in.)
  *   $(LI `convert` -- what the generated code calls: a markup value as a value
  *        of the framework.  The only one that knows the framework exists.)
  * )
  *
- * **Import the package, not its modules.** The code the translator produces is
+ * **Import the package, not its modules.** The code the compiler produces is
  * mixed into the caller's own module, and it names `juiceLiteral` and
  * `setJuiceProperty` from `convert`; those have to be in scope *there*, not
  * where the translation ran.  A selective import of one module leaves generated
@@ -44,7 +44,7 @@ module cherry.core.juice;
  * **A dotted name is an attached property**, and it is written through the
  * property registry into `setValue` -- `Grid.row: 1` finds what Grid registered
  * under `row` and sets it.  Not through Grid's own `setRow`: that helper is a
- * wrapper over the same call, and reaching for it would teach the translator a
+ * wrapper over the same call, and reaching for it would teach the compiler a
  * naming convention for methods when the mechanism underneath takes a property
  * and a value.  Nothing in this package knows any control exists.
  *
@@ -57,4 +57,4 @@ module cherry.core.juice;
 public import cherry.core.juice.syntax;
 public import cherry.core.juice.parser;
 public import cherry.core.juice.convert;
-public import cherry.core.juice.translator;
+public import cherry.core.juice.compiler;

@@ -16,7 +16,6 @@ class SimpleApp : UIApplication
     static int main(string[] args)
     {
         auto app = new SimpleApp(args);
-        
         return app.run(new MainWindow);
     }
 }

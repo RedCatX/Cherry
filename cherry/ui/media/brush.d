@@ -414,22 +414,26 @@ unittest
 unittest
 {
     // The markup path for both kinds of converter at once: a value type that
-    // folded at compile time, an enum by member name, and a reference type
-    // built as the generated code runs.
-    // juiceLiteral has to be in scope wherever generated code is mixed in;
-    // a module that imports cherry.core whole, as an application does, gets it
-    // along with LoadComponents.
-    import cherry.core.juice : juiceLiteral, juiceToD;
+    // folded at compile time, an enum by member name, and -- through the
+    // property below -- a reference type built as the generated code runs.
+    //
+    // Nothing here imports juiceLiteral: the code the compiler writes brings
+    // in what it needs itself, which is the point of the preamble.
+    import cherry.core.juice.compiler : JuiceCompiler;
     import cherry.platform.render : Thickness;
     import cherry.ui.controls.stackpanel : Orientation, StackPanel;
 
-    auto panel = new StackPanel;
-
-    with (panel)
+    static class Marked : StackPanel
     {
-        mixin(juiceToD(`{ margin: "10,5", orientation: "horizontal", spacing: 12 }`,
-                       "t.juice"));
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Marked { margin: "10,5", orientation: "horizontal", spacing: 12 }`,
+                "t.juice", __LINE__));
+        }
     }
+
+    auto panel = new Marked;
 
     assert(panel.margin == Thickness(10, 5));
     assert(panel.orientation == Orientation.horizontal);

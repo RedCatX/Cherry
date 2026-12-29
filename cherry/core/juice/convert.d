@@ -21,11 +21,182 @@ module cherry.core.juice.convert;
  * It is the only module of the package that knows the framework exists.
  */
 
+import std.conv : text;
+
+import cherry.core.binding;
 import cherry.core.juice.syntax : JUICEException;
 import cherry.core.obj : CherryObject;
 import cherry.core.property : Property, PropertyRegistry;
 import cherry.core.rtti : Rtti, RttiClassType;
 import cherry.core.value : Value;
+
+/**
+ * The element type of a container, or `void` when the type is not one.
+ *
+ * What an array in the markup needs before it can be built: `items: [a, b]`
+ * has to know what an item is before it can convert one.  Associative arrays
+ * answer with their value type, ordinary and static arrays with their element
+ * type, and anything with a single `opIndex` with whatever that returns --
+ * which is how a container of the framework's own gets to be written in
+ * markup without this module knowing its name.
+ *
+ * `void` rather than a compile error, so the caller can turn the miss into a
+ * message that names the property; see juiceNotContainer.
+ */
+template JuiceElementType(T)
+{
+    import std.traits : ReturnType, Unqual;
+
+    // Associative array first: it also matches the slice test below.
+    static if (is(T == V[K], V, K))
+        alias JuiceElementType = V;
+    else static if (is(T : E[], E))
+        alias JuiceElementType = E;
+    else static if (__traits(hasMember, T, "opIndex"))
+    {
+        alias overloads = __traits(getOverloads, T, "opIndex");
+
+        static if (overloads.length == 1 && __traits(compiles, ReturnType!(overloads[0])))
+            alias JuiceElementType = Unqual!(ReturnType!(overloads[0]));
+        else
+            alias JuiceElementType = void;
+    }
+    else
+        alias JuiceElementType = void;
+}
+
+unittest
+{
+    static assert(is(JuiceElementType!(int[]) == int));
+    static assert(is(JuiceElementType!(int[3]) == int));
+    static assert(is(JuiceElementType!(string[int]) == string), "the value type, not the key");
+
+    static struct Box { int opIndex(size_t i) { return 0; } }
+    static assert(is(JuiceElementType!Box == int), "a container of one's own");
+
+    static struct Ambiguous
+    {
+        int opIndex(size_t i) { return 0; }
+        string opIndex(string s) { return null; }
+    }
+    static assert(is(JuiceElementType!Ambiguous == void), "two ways in is no answer");
+
+    static assert(is(JuiceElementType!int == void));
+}
+
+/*
+ * The words for what went wrong, in the markup's own terms.
+ *
+ * These are called from generated code, inside `static assert` messages, so
+ * they run while the caller is being compiled and their result reaches the
+ * user as a compiler error naming the juice file and line.  Ordinary functions
+ * rather than text the generator emits into every constructor: they depend on
+ * nothing but their arguments, so there is no reason for each mixin to carry
+ * its own copy -- and here they can be read, and tested, like any other code.
+ *
+ * No leading underscores.  Two of those mark a name the generator invented in
+ * somebody else's scope; these are the framework's, and can be looked up.
+ */
+
+/// The shape every message below has: the file and line, then what happened.
+string juiceError(string file, uint line, string message)
+{
+    return text(file, "(", line, "): Juice Error: ", message);
+}
+
+/// ditto
+string juiceNotAClass(string file, uint line, string type)
+{
+    return juiceError(file, line, "unknown type or not a class: `" ~ type ~ "`");
+}
+
+/// ditto
+string juiceAbstractClass(string file, uint line, string type)
+{
+    return juiceError(file, line, "`" ~ type ~ "` is abstract");
+}
+
+/// ditto
+string juiceTypeMismatch(string file, uint line, string declared, string actual)
+{
+    return juiceError(file, line, "object type mismatch - juice declares `"
+                      ~ declared ~ "` but module declares `" ~ actual ~ "`");
+}
+
+/// ditto
+string juiceNotDeclared(string file, uint line, string name)
+{
+    return juiceError(file, line, "`" ~ name ~ "` not declared in module");
+}
+
+/// ditto
+string juiceNoDefaultConstructor(string file, uint line, string type)
+{
+    return juiceError(file, line, "`" ~ type ~ "` has no default constructor");
+}
+
+/// ditto
+string juiceNotContainer(string file, uint line, string name)
+{
+    return juiceError(file, line, "`" ~ name ~ "` is not a container");
+}
+
+/// ditto
+string juiceNoMember(string file, uint line, string owner, string name)
+{
+    return juiceError(file, line, "`" ~ owner ~ "` has no member `" ~ name ~ "`");
+}
+
+/**
+ * The watch for one source of a binding, whichever kind of source it is.
+ *
+ * A framework object carries a `<name>Property` beside the accessor and
+ * announces every change through the one event CherryObject has; a class marked
+ * Bindable carries `on<Name>Changed` and announces through that.  The markup
+ * says neither -- it says a path -- so the difference is settled here, where the
+ * types are.
+ *
+ * A name that is neither does not compile, which is how an enum member inside an
+ * expression binding is told from a source: the generated code offers each
+ * candidate under a `static if` and this refuses the ones that are constants.
+ */
+SourceWatch juiceWatch(string member, Owner)(Owner owner)
+{
+    static if (__traits(hasMember, Owner, member ~ "Property"))
+        return watchProperty(owner, __traits(getMember, Owner, member ~ "Property"));
+    else
+        return watchMember!member(owner);
+}
+
+/// ditto
+string juiceNotBindableTarget(string file, uint line, string owner, string name)
+{
+    return juiceError(file, line, "`" ~ owner ~ "." ~ name
+                      ~ "` cannot be bound: it is not a registered property");
+}
+
+/// ditto
+string juiceNoBindingSource(string file, uint line, string path)
+{
+    return juiceError(file, line, "nothing in `" ~ path ~ "` announces its changes;"
+                      ~ " a source is either a registered property or a member"
+                      ~ " declared with mixin Bindable");
+}
+
+
+unittest
+{
+    assert(juiceError("main.juice", 7, "something") == "main.juice(7): Juice Error: something");
+    assert(juiceNoMember("m.juice", 2, "Window", "titel")
+           == "m.juice(2): Juice Error: `Window` has no member `titel`");
+    assert(juiceTypeMismatch("m.juice", 3, "Panel", "Button")
+           == "m.juice(3): Juice Error: object type mismatch - juice declares `Panel` but module declares `Button`");
+
+    // They are used inside static assert messages, so they have to run while
+    // the caller compiles.
+    static assert(juiceNotDeclared("m.juice", 1, "mainWnd")
+                  == "m.juice(1): Juice Error: `mainWnd` not declared in module");
+}
 
 /**
  * A juice literal, restored as a value of the type the property wants -- the
@@ -42,26 +213,22 @@ import cherry.core.value : Value;
  * value breaks the build pointing -- through `#line` -- at the juice file.
  *
  * The lexeme arrives exactly as it stood in the markup, quotes included, and
- * is restored to what it spells in D by mixing it back in.  From there, in
- * order:
+ * is restored to what it spells in D by mixing it back in.  What happens from
+ * there is juiceConversion below -- one statement of what becomes what, which
+ * this channel shares with juiceValue.
  *
- * $(NUMBERED_LIST
- *   * what the lexeme already is converts implicitly -- a number to a number,
- *     a string to a string property -- and passes through untouched;
- *   * a string against an enum names one of its members: `"horizontal"`;
- *   * a string against a type with `static T fromJuice(string)` is handed to
- *     it.  **For a value type the call is forced to compile time**, so a
- *     malformed literal is a build error on the markup line; a class cannot be
- *     built at compile time -- a brush binds to its thread's dispatcher -- so
- *     the reference path constructs when the generated code runs, and pays for
- *     it by reporting garbage only then;
- *   * a number against a type with a **declared** constructor taking it is
- *     built with that constructor: `height: 100` on a row is GridLength(100).
- *     Declared, because D gives every plain struct a field-by-field literal,
- *     and `Color(0.5)` through that would be a "colour" with one red field
- *     rather than a conversion anybody asked for;
- *   * anything else refuses to compile, naming the type and the way in.
- * )
+ * **There are two channels, and this is the one for markup text.** Restoring a
+ * lexeme means mixing it in, and a mixin inside a template body resolves in
+ * *this* module's scope -- so this channel carries only expressions that stand
+ * on their own: numbers, strings, enum member names.  An expression naming
+ * something the generated code built cannot come this way at all, whatever its
+ * type; juiceValue is the channel for those.
+ *
+ * What this channel buys in exchange is compile time.  A value type is folded
+ * with `enum`, so a malformed literal is a build error on the markup line
+ * rather than a surprise when the window opens.  A class cannot be folded --
+ * a brush binds to its thread's dispatcher -- so the reference path constructs
+ * when the generated code runs.
  *
  * `fromJuice` on the type itself, rather than a registry of converters,
  * because a registry is for looking things up at run time and nothing here
@@ -75,34 +242,162 @@ template juiceLiteral(T, string lexeme)
     private enum raw = mixin(lexeme);
     private alias R = typeof(raw);
 
-    static if (is(R : T))
+    private enum how = juiceConversion!(T, R);
+
+    static if (how == JuiceConversion.identity)
     {
         enum T juiceLiteral = raw;
     }
-    else static if (is(T == enum) && is(R == string))
+    else static if (how == JuiceConversion.enumName)
     {
         import std.conv : to;
         enum T juiceLiteral = to!T(raw);
     }
-    else static if (is(R == string) && is(typeof(T.fromJuice(raw)) == T))
+    else static if (how == JuiceConversion.fromJuice)
     {
         static if (is(T == class) || is(T == interface))
             @property T juiceLiteral() { return T.fromJuice(raw); }
         else
             enum T juiceLiteral = T.fromJuice(raw);
     }
-    else static if (!is(R == string) && __traits(hasMember, T, "__ctor")
-                    && is(typeof(T(raw)) == T))
+    else static if (how == JuiceConversion.construct)
     {
         enum T juiceLiteral = T(raw);
     }
+    else static if (how == JuiceConversion.wrap)
+    {
+        // Not folded, and nothing is lost by that.  Folding is what buys the
+        // other branches a build error on a malformed literal, but the lexeme
+        // is already folded into `raw` before it gets here, and boxing a value
+        // that exists cannot fail -- so there is no error left to hoist.  What
+        // there is instead is Value's union storage, which CTFE will not write
+        // through; the reference branch above takes this same shape, for its
+        // own reason.
+        @property T juiceLiteral() { return Value(raw); }
+    }
     else
     {
-        static assert(false,
-            "No way to make a " ~ T.stringof ~ " of the juice value " ~ lexeme
-            ~ ".  A type takes conversions by declaring static "
-            ~ T.stringof ~ " fromJuice(string), or a constructor from a number.");
+        static assert(false, noConversion!(T, R) ~ "  The markup wrote "
+                             ~ lexeme ~ ".");
     }
+}
+
+/**
+ * A value the generated code already built, as the type the property wants --
+ * the other channel of the same converter.
+ *
+ * **What arrives here is a value, not a spelling.** A nested object and an
+ * array are made by the generated code, in the caller's own scope, under names
+ * this module has never heard of.  There is no lexeme that could stand for
+ * one, and mixing a name in would resolve in the wrong scope even if there
+ * were -- so it is passed as an ordinary argument and the rule is applied to
+ * the type it already has.
+ *
+ * That is what makes a converter taking an object or an array reachable at
+ * all.  A type declaring `static T fromJuice(Panel)` or
+ * `static T fromJuice(Item[])` is found here by exactly the rule that finds
+ * `fromJuice(string)` on the other channel; the rule does not know which
+ * channel is asking, which is the whole point of there being one rule.
+ *
+ * What the value channel cannot do is fold.  This is a function call in the
+ * constructor being generated, so a converter that refuses reports when the
+ * window is built rather than when it is compiled.  A lexeme keeps the
+ * compile-time guarantee; a value never had one to lose.
+ */
+T juiceValue(T, R)(R source)
+{
+    enum how = juiceConversion!(T, R);
+
+    static if (how == JuiceConversion.identity)
+        return source;
+    else static if (how == JuiceConversion.enumName)
+    {
+        import std.conv : to;
+        return to!T(source);
+    }
+    else static if (how == JuiceConversion.fromJuice)
+        return T.fromJuice(source);
+    else static if (how == JuiceConversion.construct)
+        return T(source);
+    else static if (how == JuiceConversion.wrap)
+        return Value(source);
+    else
+        static assert(false, noConversion!(T, R));
+}
+
+/// The ways a value of one type becomes a value of another.
+enum JuiceConversion
+{
+    /// It already is one, or converts to one on its own.
+    identity,
+    /// A string naming a member of the target enumeration.
+    enumName,
+    /// The target declares `static T fromJuice(R)`.
+    fromJuice,
+    /// The target declares a constructor taking one.
+    construct,
+    /// The target is Value, the framework's box, which holds anything at all.
+    wrap,
+    /// None of the above: the markup is asking for something impossible.
+    none
+}
+
+/**
+ * How a source of type R reaches a target of type T -- the whole of what this
+ * markup means by conversion, in one place.
+ *
+ * Both channels read it and neither restates it, because two copies of a rule
+ * are two rules that will eventually disagree.  It asks about *types* only,
+ * which is what lets the value channel ask about a value it was handed and the
+ * lexeme channel about one it folded, and both get the same answer.
+ *
+ * The order is from the exact to the general, and `fromJuice` deliberately
+ * comes before `construct`: a type that says outright how it is built from
+ * markup means it more than a constructor that merely happens to fit.
+ *
+ * `wrap` is last for the same reason it exists: it accepts everything, so any
+ * rule that could apply instead is a better answer than it.  Nothing else
+ * reaches Value today, but a `Value.fromJuice(string)` added tomorrow would
+ * have to win over wrapping the string, and being last is what says so.
+ */
+template juiceConversion(T, R)
+{
+    static if (is(R : T))
+        enum juiceConversion = JuiceConversion.identity;
+    else static if (is(T == enum) && is(R == string))
+        enum juiceConversion = JuiceConversion.enumName;
+    else static if (is(typeof(T.fromJuice(R.init)) == T))
+        enum juiceConversion = JuiceConversion.fromJuice;
+    else static if (!is(R == string) && __traits(hasMember, T, "__ctor")
+                    && is(typeof(T(R.init)) == T))
+    {
+        // A *declared* constructor, never the field-by-field literal D gives
+        // every plain struct: `Color(0.5)` through that would be a "colour"
+        // with one red field rather than a conversion anybody asked for.
+        enum juiceConversion = JuiceConversion.construct;
+    }
+    else static if (is(T == Value) && is(typeof(Value(R.init)) == Value))
+    {
+        // Value is what this framework has instead of `object`, so a property
+        // declared as one is saying it takes whatever the markup writes.  It
+        // needs a branch of its own rather than falling into `construct`
+        // above: a Value is built through `static opCall`, so it has no
+        // `__ctor` for that branch to find -- and the branch cannot drop the
+        // test that misses it without letting every plain struct's
+        // field-by-field literal through.
+        enum juiceConversion = JuiceConversion.wrap;
+    }
+    else
+        enum juiceConversion = JuiceConversion.none;
+}
+
+/// What to say when nothing in the rule applies.
+private template noConversion(T, R)
+{
+    enum noConversion =
+        "No way to make a " ~ T.stringof ~ " out of a " ~ R.stringof
+        ~ ".  A type takes conversions by declaring static " ~ T.stringof
+        ~ " fromJuice(" ~ R.stringof ~ "), or a constructor taking one.";
 }
 
 /**
@@ -242,6 +537,50 @@ version (unittest)
     }
 
     private enum Lean { left, right }
+
+   /*
+    * The fixtures the value channel needs, and the reason it exists: a target
+    * built from something that has no spelling in the markup at all.
+    */
+
+    /// Something the generated code would have made with `new`.
+    private class Cell
+    {
+        int n;
+        this(int n) { this.n = n; }
+    }
+
+    /// The same, but default-buildable, so the markup itself can make one.
+    private class Knob
+    {
+        int n;
+    }
+
+    /// A target reached from an object, and another reached from an array of
+    /// them.  Neither converter could ever be offered a lexeme.
+    private class Holder
+    {
+        Cell held;
+        this(Cell held) { this.held = held; }
+
+        static Holder fromJuice(Cell cell) { return new Holder(cell); }
+    }
+
+    private struct Row
+    {
+        Cell[] cells;
+
+        static Row fromJuice(Cell[] cells) { return Row(cells); }
+    }
+
+    /// A struct that cannot be default-built: the rule must still be able to
+    /// ask about it, because asking is a question about types.
+    private struct Awkward
+    {
+        int n;
+        @disable this();
+        this(int n) { this.n = n; }
+    }
 }
 
 unittest
@@ -298,10 +637,10 @@ unittest
     // The generated code really assigns, conversions included -- the whole
     // markup path end to end, on the fixtures above.
     //
-    // The one test in this module that reaches across to the translator, and
-    // the only reason this module names it anywhere: nothing outside a
-    // unittest here calls into it.
-    import cherry.core.juice.translator : juiceToD;
+    // The one test in this module that reaches across to the compiler, and the
+    // only reason this module names it anywhere: nothing outside a unittest
+    // here calls into it.
+    import cherry.core.juice.compiler : JuiceCompiler;
 
     static class Bucket
     {
@@ -309,18 +648,83 @@ unittest
         float width = 0;
         Span span;
         Lean lean;
+
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Bucket { title: "Cherry", width: 800, span: "2.5", lean: "right" }`,
+                "t.juice", __LINE__));
+        }
     }
 
     auto b = new Bucket;
-
-    with (b)
-    {
-        mixin(juiceToD(`{ title: "Cherry", width: 800, span: "2.5", lean: "right" }`,
-                       "t.juice"));
-    }
 
     assert(b.title == "Cherry");
     assert(b.width == 800);
     assert(b.span.amount == 2.5f);
     assert(b.lean == Lean.right);
+}
+
+unittest
+{
+    // The rule's answer for a Value target, which is the whole of what wrap
+    // adds: anything at all reaches it.
+    static assert(juiceConversion!(Value, string) == JuiceConversion.wrap);
+    static assert(juiceConversion!(Value, int) == JuiceConversion.wrap);
+    static assert(juiceConversion!(Value, Cell) == JuiceConversion.wrap,
+                  "a reference the markup built, and no converter anywhere");
+    static assert(juiceConversion!(Value, Span) == JuiceConversion.wrap);
+
+    // A Value already is one, and identity comes first -- otherwise wrapping
+    // would happen twice and the second one would have to be undone.
+    static assert(juiceConversion!(Value, Value) == JuiceConversion.identity);
+
+    // Nothing else moved.  Without these the tests above would pass just as
+    // well on a rule that had started answering wrap to everything.
+    static assert(juiceConversion!(Span, string) == JuiceConversion.fromJuice);
+    static assert(juiceConversion!(Span, float) == JuiceConversion.construct);
+    static assert(juiceConversion!(Bare, int) == JuiceConversion.none);
+    static assert(juiceConversion!(Lean, string) == JuiceConversion.enumName);
+}
+
+unittest
+{
+    // Both channels box, and neither folds: these are ordinary asserts on
+    // purpose, because a Value is made when the code runs.
+    auto text = juiceLiteral!(Value, `"hello"`);
+    assert(text.get!string == "hello");
+
+    auto number = juiceLiteral!(Value, `42`);
+    assert(number.get!int == 42, "and it keeps the type the lexeme spelled");
+
+    auto cell = new Cell(3);
+    auto held = juiceValue!Value(cell);
+    assert(held.get!Cell is cell);
+}
+
+unittest
+{
+    // End to end: markup putting a nested object and a literal into properties
+    // that hold anything -- the shape a content model needs, and the case that
+    // failed before wrap existed.
+    import cherry.core.juice.compiler : JuiceCompiler;
+
+    static class Crate
+    {
+        Value content;
+        Value label;
+
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Crate { content: Knob { n: 3 }, label: "on the side" }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto crate = new Crate;
+
+    auto knob = crate.content.get!Knob;
+    assert(knob !is null && knob.n == 3, "built by the markup, boxed on the way in");
+    assert(crate.label.get!string == "on the side");
 }

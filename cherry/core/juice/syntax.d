@@ -107,7 +107,6 @@ struct ValueToken
         long         _int;
         real         _real;
         string       _string;
-        ValueToken[] _list;
     }
 
     this(string file, uint line, Type type, string text = null)
@@ -153,7 +152,7 @@ struct ValueToken
     this(string file, uint line, ValueToken[] expression)
     {
         this(file, line, Type.expression);
-        _data._list = expression;
+        _expression = expression;
     }
 
     T get(T)() const
@@ -291,7 +290,20 @@ struct ValueToken
     @property const(ValueToken[]) expression() const
     {
         assert(_type == Type.expression || _type == Type.expressionBinding);
-        return _data._list;
+        return _expression;
+    }
+
+   /*
+    * The same parts, mutable, for the parser that is still assembling them.
+    *
+    * Package-visible rather than public: an expression is finished by the time
+    * anybody outside looks at it, and const above says so.  The parser needs to
+    * take a part back out -- an expression that collapsed to one token is that
+    * token -- and a const copy cannot be assigned to a token it owns.
+    */
+    package @property ref ValueToken[] parts() return
+    {
+        return _expression;
     }
 
     void addToExpr(ValueToken part)
@@ -305,38 +317,38 @@ struct ValueToken
     }
     do {
         if (part._type == Type.operator &&
-            _data._list.length > 0)
+            _expression.length > 0)
         {
             if (part._data._int == Operator.unaryMinus)
             {
-                if (_data._list.back._type == Type.integerLiteral)
+                if (_expression[$ - 1]._type == Type.integerLiteral)
                 {
-                    if (_data._list.back._data._int >= 0)
-                        _data._list.back._data._int = -(_data._list.back._data._int);
+                    if (_expression[$ - 1]._data._int >= 0)
+                        _expression[$ - 1]._data._int = -(_expression[$ - 1]._data._int);
                     else
                     {
-                        _data._list.back._type = Type.floatLiteral;
-                        _data._list.back._data._real = -cast(ulong)(_data._list.back._data._int);                        
+                        _expression[$ - 1]._type = Type.floatLiteral;
+                        _expression[$ - 1]._data._real = -cast(ulong)(_expression[$ - 1]._data._int);                        
                     }
 
                     return;
                 }
-                else if (_data._list.back._type == Type.floatLiteral)
+                else if (_expression[$ - 1]._type == Type.floatLiteral)
                 {
-                    _data._list.back._data._real = -(_data._list.back._data._real);
+                    _expression[$ - 1]._data._real = -(_expression[$ - 1]._data._real);
                     return;
                 }
             }
             else if (part._data._int == Operator.not)
             {
-                if (_data._list.back._type == Type.integerLiteral)
+                if (_expression[$ - 1]._type == Type.integerLiteral)
                 {
-                    _data._list.back._data._int = !_data._list.back._data._int;
+                    _expression[$ - 1]._data._int = !_expression[$ - 1]._data._int;
                     return;
                 }
-                else if (_data._list.back._type == Type.floatLiteral)
+                else if (_expression[$ - 1]._type == Type.floatLiteral)
                 {
-                    _data._list.back._data._real = !_data._list.back._data._real;
+                    _expression[$ - 1]._data._real = !_expression[$ - 1]._data._real;
                     return;
                 }
             }
@@ -346,7 +358,7 @@ struct ValueToken
             }
         }
         
-        _data._list ~= part;
+        _expression ~= part;
     }
 
     @property string file() const pure @safe nothrow 
@@ -400,6 +412,12 @@ private:
     string _file;
     string _text;
     Store  _data;
+
+    // Outside the union on purpose: an expression is built by appending, and
+    // CTFE refuses to write through an overlapped field -- so kept here it
+    // could not be built at compile time at all, which is where the markup is
+    // read.  The cost is a slice per token, all of them parse-time objects.
+    ValueToken[] _expression;
     Type   _type;
 
     void conversionError(string type) const

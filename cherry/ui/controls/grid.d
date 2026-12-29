@@ -1992,24 +1992,50 @@ unittest
     assertThrown(GridLength.fromJuice(""));
 }
 
+version (unittest)
+{
+   /*
+    * A definition that configures itself from markup.  One class per spelling,
+    * because the root object of a juice document is the class the generated
+    * code lands in -- there is no way to point it at a variable instead.
+    */
+    private static class WordRow : RowDefinition
+    {
+        this()
+        {
+            import cherry.core.juice.compiler : JuiceCompiler;
+            mixin(JuiceCompiler.loadFromText(`WordRow { height: "auto" }`, "t.juice", __LINE__));
+        }
+    }
+
+    private static class StarRow : RowDefinition
+    {
+        this()
+        {
+            import cherry.core.juice.compiler : JuiceCompiler;
+            mixin(JuiceCompiler.loadFromText(`StarRow { height: "2*" }`, "t.juice", __LINE__));
+        }
+    }
+
+    private static class PixelColumn : ColumnDefinition
+    {
+        this()
+        {
+            import cherry.core.juice.compiler : JuiceCompiler;
+            mixin(JuiceCompiler.loadFromText(`PixelColumn { width: 100 }`, "t.juice", __LINE__));
+        }
+    }
+}
+
 unittest
 {
     // The whole markup path: a definition configured by generated code, the
     // conversion resolved by the definition's own property type.
-    import cherry.core.juice : juiceLiteral, juiceToD;
-
-    auto byWord = new RowDefinition;
-    with (byWord) { mixin(juiceToD(`{ height: "auto" }`, "t.juice")); }
-    assert(byWord.height.isAuto);
-
-    auto byStar = new RowDefinition;
-    with (byStar) { mixin(juiceToD(`{ height: "2*" }`, "t.juice")); }
-    assert(byStar.height == GridLength.star(2));
+    assert((new WordRow).height.isAuto);
+    assert((new StarRow).height == GridLength.star(2));
 
     // A bare number is not even quoted: it reaches the declared constructor.
-    auto byNumber = new ColumnDefinition;
-    with (byNumber) { mixin(juiceToD(`{ width: 100 }`, "t.juice")); }
-    assert(byNumber.width == GridLength(100));
+    assert((new PixelColumn).width == GridLength(100));
 }
 
 unittest
@@ -2048,17 +2074,18 @@ version (unittest)
     {
         void initializeComponents()
         {
-            import cherry.core.juice : juiceLiteral, juiceToD, setJuiceProperty;
+            import cherry.core.juice.compiler : JuiceCompiler;
 
-            mixin(juiceToD(`{ Grid.row: 1, Grid.column: 0, Grid.columnSpan: 2 }`,
-                           "t.juice"));
+            mixin(JuiceCompiler.loadFromText(
+                `{ Grid.row: 1, Grid.column: 0, Grid.columnSpan: 2 }`,
+                "t.juice", __LINE__));
         }
 
         void misspell()
         {
-            import cherry.core.juice : juiceLiteral, juiceToD, setJuiceProperty;
+            import cherry.core.juice.compiler : JuiceCompiler;
 
-            mixin(juiceToD("{\n    Grid.rowe: 1\n}", "t.juice"));
+            mixin(JuiceCompiler.loadFromText("{\n    Grid.rowe: 1\n}", "t.juice"));
         }
     }
 }

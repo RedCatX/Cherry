@@ -1,0 +1,99 @@
+module cherry.core.juice.compiler_test;
+
+/*
+ * The compiler exercised the way it is used: markup compiled into a class and
+ * the class then built.
+ *
+ * **A module of its own, and not by taste.** These tests run the compiler at
+ * compile time, and a compile-time call into a module that is itself still
+ * being analysed reaches paths the compiler has not finished with -- DMD says
+ * "cannot interpret ... at compile time" and names an ordinary array append.
+ * From here the same markup compiles, because compiler.d is done by then.
+ * cherry/core/obj_test.d exists for the same kind of reason.
+ *
+ * It also proves something no test inside the package can: **this module
+ * imports the compiler and nothing else.** Not convert.d, which holds
+ * juiceLiteral and juiceValue; not cherry.core.rtti, which holds getRtti; not
+ * even std.conv.  Everything the generated code needs, it imports itself.
+ */
+
+import cherry.core.juice.compiler;
+
+version (unittest)
+{
+   /*
+    * A target with one property of each shape the compiler has a path for,
+    * and a derived class to put into a base-typed array.
+    */
+    private class Leaf { int n; }
+    private class Twig : Leaf { }
+
+    private class Board
+    {
+        string title;
+        int    width;
+        Leaf   leaf;
+        Leaf[] leaves;
+    }
+}
+
+unittest
+{
+    // Two properties in one object -- the second is the one that catches a
+    // property left behind on the stack.
+    static class Filled : Board
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Filled { title: "App", width: 800 }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto filled = new Filled;
+
+    assert(filled.title == "App");
+    assert(filled.width == 800);
+}
+
+unittest
+{
+    // An object and an array as property values: the value channel, which is
+    // the only one that could carry either -- neither has a spelling in the
+    // markup for juiceLiteral to restore.
+    static class Grown : Board
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Grown { leaf: Leaf {}, leaves: [ Leaf {}, Twig {} ] }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto grown = new Grown;
+
+    assert(grown.leaf !is null);
+    assert(grown.leaves.length == 2);
+    assert(cast(Twig) grown.leaves[1] !is null,
+           "a derived element lands in the base array the property declares");
+}
+
+unittest
+{
+    // Two juice files in one constructor.  Each mixin is a block of its own,
+    // so the names the compiler invents -- the file name among them -- belong
+    // to one of them and do not collide.
+    static class Twice : Board
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(`Twice { title: "one" }`, "a.juice", __LINE__));
+            mixin(JuiceCompiler.loadFromText(`Twice { width: 5 }`, "b.juice", __LINE__));
+        }
+    }
+
+    auto twice = new Twice;
+
+    assert(twice.title == "one" && twice.width == 5);
+}
