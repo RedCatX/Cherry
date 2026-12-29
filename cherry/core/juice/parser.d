@@ -72,6 +72,7 @@ struct Parser(T)
     this(string text, uint line, string file)
     {
         _line = line;
+        _eventLine = line;
         _file = file;
         _text = text;
         _evt = ParserEvent.ready;
@@ -179,7 +180,7 @@ struct Parser(T)
                                     _evt = ParserEvent.endArray;
                                 }
                                 else
-                                    expected(peekToken().line, "`}`", "`]`");
+                                    expected(_curToken.line, "`}`", "`]`");
                             }
                             else 
                             {
@@ -191,6 +192,7 @@ struct Parser(T)
                                 else if (isDictionary())
                                 {
                                     _value = ValueToken();
+                                    _eventLine = peekToken().line;
                                     doExpression();
                                     checkToken(Token.Type.colon);
                                     _evt = ParserEvent.key;
@@ -216,7 +218,7 @@ struct Parser(T)
                                 _evt = ParserEvent.endArray;
                             }
                             else
-                                expected(peekToken().line, "`}`", "`]`");
+                                expected(_curToken.line, "`}`", "`]`");
                         }
                         else if (_text.empty && _leftBraceCount == 0)
                         {
@@ -244,6 +246,16 @@ struct Parser(T)
 
             case ParserEvent.end:
                 break;
+        }
+
+        // What closes is reported where its bracket stands, and that bracket
+        // is the last thing read.  Everything else notes its line on the way
+        // in, because by now more than its first token may have been read.
+        if (_evt == ParserEvent.endObject ||
+            _evt == ParserEvent.endArray ||
+            _evt == ParserEvent.endVersionBlock)
+        {
+            _eventLine = _curToken.line;
         }
     }
 
@@ -282,9 +294,17 @@ struct Parser(T)
         return _file;
 	}
 
+   /**
+    * The line the current event is on: where the first token of what it reports
+    * stands, or the closing bracket for the events that end something.
+    *
+    * Not how far the text has been read, which is usually further: telling a
+    * value from an object, or finding the end of an expression, takes a look at
+    * the token after it.
+    */
     @property uint line() const pure @safe nothrow
 	{
-        return _line;
+        return _eventLine;
 	}
 
 private:
@@ -355,10 +375,32 @@ private:
             _text.popFront();
         }
 
-        if (c == '\n')
+        return c;
+    }
+
+   /*
+    * Reads one character, and the only place that does: everything else either
+    * looks ahead or comes here.
+    *
+    * That is what keeps the line count right.  A line ends when its newline is
+    * read, not when somebody looks at it -- a brace is looked past the moment
+    * it is read, and counting there puts the last token of every line on the
+    * line below.
+    */
+    Char takeChar()
+    {
+        Char c;
+
+        if (_nextCh.isNull)
+            c = popChar();
+        else
         {
-            _line++;
+            c = _nextCh.get;
+            _nextCh.nullify();
         }
+
+        if (c == '\n')
+            _line++;
 
         return c;
     }
@@ -403,7 +445,7 @@ private:
                 {
                     while (!c.isNull && c != '\n')
                     {
-                        _nextCh.nullify();
+                        takeChar();
                         c = peekCharNullable();
                     }
                 }
@@ -412,7 +454,7 @@ private:
                     Char prev = 0;
                     int commentStart = _line;
 
-                    _nextCh.nullify();
+                    takeChar();
                     c = peekCharNullable();
 
                     while (!c.isNull && (prev != '*' || c.get() != '/'))
@@ -422,13 +464,13 @@ private:
                         else
                             prev = c.get();
 
-                        _nextCh.nullify();
+                        takeChar();
                         c = peekCharNullable();
                     }
 
                     if (!c.isNull)
                     {
-                        _nextCh.nullify();
+                        takeChar();
                         c = peekCharNullable();
                     } 
                     else
@@ -441,7 +483,7 @@ private:
             {
                 return;
             }
-            _nextCh.nullify();
+            takeChar();
         }
     }
 
@@ -449,13 +491,7 @@ private:
     {
         static if (SkipWhitespace) skipWhitespace();
 
-        if (!_nextCh.isNull)
-        {
-            _curCh = _nextCh.get;
-            _nextCh.nullify();
-        }
-        else
-            _curCh = popChar();
+        _curCh = takeChar();
 
         return _curCh.get;
     }
@@ -492,8 +528,10 @@ private:
 
     Token getToken()
     {
+        // The line of the token, so not before the space ahead of it is gone.
+        skipWhitespace();
         uint line = _line;
-        auto ch = getChar!true();
+        auto ch = getChar();
         auto next = peekChar();
 
         // Skip comments
@@ -1431,6 +1469,8 @@ private:
 
     void doModule()
     {
+        _eventLine = peekToken().line;
+
         if (peekToken().type == Token.Type.identifier)
         {
             Token cur = nextToken();
@@ -1474,6 +1514,7 @@ private:
     void doProperty()
     {
         auto cur = nextToken();
+        _eventLine = cur.line;
 
         if (cur.type == Token.Type.ver)
         {
@@ -1498,6 +1539,8 @@ private:
 
     void doPropertyValue()
     {
+        _eventLine = peekToken().line;
+
         if (peekToken().type == Token.Type.leftBrace)
         {
             doObject();
@@ -1533,6 +1576,8 @@ private:
 
     void doValue()
     {
+        _eventLine = peekToken().line;
+
         if (peekToken().type == Token.Type.identifier)
         {
             auto t = nextToken();
@@ -2012,7 +2057,8 @@ private:
         Type   type;
     }
 
-    uint           _line;
+    uint           _line;       // how far the text has been read
+    uint           _eventLine;  // where the current event is; see line
     string         _file;
     T              _text;
     ParserEvent    _evt;
@@ -2056,6 +2102,64 @@ unittest
     assert(p.event == ParserEvent.endObject);
     p.next();
     assert(p.event == ParserEvent.end);
+}
+
+unittest
+{
+    // Every event stands on the line that what it reports begins on, wherever
+    // the line breaks are.
+    static struct Place { ParserEvent event; uint line; }
+
+    static Place[] places(string markup)
+    {
+        Place[] found;
+        auto p = createParser(markup, 1, "t.juice");
+
+        for (p.next(); p.event != ParserEvent.end; p.next())
+            found ~= Place(p.event, p.line);
+
+        return found;
+    }
+
+    with (ParserEvent)
+    {
+        // A brace at the end of a line, and values there too.
+        assert(places("Box {\n    a: Box {\n        b: 1\n    },\n    c: [\n        2,\n        {\n        }\n    ]\n}\n")
+               == [Place(startObject, 1),
+                   Place(property, 2), Place(startObject, 2),
+                   Place(property, 3), Place(value, 3), Place(endObject, 4),
+                   Place(property, 5), Place(startArray, 5),
+                   Place(value, 6),
+                   Place(startObject, 7), Place(endObject, 8), Place(endArray, 9),
+                   Place(endObject, 10)]);
+
+        // A brace on a line of its own: the object begins with its class.
+        assert(places("Box\n{\n    a:\n        Box => box\n        {\n        }\n}")
+               == [Place(startObject, 1),
+                   Place(property, 3), Place(startObject, 4), Place(endObject, 6),
+                   Place(endObject, 7)]);
+
+        // The keys of a dictionary, and a block for one version.
+        assert(places("{\n    a: [\n        1: 2,\n        3:\n            4\n    ],\n    version (X) {\n        b: 5\n    }\n}")
+               == [Place(startObject, 1),
+                   Place(property, 2), Place(startArray, 2),
+                   Place(key, 3), Place(value, 3), Place(key, 4), Place(value, 5), Place(endArray, 6),
+                   Place(startVersionBlock, 7),
+                   Place(property, 8), Place(value, 8), Place(endVersionBlock, 9),
+                   Place(endObject, 10)]);
+    }
+
+    // What the lexer and the parser refuse is reported the same way.
+    static string refusal(string markup)
+    {
+        return collectExceptionMsg!JUICEException(places(markup));
+    }
+
+    assert(refusal("Box {\n    5\n}") == "t.juice(2): Expected property name but value found.");
+    assert(refusal("Box {\n    a: 0x\n}")
+           == "t.juice(2): `0x` isn't a valid integer literal, use `0x0` instead");
+    assert(refusal("Box {\n    a: 1\n    b: 2\n}") == "t.juice(3): Expected `}`");
+    assert(refusal("Box {\n    a: 1 ]\n}") == "t.juice(2): Expected `}` but `]` found.");
 }
 
 unittest 
