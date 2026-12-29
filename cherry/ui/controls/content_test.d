@@ -79,6 +79,57 @@ unittest
     assert(no.arrangedRect == Rect(0, 35, 580, 30));
 }
 
+/*
+ * The same window with every element written right into the one it is in.
+ */
+private class ShortDialog : Window
+{
+    TestPlatformWindow platform;
+    StackPanel buttons;
+
+    this()
+    {
+        super((PlatformWindowHost host) {
+            platform = new TestPlatformWindow(host);
+            return cast(PlatformWindow) platform;
+        });
+
+        mixin(JuiceCompiler.loadFromText(
+            `ShortDialog {
+                 title: "Sure?",
+                 padding: 10,
+                 StackPanel => buttons {
+                     spacing: 5,
+                     Button { height: 30, text: "Yes" }
+                     Button { height: 30, Control { cornerRadius: 3 } }
+                 }
+             }`,
+            "t.juice", __LINE__));
+    }
+}
+
+unittest
+{
+    // Without `content` and `children` it is the same window.
+    auto dialog = new ShortDialog;
+
+    assert(dialog.title == "Sure?");
+    assert(dialog.content is dialog.buttons && dialog.buttons.parent is dialog);
+    assert(dialog.buttons.children.length == 2);
+
+    auto yes = cast(Button) dialog.buttons.children[0];
+    auto no = cast(Button) dialog.buttons.children[1];
+
+    assert(yes.text == "Yes");
+    assert((cast(Control) no.content).cornerRadius == 3);
+    assert(no.content.root is dialog);
+
+    dialog.updateLayout();
+    assert(dialog.buttons.arrangedRect == Rect(10, 10, 580, 380));
+    assert(yes.arrangedRect == Rect(0, 0, 580, 30));
+    assert(no.arrangedRect == Rect(0, 35, 580, 30));
+}
+
 unittest
 {
     // What does not fit is refused while the markup is being compiled: several
@@ -97,6 +148,12 @@ unittest
                 `Frame { content: [ Button {}, Button {} ] }`, "t.juice", __LINE__));
         }
 
+        void severalInside()()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Frame { Button {} Button {} }`, "t.juice", __LINE__));
+        }
+
         void words()()
         {
             mixin(JuiceCompiler.loadFromText(
@@ -106,6 +163,7 @@ unittest
 
     auto frame = new Frame;
     static assert(!__traits(compiles, frame.several()));
+    static assert(!__traits(compiles, frame.severalInside()));
     static assert(!__traits(compiles, frame.words()));
     static assert(__traits(compiles, frame.one()));
 

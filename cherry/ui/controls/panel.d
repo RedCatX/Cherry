@@ -9,6 +9,7 @@ module cherry.ui.controls.panel;
  * banner has the whole story.  Tests that need real panels live with them.
  */
 
+import cherry.core.juice.convert : juiceContent;
 import cherry.ui.element;
 
 /**
@@ -30,7 +31,11 @@ import cherry.ui.element;
  * **Walk logicalChildren in a layout pass, not children.** Arranging a child
  * can run a handler that adds or removes another one, and only the first of
  * the two is a snapshot.
+ *
+ * The children are the default property in markup, so they are written right
+ * into the panel: `StackPanel { Button {} Button {} }`.
  */
+@juiceContent("children")
 abstract class Panel : Element
 {
     this()

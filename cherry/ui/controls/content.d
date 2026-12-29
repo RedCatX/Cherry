@@ -11,6 +11,7 @@ module cherry.ui.controls.content;
  * live next door, in content_test.d and control_test.d, which nothing imports.
  */
 
+import cherry.core.juice.convert : juiceContent;
 import cherry.ui.controls.control;
 import cherry.ui.element;
 
@@ -23,11 +24,13 @@ import cherry.ui.element;
  * content gives all of its room, less the border and the padding, to the one
  * thing in it.  To show several, make the content a panel.
  *
- * In markup it is a property like any other:
+ * In markup it is the default property, so the element is written right into
+ * the control -- as `content: StackPanel { ... }` it means the same:
  * ---
  * Window {
- *     content: StackPanel {
- *         children: [ Button { text: "Yes" }, Button { text: "No" } ]
+ *     StackPanel {
+ *         Button { text: "Yes" }
+ *         Button { text: "No" }
  *     }
  * }
  * ---
@@ -36,6 +39,7 @@ import cherry.ui.element;
  * stops short of WPF.  Showing a string or a piece of data takes a template to
  * turn it into elements, and there are none yet.
  */
+@juiceContent("content")
 class ContentControl : Control
 {
    /**
