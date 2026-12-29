@@ -5,6 +5,7 @@ import cherry.core.obj;
 import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
+import cherry.core.containers.collection;
 import cherry.platform.render : DrawingContext, Matrix, Rect, Size, Thickness;
 import cherry.ui.event;
 import cherry.ui.layout : LayoutManager;
@@ -522,6 +523,12 @@ class Element : Visual
     @property ChildrenView children() pure nothrow @nogc
     {
         return ChildrenView(_children);
+    }
+
+    /// The child element at the specified index.
+    Element childAt(size_t index) const 
+    { 
+        assert(false, "The element has no children"); 
     }
 
    /**
@@ -1896,6 +1903,478 @@ class SizeChangedEventArgs : RoutedEventArgs
 private:
     Size _previousSize;
     Size _newSize;
+}
+
+/// Thrown when a referenced $(D Element) is not found in an $(D Elements) collection.
+class ElementNotFoundException : Exception
+{
+    this(string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
+    {
+        super(msg, file, line);
+    }
+}
+
+/// Thrown when a $(D null) element is added to an $(D Elements) collection.
+class NullElementException : Exception
+{
+    this(string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
+    {
+        super(msg, file, line);
+    }
+}
+
+/**
+* Thrown when adding an element would break the "one element, one parent"
+* rule: the element already has a parent, it occurs more than once in the
+* array being assigned, or it would be stored at several positions at once.
+* Also thrown when the element is the owner of the collection or one of the
+* owner's ancestors, which would close the tree into a cycle.
+*/
+class ElementParentException : Exception
+{
+    this(string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
+    {
+        super(msg, file, line);
+    }
+}
+
+/**
+* A collection of the child elements of an owner element.
+*
+* An element cannot be in two places at the same time, so the collection
+* enforces the "one element, one parent" rule with the $(D parent) property of
+* the element:
+* $(UL
+*   $(LI Only an element without a parent can be added. Adding sets its
+*        parent to the owner $(I before) $(D onChanged) is raised, so handlers
+*        already see a consistent state.)
+*   $(LI The owner and its ancestors cannot be added. The root of a tree has
+*        no parent either, so the rule above would let it in under its own
+*        descendant.)
+*   $(LI Removing resets the parent to $(D null) $(I after) the
+*        $(D OperationKind.beforeRemove) handlers have run. If a handler throws,
+*        the removal is cancelled and the parents stay untouched. By the time
+*        $(D OperationKind.removed) is raised the elements are out of the
+*        collection and have no parent.)
+*   $(LI Replacing an item with $(D set) resets the parent of the replaced
+*        element. Replacing an element with itself is rejected like adding any
+*        other element that already has a parent.)
+*   $(LI $(D c = [a, b, c]) replaces the whole content. The array is checked
+*        as a whole before anything is removed, so elements that are in the
+*        collection now may appear in it again, while duplicates and elements
+*        of other parents are rejected without changing the collection.)
+*   $(LI A range of several positions cannot be assigned with one element
+*        ($(D c[1 .. 3] = e)): the same element cannot occupy several
+*        positions.)
+* )
+*
+* The class relies on the invariant that an element's parent is the owner
+* $(I if and only if) the element is in this collection. Therefore an owner
+* must have at most one $(D Elements) collection, and the $(D parent) setter of
+* $(D Element) must not modify the collection it is called from.
+*/
+class Elements : Collection!Element
+{
+    /// Returned by search methods when nothing is found.
+    enum size_t notFound = size_t.max;
+
+    /**
+    * Creates an empty collection.
+    *
+    * Params:
+    *   owner = The element that becomes the parent of every element added to
+    *           this collection. Must not be $(D null): an element with a
+    *           $(D null) parent would look as if it was not in any collection.
+    */
+    this(Element owner)
+    in {
+        assert(owner !is null, "The owner of an Elements collection must not be null");
+    }
+    do {
+        _owner = owner;
+    }
+
+    // Declaring opIndexAssign here hides the overloads of the base class, so
+    // both of them are overridden explicitly.
+
+    /**
+    * Replaces the element at the specified index.
+    *
+    * Params:
+    *   e = The new element; it must not have a parent.
+    *   i = The index of the element to replace. Must be less than $(D length).
+    *
+    * Returns:
+    *   The element that was set.
+    */
+    override Element opIndexAssign(Element e, size_t i)
+    {
+        return super.opIndexAssign(e, i);
+    }
+
+    /**
+    * Assigns an element to a range of positions - which is only allowed for a
+    * range of at most one position, because the same element cannot be in
+    * several places at once.
+    *
+    * Params:
+    *   e = The element to assign.
+    *   s = The range $(D [s[0] .. s[1])), as given by $(D c[a .. b]).
+    *
+    * Throws:
+    *   $(D ElementParentException) if the range has more than one position.
+    */
+    override void opIndexAssign(Element e, size_t[2] s)
+    in {
+        assert(s[0] <= s[1] && s[1] <= length, "Slice is out of range");
+    }
+    do {
+        immutable n = s[1] - s[0];
+
+        if (n > 1)
+            throw new ElementParentException("A single element cannot occupy several positions");
+
+        // A single position goes through set(), which also resets the parent
+        // of the element that is being replaced.
+        if (n == 1)
+            opIndexAssign(e, s[0]);
+    }
+
+    // Declaring remove(Element) hides remove(size_t) of the base class.
+    alias remove = CollectionBase.remove;
+
+    /**
+    * Returns the index of the specified element.
+    *
+    * An element whose parent is not the owner cannot be in this collection,
+    * so such elements are rejected without searching.
+    *
+    * Params:
+    *   element = The element to find.
+    *
+    * Returns:
+    *   The index of the element, or $(D notFound) if the collection does not
+    *   contain it.
+    */
+    size_t indexOf(Element element) const
+    {
+        if (element is null || element.parent !is _owner)
+            return notFound;
+
+        foreach (i; 0 .. length)
+            if (_container[i].get!Element is element)
+                return i;
+
+        return notFound;
+    }
+
+    /**
+    * Returns the element at the specified index.
+    *
+    * Params:
+    *   index = The index of the element. Must be less than $(D length).
+    *
+    * Returns:
+    *   The element at the specified index.
+    */
+    Element elementAt(size_t index) const
+    {
+        return item(index).get!Element;
+    }
+
+    /**
+    * Returns true if the specified element is in this collection.
+    *
+    * Params:
+    *   element = The element to look for.
+    */
+    bool contains(Element element) const
+    {
+        return indexOf(element) != notFound;
+    }
+
+    /**
+    * Inserts an element before the reference element.
+    *
+    * Params:
+    *   newElement       = The element to insert; it must not have a parent.
+    *   referenceElement = An element of this collection.
+    *
+    * Throws:
+    *   $(D ElementNotFoundException) if $(D referenceElement) is not in this
+    *   collection, $(D NullElementException) or $(D ElementParentException)
+    *   if $(D newElement) cannot be added.
+    */
+    void insertBefore(Element newElement, Element referenceElement)
+    {
+        insert(newElement, requireIndexOf(referenceElement));
+    }
+
+    /**
+    * Inserts an element after the reference element.
+    *
+    * Params:
+    *   newElement       = The element to insert; it must not have a parent.
+    *   referenceElement = An element of this collection.
+    *
+    * Throws:
+    *   $(D ElementNotFoundException) if $(D referenceElement) is not in this
+    *   collection, $(D NullElementException) or $(D ElementParentException)
+    *   if $(D newElement) cannot be added.
+    */
+    void insertAfter(Element newElement, Element referenceElement)
+    {
+        insert(newElement, requireIndexOf(referenceElement) + 1);
+    }
+
+    /**
+    * Removes the specified element from this collection.
+    *
+    * Params:
+    *   element = The element to remove.
+    *
+    * Throws:
+    *   $(D ElementNotFoundException) if the element is not in this collection.
+    */
+    void remove(Element element)
+    {
+        remove(requireIndexOf(element));
+    }
+
+protected:
+    /**
+    * Returns the index of the specified element.
+    *
+    * Throws:
+    *   $(D ElementNotFoundException) if the element is not in this collection.
+    */
+    size_t requireIndexOf(Element element) const
+    {
+        immutable i = indexOf(element);
+
+        if (i == notFound)
+            throw new ElementNotFoundException("The Element is not in this collection");
+
+        return i;
+    }
+
+    /**
+    * Checks a single element that is about to be added.
+    *
+    * Throws:
+    *   $(D ValueTypeException) if the value is not an $(D Element),
+    *   $(D NullElementException) if it is $(D null) and
+    *   $(D ElementParentException) if the element already has a parent or is
+    *   the owner or one of its ancestors.
+    */
+    override void validateValue(Value v)
+    {
+        super.validateValue(v);
+
+        auto e = v.get!Element;
+
+        if (e is null)
+            throw new NullElementException("Null element cannot be added");
+        if (e.parent !is null)
+            throw new ElementParentException("The element already has a parent");
+
+        checkAcyclic(e);
+    }
+
+    /**
+    * Checks a whole array that is about to replace the content of the
+    * collection, before anything is removed.
+    *
+    * Unlike $(D validateValue) it accepts elements that are in the collection
+    * right now (their parent is the owner): they are detached when the old
+    * content is cleared and added again afterwards. Elements of other parents,
+    * the owner and its ancestors, $(D null) elements and elements that occur
+    * more than once are rejected.
+    * Duplicates are found in linear time by remembering the identity of every
+    * element seen so far.
+    *
+    * Throws:
+    *   $(D ValueTypeException), $(D NullElementException) or
+    *   $(D ElementParentException); the collection is left unchanged.
+    */
+    override void validateItems(Value[] items)
+    {
+        // identity of the objects, not opEquals / toHash of Element
+        bool[void*] seen;
+
+        foreach (v; items)
+        {
+            super.validateValue(v);
+
+            auto e = v.get!Element;
+
+            if (e is null)
+                throw new NullElementException("Null element cannot be added");
+            if (e.parent !is null && e.parent !is _owner)
+                throw new ElementParentException("The element already has a parent");
+
+            checkAcyclic(e);
+
+            void* key = cast(void*) e;
+
+            if (key in seen)
+                throw new ElementParentException("The same element occurs more than once");
+
+            seen[key] = true;
+        }
+    }
+
+    /**
+    * Keeps the $(D parent) of the elements in sync with the collection and
+    * then raises $(D onChanged).
+    */
+    override void notify(OperationKind kind, size_t index, size_t newIndex,
+                         size_t count, Value oldValue = Value.init,
+                         Value[] removedItems = null)
+    {
+        switch (kind)
+        {
+            case OperationKind.append:
+            case OperationKind.insert:
+                elementAt(index)._parent = _owner;
+                super.notify(kind, index, newIndex, count, oldValue);
+                break;
+
+            case OperationKind.set:
+                // only single items can be replaced, see opIndexAssign
+                if (!oldValue.empty)
+                    oldValue.get!Element._parent = null;
+                elementAt(index)._parent = _owner;
+                super.notify(kind, index, newIndex, count, oldValue);
+                break;
+
+            case OperationKind.beforeRemove:
+                // a handler can still cancel the removal by throwing
+                super.notify(kind, index, newIndex, count, oldValue);
+                foreach (i; index .. index + count)
+                    elementAt(i)._parent = null;
+                break;
+
+            default:
+                super.notify(kind, index, newIndex, count, oldValue, removedItems);
+        }
+    }
+
+private:
+    /// Rejects an element whose subtree the owner is already in.
+    void checkAcyclic(Element e) const
+    {
+        if (e is _owner || e.isAncestorOf(_owner))
+            throw new ElementParentException("Adding this element would create a cycle in the tree");
+    }
+
+    Element _owner;
+}
+
+/// Elements keeps the parent of every element in step with the collection.
+unittest
+{
+    import std.algorithm.comparison : equal;
+    import std.exception : assertThrown;
+
+    auto owner = new Element;
+    auto c = new Elements(owner);
+    auto x = new Element;
+    auto y = new Element;
+    auto z = new Element;
+
+    c.add(x);
+    c.insertBefore(y, x);
+    c.insertAfter(z, y);
+    assert(c[].equal!"a is b"([y, z, x]));
+    assert(x.parent is owner && y.parent is owner && z.parent is owner);
+    assert(c.indexOf(x) == 2);
+
+    // one element, one parent
+    assertThrown!ElementParentException(c.add(x));
+    assertThrown!ElementParentException(new Elements(new Element).add(x));
+    assertThrown!NullElementException(c.add(cast(Element) null));
+    assertThrown!ElementParentException(c[0 .. 2] = new Element);
+    assertThrown!ElementNotFoundException(c.remove(new Element));
+    assert(c.length == 3);
+
+    // replacing releases the element that was there
+    auto w = new Element;
+    c[1] = w;
+    assert(z.parent is null);
+    assert(w.parent is owner);
+
+    // the parent is still set in beforeRemove and already reset in removed
+    Element watched = w;
+    bool before, after, veto;
+
+    void handler(OperationKind kind, ChangedEventArgs args)
+    {
+        if (kind == OperationKind.beforeRemove)
+        {
+            before = watched.parent is owner && c.contains(watched);
+            if (veto)
+                throw new Exception("no");
+        }
+        else if (kind == OperationKind.removed)
+        {
+            after = watched.parent is null && !c.contains(watched)
+                    && args.removedItems[0].get!Element is watched;
+        }
+    }
+
+    c.onChanged ~= &handler;
+
+    veto = true;
+    assertThrown(c.remove(w));
+    assert(before && !after);
+    assert(w.parent is owner && c.length == 3);
+
+    veto = false;
+    c.remove(w);
+    assert(after);
+    assert(c[].equal!"a is b"([y, x]));
+
+    c.onChanged -= &handler;
+
+    // assigning an array may reuse the current elements, but not repeat them
+    c = [x, z, y];
+    assert(c[].equal!"a is b"([x, z, y]));
+    assertThrown!ElementParentException(c = [w, w]);
+    assert(c[].equal!"a is b"([x, z, y]));
+    assert(w.parent is null);
+
+    c.clear();
+    assert(x.parent is null && y.parent is null && z.parent is null);
+}
+
+/// The tree stays acyclic: neither the owner nor its ancestors can be added.
+unittest
+{
+    import std.exception : assertThrown;
+
+    auto root = new Element;
+    auto middle = new Element;
+    auto leaf = new Element;
+    auto rootItems = new Elements(root);
+    auto middleItems = new Elements(middle);
+    auto leafItems = new Elements(leaf);
+
+    rootItems.add(middle);
+    middleItems.add(leaf);
+
+    // root has no parent, so only the ancestor check can stop it
+    assertThrown!ElementParentException(leafItems.add(root));
+    assertThrown!ElementParentException(leafItems.insert(root, 0));
+    assertThrown!ElementParentException(rootItems.add(root));
+
+    auto spare = new Element;
+    leafItems.add(spare);
+    assertThrown!ElementParentException(leafItems[0] = root);
+    assertThrown!ElementParentException(leafItems = [spare, root]);
+    assert(leafItems.length == 1 && leafItems[0] is spare);
+    assert(spare.parent is leaf);
+    assert(root.parent is null);
 }
 
 /**
