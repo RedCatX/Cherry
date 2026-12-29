@@ -637,7 +637,7 @@ private:
  * Builds an EventAccessor over a private Multicast field -- the common case
  * for a plain event:
  * ---
- * @event @property auto onTick() { return eventAccessor(&_onTick); }
+ * @event auto onTick() { return eventAccessor(&_onTick); }
  * ---
  */
 EventAccessor!H eventAccessor(H)(Multicast!H* field)

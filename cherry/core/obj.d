@@ -4,6 +4,7 @@ import cherry.core.rtti;
 import cherry.core.value;
 import cherry.core.property;
 import cherry.core.threading;
+import cherry.core.multicast;
 
 /**
  * Base class for every object that participates in the Cherry property system.
@@ -17,6 +18,29 @@ import cherry.core.threading;
  * the thread that created it, which is what makes the affinity checks below
  * meaningful.
  */
+/**
+ * What a bound property needs from whatever is driving it.
+ *
+ * Declared here rather than taken from cherry.core.binding, so that the object
+ * layer does not import the binding layer: this module says what it requires
+ * and stays ignorant of how a path is read or a source subscribed to.  It is
+ * the same shape as Visual's enqueueRepaint hook, and for the same reason.
+ */
+interface PropertyBinding
+{
+    /// The source's value right now.
+    Value read();
+
+    /// Whether writes to the target travel back to the source.
+    @property bool twoWay();
+
+    /// Sends a value to the source.  Only ever called on a two-way binding.
+    void writeBack(Value value);
+
+    /// Unsubscribes from the source; the target is letting go.
+    void release();
+}
+
 class CherryObject : DispatcherObject
 {
    /**
@@ -89,6 +113,31 @@ class CherryObject : DispatcherObject
             throw new Exception("Property '" ~ property.name
                 ~ "' is read-only and cannot be set directly.");
 
+        // A bound property answers an assignment differently, and which way
+        // depends on the binding: a two-way one carries the value to its
+        // source and then shows whatever the source made of it, while a
+        // one-way one is simply replaced -- writing to it is how you say you
+        // want the value and not the connection.  WPF draws the same line.
+        //
+        // Guarded on the table being non-empty, so an object with no bindings
+        // pays one length read on the way past.
+        if (_bindings.length)
+        {
+            if (auto bound = property.id in _bindings)
+            {
+                auto binding = *bound;
+
+                if (binding.twoWay)
+                {
+                    binding.writeBack(value);
+                    setValueCore(property, binding.read());
+                    return;
+                }
+
+                releaseBinding(property);
+            }
+        }
+
         setValueCore(property, value);
     }
 
@@ -125,6 +174,10 @@ class CherryObject : DispatcherObject
     do {
         verifyAccess();
 
+        // The connection goes with the value: clearing a bound property is how
+        // you take the binding off.
+        releaseBinding(property);
+
         if ((property.id in _values) is null)
             return;
 
@@ -149,6 +202,90 @@ class CherryObject : DispatcherObject
         return (property.id in _values) !is null;
     }
 
+   /**
+    * Raised after a property's effective value has changed -- the way anything
+    * outside this object hears about it.
+    *
+    * The third of the three notifications, and the only one an outsider can
+    * use.  propertyChangedInternal above is an override point, so only a
+    * subclass reaches it; the metadata's handler list is shared by every object
+    * of the type, so a subscriber there hears about every instance.  This is
+    * per object, which is what a binding needs: one target watching one source.
+    *
+    * The property is handed over rather than its name, so a subscriber compares
+    * identities instead of strings.
+    */
+    @event auto onPropertyChanged()
+    {
+        return eventAccessor(&_propertyChanged);
+    }
+
+   /**
+    * Puts a property under a binding, and reads the source once so the target
+    * starts in step.
+    *
+    * Any binding already on the property is released first: a property follows
+    * one source at a time.  The value the binding brings is stored the way an
+    * assignment would store it, so validation, coercion and the change
+    * notifications all apply -- a bound value is an ordinary value that
+    * something else keeps writing.
+    */
+    void setBinding(immutable(Property) property, PropertyBinding binding)
+    in {
+        assert(property !is null);
+        assert(binding !is null);
+    }
+    do {
+        verifyAccess();
+
+        if (property.isReadOnly)
+            throw new Exception("Property '" ~ property.name
+                ~ "' is read-only and cannot be bound.");
+
+        releaseBinding(property);
+
+        _bindings[property.id] = binding;
+        setValueCore(property, binding.read());
+    }
+
+   /**
+    * Takes the binding off a property, leaving whatever value it last wrote.
+    *
+    * Does nothing if the property was not bound.
+    */
+    void releaseBinding(immutable(Property) property)
+    in {
+        assert(property !is null);
+    }
+    do {
+        if (!_bindings.length)
+            return;
+
+        if (auto bound = property.id in _bindings)
+        {
+            bound.release();
+            _bindings.remove(property.id);
+        }
+    }
+
+    /// Whether a binding is currently driving the property.
+    bool hasBinding(immutable(Property) property) const
+    {
+        return _bindings.length != 0 && (property.id in _bindings) !is null;
+    }
+
+   /*
+    * The way a binding writes the value it just pulled from its source.
+    *
+    * Straight to setValueCore, bypassing the redirection in setValue: this
+    * *is* the binding writing, so sending it back round would be the loop the
+    * binding guards against.
+    */
+    package void applyBoundValue(immutable(Property) property, Value value)
+    {
+        setValueCore(property, value);
+    }
+
 protected:
    /**
     * The object that supplies inherited property values, or null when this
@@ -168,8 +305,11 @@ protected:
     }
 
    /**
-    * Called when a property's effective value has changed, before the
-    * metadata's own change handlers run.
+    * Called when a property's effective value has changed, before either the
+    * metadata's own change handlers or the object's onPropertyChanged event.
+    *
+    * The `Internal` is not decoration: this is the framework's own seam, and
+    * the name outside is onPropertyChanged, the event anybody may subscribe to.
     *
     * The seam a layer above hooks its bookkeeping onto without the property
     * system learning what that bookkeeping is: Element reads the layout flags
@@ -196,10 +336,23 @@ private:
     * The type rule in one place.  An empty Value fits any property: it is not
     * a value of the wrong type but the absence of one, and a property may be
     * left without a value whatever its type.
+    *
+    * A property *declared* as Value takes anything, and that is not a hole in
+    * the check but the point of the type: Value is what this framework has
+    * instead of `object`, so naming it as a property's type is how a property
+    * says it holds whatever it is given -- WPF spells the same thing
+    * `typeof(object)`, and ContentControl.Content is the reason either exists.
+    * Every other declared type is checked exactly as before.
+    *
+    * The clause comes last so it costs nothing: a property that does fit its
+    * value has already returned by then, and what reaches here would otherwise
+    * be on its way to an exception.
     */
     static bool fits(immutable(Property) property, ref const Value value)
     {
-        return value.empty || property.type.isAssignableFrom(value.typeinfo);
+        return value.empty
+            || property.type.isAssignableFrom(value.typeinfo)
+            || property.type.isSameUnqualifiedType(getRtti!Value());
     }
 
    /*
@@ -258,6 +411,12 @@ private:
     {
         propertyChangedInternal(property, metadata, oldValue, newValue);
         metadata.raisePropertyChanged(this, oldValue, newValue);
+
+        // Guarded, because this is the path of every property write and arrange
+        // writes actualWidth and actualHeight on every pass.  An object nobody
+        // watches pays one test.
+        if (!_propertyChanged.empty)
+            _propertyChanged(this, property, oldValue, newValue);
     }
 
 private:
@@ -289,6 +448,19 @@ private:
     }
 
     Value[uint] _values;
+
+    Multicast!PropertyChangedHandler _propertyChanged;
+
+    // Beside the values rather than inside them: a bound property still stores
+    // an ordinary value, and this only records who keeps writing it.  That is
+    // what leaves getValue -- the hottest path in the framework -- untouched.
+    PropertyBinding[uint] _bindings;
 }
+
+/// What onPropertyChanged hands a subscriber.
+alias PropertyChangedHandler = void delegate(CherryObject sender,
+                                             immutable(Property) property,
+                                             const(Value) oldValue,
+                                             const(Value) newValue);
 
 

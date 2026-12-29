@@ -227,3 +227,129 @@ unittest
     assert(!w.hasLocalValue(Widget.strayProperty), "and nothing was stored");
     assert(w.getValue(Widget.strayProperty).get!int == 0);
 }
+
+unittest
+{
+    // The per-instance event: the only one of the three notifications an
+    // outsider can use, and the one a binding is built on.
+    auto one = new Widget;
+    auto two = new Widget;
+
+    immutable(Property)[] seen;
+    Value[] news;
+
+    one.onPropertyChanged ~= (CherryObject sender, immutable(Property) property,
+                              const(Value) oldValue, const(Value) newValue)
+    {
+        assert(sender is one, "the sender is the object subscribed to");
+        seen ~= property;
+        news ~= Value(newValue);
+    };
+
+    one.setValue(Widget.widthProperty, Value(42));
+    assert(seen.length == 1 && seen[0] is Widget.widthProperty);
+    assert(news[0].get!int == 42);
+
+    // Another instance of the same type is another object: unlike the
+    // metadata's handler list, this does not hear about it.
+    two.setValue(Widget.widthProperty, Value(7));
+    assert(seen.length == 1);
+
+    // A different property of the same object does reach the subscriber, which
+    // is why the property is handed over -- the filtering is the subscriber's.
+    one.setValue(Widget.titleProperty, Value("hello"));
+    assert(seen.length == 2 && seen[1] is Widget.titleProperty);
+
+    // Only an effective change, on the same terms as the other two.
+    one.setValue(Widget.titleProperty, Value("hello"));
+    assert(seen.length == 2);
+
+    // And clearing is a change like any other.
+    one.clearValue(Widget.widthProperty);
+    assert(seen.length == 3 && seen[2] is Widget.widthProperty);
+    assert(news[2].get!int == 100, "the default it reverted to");
+}
+
+unittest
+{
+    // Unsubscribing stops it, which is what lets a binding detach.
+    auto w = new Widget;
+    int heard;
+
+    void handler(CherryObject, immutable(Property), const(Value), const(Value))
+    {
+        ++heard;
+    }
+
+    w.onPropertyChanged ~= &handler;
+    w.setValue(Widget.widthProperty, Value(1));
+    assert(heard == 1);
+
+    w.onPropertyChanged -= &handler;
+    w.setValue(Widget.widthProperty, Value(2));
+    assert(heard == 1);
+}
+
+/**
+ * A property declared as Value, which is how a property says it holds
+ * anything -- the shape ContentControl.content will take.
+ */
+final class Box : CherryObject
+{
+    shared static this()
+    {
+        anythingProperty = Property.register("anything", getRtti!Value(),
+                                             getRtti!Box());
+
+        PropertyMetadata countMeta;
+        countMeta.defaultValue = Value(0);
+        countProperty = Property.register("count", getRtti!int(),
+                                          getRtti!Box(), countMeta);
+    }
+
+    static immutable(Property) anythingProperty;
+    static immutable(Property) countProperty;
+}
+
+private class Lump { int n; this(int n) { this.n = n; } }
+
+unittest
+{
+    // Anything at all goes into it, and comes back as what went in.
+    auto box = new Box;
+
+    box.setValue(Box.anythingProperty, Value(42));
+    assert(box.getValue(Box.anythingProperty).get!int == 42);
+
+    box.setValue(Box.anythingProperty, Value("text"));
+    assert(box.getValue(Box.anythingProperty).get!string == "text");
+
+    auto lump = new Lump(7);
+    box.setValue(Box.anythingProperty, Value(lump));
+    assert(box.getValue(Box.anythingProperty).get!Lump is lump,
+           "a reference the property system has never heard of");
+}
+
+unittest
+{
+    // The absence of a value still fits, which is a separate clause and would
+    // be easy to break while widening the one next to it.
+    auto box = new Box;
+
+    box.setValue(Box.anythingProperty, Value.init);
+    assert(box.getValue(Box.anythingProperty).empty);
+}
+
+unittest
+{
+    // And every other declared type is checked exactly as before -- without
+    // this the tests above would pass on a property system that had stopped
+    // checking anything.
+    auto box = new Box;
+
+    assertThrown(box.setValue(Box.countProperty, Value("not a number")));
+    assertThrown(box.setValue(Box.countProperty, Value(new Lump(1))));
+
+    box.setValue(Box.countProperty, Value(3));
+    assert(box.getValue(Box.countProperty).get!int == 3);
+}

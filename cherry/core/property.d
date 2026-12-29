@@ -103,6 +103,31 @@ struct PropertyMetadata
         setFlag(Flags.notBindable, value);
     }
 
+   /**
+    * Whether a binding written without a direction is two-way.
+    *
+    * The direction of a binding is usually not worth writing: a property people
+    * type into wants their typing to reach the source, and one that only
+    * displays does not.  So the target says which it is, and markup spells the
+    * exception rather than the rule -- `@path` follows this flag, `@@path`
+    * insists on two-way whatever it says.  WPF settles it the same way, with
+    * BindsTwoWayByDefault on the metadata.
+    *
+    * Nothing sets it yet.  It belongs to editable controls, and the first will
+    * be TextBox; the place is taken now so the question does not later ask to
+    * be answered in the markup instead.
+    */
+    @property bool bindsTwoWayByDefault() pure const nothrow
+    {
+        return getFlag(Flags.bindsTwoWayByDefault);
+    }
+
+    /// ditto
+    @property void bindsTwoWayByDefault(bool value) pure nothrow
+    {
+        setFlag(Flags.bindsTwoWayByDefault, value);
+    }
+
     @property bool subPropertiesDoNotAffectRender() pure const nothrow
     {
         return getFlag(Flags.subPropertiesDoNotAffectRender);
@@ -195,9 +220,14 @@ private:
         // For instance, a property X may have a subproperty Y.
         // Changing X.Y does not require rendering to be updated.
         subPropertiesDoNotAffectRender = 0x200,
-        isReadOnlyProperty             = 0x400,
-        defaultValueModified           = 0x800,
-        userDefinedFlagsMask           = 0x3FF
+        // A binding on this property is two-way unless the markup says
+        // otherwise -- what a property people type into declares.
+        bindsTwoWayByDefault           = 0x400,
+        // The two below are the framework's own and stay outside the mask: a
+        // derived type must not inherit them from the metadata it overrides.
+        isReadOnlyProperty             = 0x800,
+        defaultValueModified           = 0x1000,
+        userDefinedFlagsMask           = 0x7FF
     }
 
     bool getFlag(Flags flag) pure const nothrow
