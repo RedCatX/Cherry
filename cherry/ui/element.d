@@ -1590,12 +1590,12 @@ protected:
     * rectangle actually having moved, and the coalescing would never get a
     * turn.
     */
-    override void onPropertyChanged(immutable(Property) property,
-                                    ref immutable(PropertyMetadata) metadata,
-                                    const(Value) oldValue,
-                                    const(Value) newValue)
+    override void propertyChangedInternal(immutable(Property) property,
+                                          ref immutable(PropertyMetadata) metadata,
+                                          const(Value) oldValue,
+                                          const(Value) newValue)
     {
-        super.onPropertyChanged(property, metadata, oldValue, newValue);
+        super.propertyChangedInternal(property, metadata, oldValue, newValue);
 
         // Measure subsumes arrange, so the cheaper request is only worth
         // making when the dearer one was not.

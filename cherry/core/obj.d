@@ -184,10 +184,10 @@ protected:
     * resolving walks the class hierarchy under the registry lock, and this is
     * on the path of every property write.
     */
-    void onPropertyChanged(immutable(Property) property,
-                           ref immutable(PropertyMetadata) metadata,
-                           const(Value) oldValue,
-                           const(Value) newValue)
+    void propertyChangedInternal(immutable(Property) property,
+                                 ref immutable(PropertyMetadata) metadata,
+                                 const(Value) oldValue,
+                                 const(Value) newValue)
     {
     }
 
@@ -256,7 +256,7 @@ private:
                        Value oldValue,
                        Value newValue)
     {
-        onPropertyChanged(property, metadata, oldValue, newValue);
+        propertyChangedInternal(property, metadata, oldValue, newValue);
         metadata.raisePropertyChanged(this, oldValue, newValue);
     }
 

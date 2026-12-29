@@ -81,12 +81,12 @@ protected:
     * have to keep fifty back-references alive.  All it does is admit that it
     * has changed, and leave whoever cares to notice.
     */
-    override void onPropertyChanged(immutable(Property) property,
-                                    ref immutable(PropertyMetadata) metadata,
-                                    const(Value) oldValue,
-                                    const(Value) newValue)
+    override void propertyChangedInternal(immutable(Property) property,
+                                          ref immutable(PropertyMetadata) metadata,
+                                          const(Value) oldValue,
+                                          const(Value) newValue)
     {
-        super.onPropertyChanged(property, metadata, oldValue, newValue);
+        super.propertyChangedInternal(property, metadata, oldValue, newValue);
 
         ++_revision;
     }

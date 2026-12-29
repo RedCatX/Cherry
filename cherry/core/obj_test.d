@@ -65,10 +65,10 @@ final class Watched : CherryObject
     static immutable(Property) markProperty;
 
 protected:
-    override void onPropertyChanged(immutable(Property) property,
-                                    ref immutable(PropertyMetadata) metadata,
-                                    const(Value) oldValue,
-                                    const(Value) newValue)
+    override void propertyChangedInternal(immutable(Property) property,
+                                          ref immutable(PropertyMetadata) metadata,
+                                          const(Value) oldValue,
+                                          const(Value) newValue)
     {
         changeLog ~= "hook";
         hookOld = Value(oldValue);

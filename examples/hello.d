@@ -230,12 +230,12 @@ class HelloButton : Button
     }
 
 protected:
-    override void onPropertyChanged(immutable(Property) property,
-                                    ref immutable(PropertyMetadata) metadata,
-                                    const(Value) oldValue,
-                                    const(Value) newValue)
+    override void propertyChangedInternal(immutable(Property) property,
+                                          ref immutable(PropertyMetadata) metadata,
+                                          const(Value) oldValue,
+                                          const(Value) newValue)
     {
-        super.onPropertyChanged(property, metadata, oldValue, newValue);
+        super.propertyChangedInternal(property, metadata, oldValue, newValue);
 
         // The brushes are built after the base constructor has run, and the
         // base constructor sets properties -- so this can be reached before

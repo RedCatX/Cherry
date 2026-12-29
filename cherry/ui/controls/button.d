@@ -548,12 +548,12 @@ unittest
     {
         string[] seen;
 
-        protected override void onPropertyChanged(immutable(Property) property,
+        protected override void propertyChangedInternal(immutable(Property) property,
                                                   ref immutable(PropertyMetadata) metadata,
                                                   const(Value) oldValue,
                                                   const(Value) newValue)
         {
-            super.onPropertyChanged(property, metadata, oldValue, newValue);
+            super.propertyChangedInternal(property, metadata, oldValue, newValue);
 
             if (property is Button.isPressedProperty)
                 seen ~= newValue.get!bool ? "pressed" : "released";
