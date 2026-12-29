@@ -14,7 +14,9 @@ module cherry.core.juice.compiler_test;
  * It also proves something no test inside the package can: **this module
  * imports the compiler and nothing else.** Not convert.d, which holds
  * juiceLiteral and juiceValue; not cherry.core.rtti, which holds getRtti; not
- * even std.conv.  Everything the generated code needs, it imports itself.
+ * even std.conv.  Everything the generated code needs, it imports itself.  The
+ * one name taken from convert.d is the attribute a class declares its default
+ * property with, which is no concern of the generated code's.
  */
 
 import cherry.core.juice.compiler;
@@ -235,4 +237,161 @@ unittest
 
     static assert(__traits(compiles, cut.whole()));
     static assert(!__traits(compiles, cut.cut()));
+}
+
+version (unittest)
+{
+    import cherry.core.juice.convert : juiceContent;
+
+    /// Takes any number of elements, in an array it is assigned.
+    @juiceContent("leaves")
+    private class Bush : Leaf
+    {
+        string title;
+        Leaf[] leaves;
+        Pot    pot;
+        Bush   under;
+        Bush[] beside;
+    }
+
+    /// Takes a single one.
+    @juiceContent("leaf")
+    private class Pot : Leaf
+    {
+        Leaf leaf;
+    }
+
+    /// Takes any number, into a container that is there already.
+    @juiceContent("basket")
+    private class Pantry : Shelf { }
+}
+
+unittest
+{
+    // Elements without a property go to the default one, which here is
+    // inherited: among the properties, in the order they are written.
+    static class Hedge : Bush
+    {
+        Twig twig;
+
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Hedge {
+                     Leaf { n: 1 }
+                     title: "green",
+                     Twig => twig { n: 2 }
+                     Bush { Leaf { n: 4 } Leaf { n: 5 } n: 3 },
+                     n: 6
+                 }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto hedge = new Hedge;
+
+    assert(hedge.title == "green" && hedge.n == 6);
+    assert(hedge.leaves.length == 3);
+    assert(hedge.leaves[0].n == 1);
+    assert(hedge.leaves[1] is hedge.twig && hedge.twig.n == 2);
+
+    auto inner = cast(Bush) hedge.leaves[2];
+
+    assert(inner.n == 3 && inner.leaves.length == 2);
+    assert(inner.leaves[0].n == 4 && inner.leaves[1].n == 5);
+}
+
+unittest
+{
+    // The type of the property says what becomes of them: one is assigned,
+    // and a container that cannot be replaced is filled.
+    static class Potted : Pot
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(`Potted { Twig { n: 1 } }`, "t.juice", __LINE__));
+        }
+    }
+
+    static class Stored : Pantry
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Stored { Leaf { n: 1 } Twig { n: 2 } }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto potted = new Potted;
+    assert(cast(Twig) potted.leaf !is null && potted.leaf.n == 1);
+
+    auto stored = new Stored;
+    auto basket = stored.basket;
+    assert(basket.items.length == 2 && basket[1].n == 2);
+}
+
+unittest
+{
+    // An object that leaves its class out has a default property all the same:
+    // that of the class it turns out to be.
+    static class Garden : Bush
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Garden {
+                     pot: { Leaf { n: 1 } }
+                     under: { Leaf { n: 2 } pot: { Leaf { n: 3 } } Leaf { n: 4 } }
+                     beside: [ { Leaf { n: 5 } }, { n: 6 } ],
+                     Leaf { n: 7 }
+                 }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto garden = new Garden;
+
+    assert(garden.pot.leaf.n == 1);
+    assert(garden.under.leaves.length == 2);
+    assert(garden.under.leaves[0].n == 2 && garden.under.leaves[1].n == 4);
+    assert(garden.under.pot.leaf.n == 3);
+    assert(garden.beside.length == 2 && garden.beside[0].leaves[0].n == 5);
+    assert(garden.leaves.length == 1 && garden.leaves[0].n == 7);
+}
+
+unittest
+{
+    // What stops the build, each beside the nearest thing that does not.
+    static class Trial(string markup) : Bush
+    {
+        void build()()
+        {
+            mixin(JuiceCompiler.loadFromText(markup, "t.juice", __LINE__));
+        }
+    }
+
+    enum builds(string markup) = __traits(compiles, (new Trial!markup).build());
+
+    // One element where there is room for one.
+    static assert( builds!`{ Pot { Leaf {} } }`);
+    static assert(!builds!`{ Pot { Leaf {} Leaf {} } }`);
+
+    // A class that says nothing of a default property.
+    static assert( builds!`{ Leaf { n: 1 } }`);
+    static assert(!builds!`{ Leaf { Leaf {} } }`);
+
+    // The same property by name as well, before the element or after it.
+    static assert( builds!`{ leaves: [ Leaf {} ] }`);
+    static assert(!builds!`{ leaves: [ Leaf {} ], Leaf {} }`);
+    static assert(!builds!`{ Leaf {} leaves: [ Leaf {} ] }`);
+    static assert(!builds!`{ Pot { leaf: Leaf {} Leaf {} } }`);
+
+    // An element the property cannot hold.
+    static assert( builds!`{ beside: [ Bush {} ] }`);
+    static assert(!builds!`{ Board {} }`);
+
+    // A colon left out, and a class left out.
+    static assert( builds!`{ pot: { n: 1 } }`);
+    static assert(!builds!`{ pot { n: 1 } }`);
+    static assert(!builds!`{ { n: 1 } }`);
 }

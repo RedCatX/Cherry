@@ -41,6 +41,25 @@ module cherry.core.juice;
  * dispatcher and cannot be made at compile time, so those report when the
  * generated code runs.
  *
+ * **An element needs no property.** Written right among the properties of
+ * another one, it goes to the default property of that one's class, which the
+ * class names with `@juiceContent`:
+ * ---
+ * Window {
+ *     title: "Sure?",
+ *     StackPanel {
+ *         spacing: 5,
+ *         Button { text: "Yes" }
+ *         Button { text: "No" }
+ *     }
+ * }
+ * ---
+ * This is `content: StackPanel { children: [ ... ] }` said shorter, and either
+ * way stays open -- but not both for one property of one object.  What tells an
+ * element from a property is the token after the name, a brace against a colon.
+ * So the class has to be there: `{ ... }` alone takes its class from a property
+ * or an array, and stands only after `property:` or between square brackets.
+ *
  * Members are separated by commas.  After a closing brace the comma may be left
  * out; after any other value, and in an array, it may not.
  *

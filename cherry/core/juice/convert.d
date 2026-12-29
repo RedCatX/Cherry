@@ -102,6 +102,53 @@ unittest
     static assert(is(JuiceElementType!int == void));
 }
 
+/**
+ * Names the default property of a class: where an element goes that the markup
+ * writes without saying which property it is for.
+ * ---
+ * @juiceContent("children") abstract class Panel : Element { ... }
+ * ---
+ * Then `StackPanel { Button {} }` is `StackPanel { children: [ Button {} ] }`.
+ *
+ * A derived class has the default property of its base until it declares one of
+ * its own.  The property is an ordinary one and stays free to be written by
+ * name; whether it takes one element or several is a matter of its type.
+ */
+struct juiceContent
+{
+    string property;
+}
+
+/// The default property of a class, or an empty string when it has none.
+template juiceContentOf(T)
+{
+    import std.traits : getUDAs;
+
+    // An attribute belongs to the class it is written on and is not inherited,
+    // so the bases are asked one after another.
+    static if (getUDAs!(T, juiceContent).length)
+        enum string juiceContentOf = getUDAs!(T, juiceContent)[0].property;
+    else static if (is(T Bases == super) && Bases.length)
+        enum string juiceContentOf = juiceContentOf!(Bases[0]);
+    else
+        enum string juiceContentOf = "";
+}
+
+unittest
+{
+    @juiceContent("items") static class Base { int[] items; }
+    static class Derived : Base { }
+    @juiceContent("extra") static class Changed : Derived { int extra; }
+    static class Last : Changed { }
+    static class Plain { }
+
+    static assert(juiceContentOf!Base == "items");
+    static assert(juiceContentOf!Derived == "items");
+    static assert(juiceContentOf!Changed == "extra");
+    static assert(juiceContentOf!Last == "extra", "the nearest declaration counts");
+    static assert(juiceContentOf!Plain == "");
+}
+
 /*
  * The words for what went wrong, in the markup's own terms.
  *
@@ -165,6 +212,42 @@ string juiceNoMember(string file, uint line, string owner, string name)
     return juiceError(file, line, "`" ~ owner ~ "` has no member `" ~ name ~ "`");
 }
 
+/// ditto
+string juiceNoContent(string file, uint line, string owner)
+{
+    return juiceError(file, line, "`" ~ owner ~ "` has no default property;"
+                      ~ " name the one this element is for");
+}
+
+/// ditto
+string juiceContentTwice(string file, uint line, string owner, string name)
+{
+    return juiceError(file, line, "this element is for `" ~ owner ~ "." ~ name
+                      ~ "`, which is also set by name");
+}
+
+/// ditto
+string juiceSecondElement(string file, uint line, string owner, string name)
+{
+    return juiceError(file, line, "`" ~ owner ~ "." ~ name
+                      ~ "` takes one element, and this is the second");
+}
+
+/// ditto
+string juiceWrongElement(string file, uint line, string owner, string name,
+                         string wanted, string actual)
+{
+    return juiceError(file, line, "`" ~ owner ~ "." ~ name ~ "` holds `" ~ wanted
+                      ~ "`, and this is a `" ~ actual ~ "`");
+}
+
+/// ditto
+string juiceMissingColon(string file, uint line, string name)
+{
+    return juiceError(file, line, "`" ~ name ~ "` is a property, not a class:"
+                      ~ " write `" ~ name ~ ": {`");
+}
+
 /**
  * The watch for one source of a binding, whichever kind of source it is.
  *
@@ -209,6 +292,17 @@ unittest
            == "m.juice(2): Juice Error: `Window` has no member `titel`");
     assert(juiceTypeMismatch("m.juice", 3, "Panel", "Button")
            == "m.juice(3): Juice Error: object type mismatch - juice declares `Panel` but module declares `Button`");
+
+    assert(juiceNoContent("m.juice", 4, "TextBlock")
+           == "m.juice(4): Juice Error: `TextBlock` has no default property; name the one this element is for");
+    assert(juiceContentTwice("m.juice", 5, "Grid", "children")
+           == "m.juice(5): Juice Error: this element is for `Grid.children`, which is also set by name");
+    assert(juiceSecondElement("m.juice", 6, "Window", "content")
+           == "m.juice(6): Juice Error: `Window.content` takes one element, and this is the second");
+    assert(juiceWrongElement("m.juice", 7, "Grid", "rows", "RowDefinition", "Button")
+           == "m.juice(7): Juice Error: `Grid.rows` holds `RowDefinition`, and this is a `Button`");
+    assert(juiceMissingColon("m.juice", 8, "font")
+           == "m.juice(8): Juice Error: `font` is a property, not a class: write `font: {`");
 
     // They are used inside static assert messages, so they have to run while
     // the caller compiles.

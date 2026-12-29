@@ -147,6 +147,15 @@ struct JuiceCompiler
                         string name = _parser.objectName;
                         string type = _parser.objectType;
 
+                        // An element without a property.  Its class was told
+                        // from a property by the missing colon, so a colon
+                        // that was forgotten looks the same; say so when the
+                        // name gives it away.
+                        if (_stack[$-1].entity == Entity.object)
+                            _output ~= "static assert(is(" ~ type ~ " == class) || !__traits(hasMember, typeof("
+                                     ~ _stack[$-1].name ~ "), " ~ dStringLiteral(type) ~ "), juiceMissingColon(__fn, "
+                                     ~ text(_parser.line, ", ", dStringLiteral(type), "));");
+
                         if (type.empty)
                         {
                             name = text("__obj", objectCount);
@@ -203,18 +212,29 @@ struct JuiceCompiler
                     break;
 
                 case ParserEvent.endObject:
-                    if (_stack.length > 2)  // not a root object
+                    if (_stack[$-1].content.length)
+                        assignContent(_stack[$-1]);
+
+                    if (_stack.length > 1)  // not a root object
                     {
                         string objectName = _stack[$-1].name;
+                        uint objectLine = _stack[$-1].line;
                         _stack = _stack[0 .. $ - 1];
 
+                        // element without a property: kept until the object it
+                        // is in closes, when all of them are known
+                        if (_stack[$-1].entity == Entity.object)
+                        {
+                            _stack[$-1].content ~= objectName;
+                            _stack[$-1].contentLines ~= objectLine;
+                        }
                         // property value
-                        if (_stack[$-1].entity == Entity.property)
+                        else if (_stack[$-1].entity == Entity.property)
                         {
                             _output ~= text("#line ", _stack[$-1].line, " " ~ dStringLiteral(_parser.file));
 
                             if (_stack[$-1].owner.empty)
-                                _output ~= assignBuilt(_stack[$-2].name, _stack[$-1].name, objectName);
+                                _output ~= assignBuilt(_stack[$-2].name ~ "." ~ _stack[$-1].name, objectName);
                             else
                                 // set attached property
                                 _output ~= assignAttached(_stack[$-2].name, _stack[$-1].owner, _stack[$-1].name, objectName, _stack[$-1].line);
@@ -282,7 +302,7 @@ struct JuiceCompiler
                         {
                             _output ~= text("#line ", _stack[$-1].line, " " ~ dStringLiteral(_parser.file));
                             if (_stack[$-1].owner.empty)
-                                _output ~= assignArray(_stack[$-2].name, _stack[$-1].name, name);
+                                _output ~= assignArray(_stack[$-2].name ~ "." ~ _stack[$-1].name, name);
                             else
                                 _output ~= assignAttached(_stack[$-2].name, _stack[$-1].owner, _stack[$-1].name, name, _stack[$-1].line);
 
@@ -378,6 +398,7 @@ struct JuiceCompiler
 
                             _output ~= "static assert(__traits(hasMember, typeof(" ~ owner ~ "), " ~ dStringLiteral(propertyName) ~ "), juiceNoMember(__fn, " ~
                                        text(_parser.line, ", ", dStringLiteral(owner), ", ", dStringLiteral(propertyName), "));");
+                            _stack[$-1].given ~= propertyName;
                             _stack ~= StackItem(Entity.property, propertyName, null, _parser.line);
                         }
                     }
@@ -414,6 +435,9 @@ private:
         bool associative; // marker of associative array
         string[] elements; // for arrays
         string owner; // for attached properties
+        string[] content;      // for objects: the elements without a property,
+        uint[]   contentLines; // the line of each,
+        string[] given;        // and the properties set by name
     }
 
     string elementTypeExpr(out string propertyName)
@@ -617,10 +641,9 @@ private:
     * a lexeme or a name it made up -- and never by what the target type is.
     * The generator knows nothing about types, and this is where that shows.
     */
-    string assignBuilt(string obj, string prop, string valueExpr)
+    string assignBuilt(string target, string valueExpr)
     {
-        return obj ~ "." ~ prop ~ " = juiceValue!(typeof(" ~ obj ~ "." ~ prop
-             ~ "))(" ~ valueExpr ~ ");";
+        return target ~ " = juiceValue!(typeof(" ~ target ~ "))(" ~ valueExpr ~ ");";
     }
 
    /*
@@ -629,13 +652,68 @@ private:
     * Which of the two it is depends on the type of the property, so both are
     * written out and the choice is made where the types are.
     */
-    string assignArray(string obj, string prop, string valueExpr)
+    string assignArray(string target, string valueExpr)
     {
-        immutable target = obj ~ "." ~ prop;
-
         return "static if (juiceFills!(typeof(" ~ target ~ "), typeof(" ~ valueExpr ~ "))) "
              ~ "juiceFill(" ~ target ~ ", " ~ valueExpr ~ "); "
-             ~ "else " ~ assignBuilt(obj, prop, valueExpr);
+             ~ "else " ~ assignBuilt(target, valueExpr);
+    }
+
+   /*
+    * The elements an object was given without a property, put into its default
+    * one.
+    *
+    * All at once and when the object closes, because a collection is filled
+    * with a whole array.  So they may stand among the properties in any order;
+    * between themselves they keep the order they were written in.
+    *
+    * Neither the name of the property nor whether it takes one element or many
+    * is known here.  juiceContentOf answers the first where the types are, and
+    * for the second both ways are written out, as in assignArray.
+    */
+    void assignContent(StackItem object)
+    {
+        immutable type = "typeof(" ~ object.name ~ ")";
+        immutable property = "juiceContentOf!(" ~ type ~ ")";
+        immutable target = "__traits(getMember, " ~ object.name ~ ", " ~ property ~ ")";
+        immutable element = "JuiceElementType!(typeof(" ~ target ~ "))";
+
+        string where(size_t i, string message)
+        {
+            return message ~ "(__fn, " ~ text(object.contentLines[i], ", ", type, ".stringof");
+        }
+
+        immutable first = text("\n#line ", object.contentLines[0], " ",
+                               dStringLiteral(_parser.file), "\n");
+
+        _output ~= "static assert(" ~ property ~ ".length, " ~ where(0, "juiceNoContent") ~ "));";
+
+        foreach (name; object.given)
+            _output ~= "static assert(" ~ property ~ " != " ~ dStringLiteral(name) ~ ", "
+                     ~ where(0, "juiceContentTwice") ~ ", " ~ dStringLiteral(name) ~ "));";
+
+        if (object.content.length > 1)
+            _output ~= "static assert(!is(" ~ element ~ " == void), "
+                     ~ where(1, "juiceSecondElement") ~ ", " ~ property ~ "));";
+
+        // Braced for the sake of __content, which every object with elements
+        // declares: a static if opens no scope of its own.
+        _output ~= "{";
+        _output ~= "static if (is(" ~ element ~ " == void))" ~ first
+                 ~ assignBuilt(target, object.content[0]);
+        _output ~= "else {";
+
+        // One by one, though the array would refuse them too: it would name
+        // its own line for an element that may stand far below it.
+        foreach (i, name; object.content)
+            _output ~= "static assert(is(typeof(" ~ name ~ ") : " ~ element ~ "), "
+                     ~ where(i, "juiceWrongElement") ~ ", " ~ property ~ ", " ~ element
+                     ~ ".stringof, typeof(" ~ name ~ ").stringof));";
+
+        _output ~= element ~ "[] __content = [" ~ object.content.join(",") ~ "];" ~ first
+                 ~ assignArray(target, "__content");
+        _output ~= "}";
+        _output ~= "}";
     }
 
     string assignAttached(string obj, string owner, string prop, string expr, uint line)

@@ -105,7 +105,7 @@ struct Parser(T)
                     _leftBraceCount--;
                 }
                 else
-                    doProperty();
+                    doMember();
                 break;
 
             case ParserEvent.property:
@@ -215,7 +215,7 @@ struct Parser(T)
                                     _evt = ParserEvent.key;
                                 }
                                 else
-                                    doProperty();
+                                    doMember();
                             }
                         }
                         else if (testToken(Token.Type.rightBrace))
@@ -1530,7 +1530,16 @@ private:
         _leftBraceCount++;
     }
 
-    void doProperty()
+   /*
+    * One member of an object: a property, an element that names no property, or
+    * a block for one version.
+    *
+    * Which of the first two it is takes one token after the name, and never a
+    * look at what the name means: a colon makes it a property, a brace or `=>`
+    * makes it the class of an element.  A dot settles nothing, since both an
+    * attached property and a class spelled with its module have one.
+    */
+    void doMember()
     {
         auto cur = nextToken();
         _eventLine = cur.line;
@@ -1548,9 +1557,29 @@ private:
         }
         else if (cur.type == Token.Type.identifier)
         {
-            checkToken(Token.Type.colon);
-            _evt = ParserEvent.property;
-            _stack ~= Node(Node.Type.property, cur.data.identifier);
+            if (testToken(Token.Type.objectName))
+            {
+                doObject(cur.data.identifier, checkToken(Token.Type.identifier, "object name").data.identifier);
+            }
+            else if (peekToken().type == Token.Type.leftBrace)
+            {
+                doObject(cur.data.identifier);
+            }
+            else
+            {
+                checkToken(Token.Type.colon, "`:` or `{`");
+                _evt = ParserEvent.property;
+                _stack ~= Node(Node.Type.property, cur.data.identifier);
+            }
+        }
+        else if (cur.type == Token.Type.leftBrace)
+        {
+            // An object may leave its class out where a property or an array
+            // says what it is.  Here nothing does: the default property of
+            // what it stands in is as good as always declared with a base
+            // class, and an object of that is not what anybody meant.
+            throw new JUICEException(_file, cur.line,
+                "an object needs its class here, or the property it is for: `Class {` or `property: {`");
         }
         else
             expected(cur.line, "property name", cur.str);
@@ -2205,20 +2234,42 @@ unittest
 
 unittest
 {
-    // The comma after a closing brace is there or not, and means the same.
+    // What a member is, told by the token after its name.
     static string[] read(string markup)
     {
         string[] found;
         auto p = createParser(markup, 1, "t.juice");
 
         for (p.next(); p.event != ParserEvent.end; p.next())
-            found ~= text(p.event, " ", p.property, " ", p.value.text);
+        {
+            switch (p.event)
+            {
+                case ParserEvent.startObject:
+                    found ~= p.objectType ~ (p.objectName.empty ? "" : " " ~ p.objectName) ~ " {";
+                    break;
+                case ParserEvent.property:   found ~= p.property ~ ":";  break;
+                case ParserEvent.value:      found ~= p.value.text;      break;
+                case ParserEvent.endObject:  found ~= "}";               break;
+                case ParserEvent.startArray: found ~= "[";               break;
+                case ParserEvent.endArray:   found ~= "]";               break;
+                default:                     found ~= text(p.event);
+            }
+        }
 
         return found;
     }
 
-    const spelled = read(`Box { a: {}, b: Lid { c: 1 }, version (X) { d: 1 }, e: {}, f: 2, }`);
-    assert(read(`Box { a: {} b: Lid { c: 1 } version (X) { d: 1 } e: {} f: 2 }`) == spelled);
+    assert(read(`Box { Lid {}, ui.Lid { a: 1 }, Lid => lid {}, Grid.row: 2, b: 3 }`)
+           == ["Box {", "Lid {", "}", "ui.Lid {", "a:", "1", "}", "Lid lid {", "}",
+               "Grid.row:", "2", "b:", "3", "}"]);
+
+    // Objects inside objects, down to where a property is one again.
+    assert(read(`{ a: { Lid { Lid { b: Lid {} } } } }`)
+           == [" {", "a:", " {", "Lid {", "Lid {", "b:", "Lid {", "}", "}", "}", "}", "}"]);
+
+    // The comma after a closing brace is there or not, and means the same.
+    const spelled = read(`Box { Lid {}, a: {}, Lid {}, version (X) { b: 1 }, Lid {}, c: 2, }`);
+    assert(read(`Box { Lid {} a: {} Lid {} version (X) { b: 1 } Lid {} c: 2 }`) == spelled);
 
     static string refusal(string markup)
     {
@@ -2227,14 +2278,20 @@ unittest
 
     // Anywhere else it has to be.
     foreach (value; ["1", "b", "@b.c", "@{ b + c }", "[1]"])
-        assert(refusal("Box { a: " ~ value ~ " d: 1 }")
-               == "t.juice(1): Expected `,` or `}` but `d` found.");
+        assert(refusal("Box { a: " ~ value ~ " Lid {} }")
+               == "t.juice(1): Expected `,` or `}` but `Lid` found.");
 
     foreach (value; ["1 2", "Lid {} 2", "1: 1 2", "1: Lid {} 2"])
         assert(refusal("Box { a: [" ~ value ~ "] }")
                == "t.juice(1): Expected `,` or `]` but value found.");
 
-    assert(refusal(`Box { a: {}`) == "t.juice(1): Expected `,` or `}` but end of file found.");
+    // An object without a class has nothing to take one from here.
+    foreach (markup; [`Box { { a: 1 } }`, `Box { b: 1, { a: 1 } }`, `Box { Lid {} { a: 1 } }`])
+        assert(refusal(markup) == "t.juice(1): an object needs its class here, or the property it is for:"
+                                  ~ " `Class {` or `property: {`");
+
+    assert(refusal(`Box { Lid }`) == "t.juice(1): Expected `:` or `{` but `}` found.");
+    assert(refusal(`Box { Lid {}`) == "t.juice(1): Expected `,` or `}` but end of file found.");
 }
 
 unittest 
