@@ -429,3 +429,19 @@ unittest
     assert(bare.rows == [[], [1, 2]]);
     assert((new SoldOut).basket.items.length == 0);
 }
+
+unittest
+{
+    // The names the compiler makes up are its own business: a message says
+    // which class it is about.  Quoted, such a name could only be on its way
+    // into a message.
+    import std.algorithm.searching : canFind;
+
+    foreach (markup; [`{ m: 1 }`, `{ leaf: Leaf { m: 1 } }`, `{ leaf: { m: 1 } }`,
+                      `{ width: @source }`, `{ leaf: Leaf { n: @source } }`])
+    {
+        immutable code = JuiceCompiler.loadFromText(markup, "t.juice");
+
+        assert(!code.canFind(`"this"`) && !code.canFind(`"__obj`), code);
+    }
+}

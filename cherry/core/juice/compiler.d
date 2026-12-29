@@ -397,7 +397,7 @@ struct JuiceCompiler
                             string owner = _stack[$-1].name;
 
                             _output ~= "static assert(__traits(hasMember, typeof(" ~ owner ~ "), " ~ dStringLiteral(propertyName) ~ "), juiceNoMember(__fn, " ~
-                                       text(_parser.line, ", ", dStringLiteral(owner), ", ", dStringLiteral(propertyName), "));");
+                                       text(_parser.line, ", typeof(", owner, ").stringof, ", dStringLiteral(propertyName), "));");
                             _stack[$-1].given ~= propertyName;
                             _stack ~= StackItem(Entity.property, propertyName, null, _parser.line);
                         }
@@ -502,7 +502,7 @@ private:
         string result =
             "static assert(__traits(hasMember, typeof(" ~ obj ~ "), "
           ~ dStringLiteral(prop ~ "Property") ~ "), juiceNotBindableTarget(__fn, "
-          ~ text(line, ", ", dStringLiteral(obj), ", ", dStringLiteral(prop)) ~ "));
+          ~ text(line, ", typeof(", obj, ").stringof, ", dStringLiteral(prop)) ~ "));
 ";
 
         // The expression's own text is already the D that means it; the
