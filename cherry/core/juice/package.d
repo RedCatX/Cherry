@@ -41,6 +41,9 @@ module cherry.core.juice;
  * dispatcher and cannot be made at compile time, so those report when the
  * generated code runs.
  *
+ * Members are separated by commas.  After a closing brace the comma may be left
+ * out; after any other value, and in an array, it may not.
+ *
  * **A dotted name is an attached property**, and it is written through the
  * property registry into `setValue` -- `Grid.row: 1` finds what Grid registered
  * under `row` and sets it.  Not through Grid's own `setRow`: that helper is a

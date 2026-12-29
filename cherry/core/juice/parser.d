@@ -145,7 +145,7 @@ struct Parser(T)
                     }
                     else 
                     {
-                        checkToken(Token.Type.rightSquareBracket);
+                        checkToken(Token.Type.rightSquareBracket, "`,` or `]`");
                         popNode();
                         _evt = ParserEvent.endArray;
                     }
@@ -168,8 +168,17 @@ struct Parser(T)
                         if (isProperty())
                             popNode();
 
-                        if (testToken(Token.Type.comma) || 
-                            type == Node.Type.versionBlock) 
+                        // No comma is needed after the brace that closes a
+                        // member: what may come next begins with a name, and
+                        // a name cannot carry on what the brace has ended.  An
+                        // array keeps its commas, and so does every value that
+                        // ends in something else.
+                        immutable closed = (type == Node.Type.object ||
+                                            type == Node.Type.versionBlock) &&
+                                           !isArray() && !isDictionary() &&
+                                           peekToken().type != Token.Type.eof;
+
+                        if (testToken(Token.Type.comma) || closed)
                         {
                             if (testToken(Token.Type.rightBrace))
                             {
@@ -233,7 +242,9 @@ struct Parser(T)
                             _evt = ParserEvent.endObject;
                         }
                         else
-                            expected(peekToken().line, isObject() ? "`}`" : "`]`"); 
+                            expected(peekToken().line,
+                                     isArray() || isDictionary() ? "`,` or `]`" : "`,` or `}`",
+                                     peekToken().str);
                     } 
                 }
                 break;
@@ -2188,8 +2199,42 @@ unittest
     assert(refusal("Box {\n    5\n}") == "t.juice(2): Expected property name but value found.");
     assert(refusal("Box {\n    a: 0x\n}")
            == "t.juice(2): `0x` isn't a valid integer literal, use `0x0` instead");
-    assert(refusal("Box {\n    a: 1\n    b: 2\n}") == "t.juice(3): Expected `}`");
+    assert(refusal("Box {\n    a: 1\n    b: 2\n}") == "t.juice(3): Expected `,` or `}` but `b` found.");
     assert(refusal("Box {\n    a: 1 ]\n}") == "t.juice(2): Expected `}` but `]` found.");
+}
+
+unittest
+{
+    // The comma after a closing brace is there or not, and means the same.
+    static string[] read(string markup)
+    {
+        string[] found;
+        auto p = createParser(markup, 1, "t.juice");
+
+        for (p.next(); p.event != ParserEvent.end; p.next())
+            found ~= text(p.event, " ", p.property, " ", p.value.text);
+
+        return found;
+    }
+
+    const spelled = read(`Box { a: {}, b: Lid { c: 1 }, version (X) { d: 1 }, e: {}, f: 2, }`);
+    assert(read(`Box { a: {} b: Lid { c: 1 } version (X) { d: 1 } e: {} f: 2 }`) == spelled);
+
+    static string refusal(string markup)
+    {
+        return collectExceptionMsg!JUICEException(read(markup));
+    }
+
+    // Anywhere else it has to be.
+    foreach (value; ["1", "b", "@b.c", "@{ b + c }", "[1]"])
+        assert(refusal("Box { a: " ~ value ~ " d: 1 }")
+               == "t.juice(1): Expected `,` or `}` but `d` found.");
+
+    foreach (value; ["1 2", "Lid {} 2", "1: 1 2", "1: Lid {} 2"])
+        assert(refusal("Box { a: [" ~ value ~ "] }")
+               == "t.juice(1): Expected `,` or `]` but value found.");
+
+    assert(refusal(`Box { a: {}`) == "t.juice(1): Expected `,` or `}` but end of file found.");
 }
 
 unittest 
