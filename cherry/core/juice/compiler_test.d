@@ -212,3 +212,27 @@ unittest
     assert(restocked.basket.items.length == 2);
     assert(restocked.basket[0].n == 4 && restocked.basket[1].n == 5);
 }
+
+unittest
+{
+    // What is left over after the root object stops the build.
+    static class Cut : Board
+    {
+        void whole()()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Cut { title: "App", width: 800 }`, "t.juice", __LINE__));
+        }
+
+        void cut()()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Cut { title: "App" }, width: 800 }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto cut = new Cut;
+
+    static assert(__traits(compiles, cut.whole()));
+    static assert(!__traits(compiles, cut.cut()));
+}

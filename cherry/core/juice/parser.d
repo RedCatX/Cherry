@@ -154,7 +154,15 @@ struct Parser(T)
                 {
                     popNode();
                     if (_stack.empty())
+                    {
+                        // A document is one object.  Whatever follows it is
+                        // most likely the rest of an object that a stray brace
+                        // closed too early, so it is refused, not dropped.
+                        if (peekToken().type != Token.Type.eof)
+                            expected(peekToken().line, "end of file", peekToken().str);
+
                         _evt = ParserEvent.end;
+                    }
                     else
                     {
                         if (isProperty())
@@ -2102,6 +2110,28 @@ unittest
     assert(p.event == ParserEvent.endObject);
     p.next();
     assert(p.event == ParserEvent.end);
+}
+
+unittest
+{
+    // A document is one object.  What follows it is refused rather than
+    // dropped: usually it is the rest of an object that a stray brace closed
+    // too early.
+    static void read(string markup)
+    {
+        auto p = createParser(markup, 1, "t.juice");
+        do p.next(); while (p.event != ParserEvent.end);
+    }
+
+    read("Box { a: 1 }");
+    read("Box { a: 1 }\n\n// a comment is not a second object\n/* nor is this */\n");
+
+    assert(collectExceptionMsg!JUICEException(read("Box {\n    a: 1 }\n}\n"))
+           == "t.juice(3): Expected end of file but `}` found.");
+    assert(collectExceptionMsg!JUICEException(read("Box {\n    a: 1 },\n    b: 2\n}"))
+           == "t.juice(2): Expected end of file but `,` found.");
+    assert(collectExceptionMsg!JUICEException(read("Box {}\nBox {}"))
+           == "t.juice(2): Expected end of file but `Box` found.");
 }
 
 unittest
