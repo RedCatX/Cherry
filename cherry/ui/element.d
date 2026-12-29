@@ -719,6 +719,13 @@ class Element : Visual
         // reached again from inside measureOverride sees the one in flight.
         _previousConstraint = availableSize;
 
+        // A new answer has to be placed anew, even where the rectangle turns
+        // out to be the one the element already has: how big it ends up there
+        // depends on what is worked out below.  The mark alone, with nothing
+        // queued -- whoever is measuring this is about to arrange it, and the
+        // top of a pass was put in the queue by what invalidated it.
+        _arrangeDirty = true;
+
         // A collapsed element asks for nothing and asks its children nothing --
         // measureOverride is what would reach them, and it is not called.
         //
@@ -806,12 +813,26 @@ class Element : Visual
         // moved somewhere new, which is most of what arranging is; the same
         // rectangle alone would skip one whose content changed underneath it.
         //
-        // What makes this safe is that invalidateMeasure sets _arrangeDirty as
-        // well and measure() never clears it, so _measureDirty implies
-        // _arrangeDirty always holds: an element whose measure went stale
-        // cannot slip out of arrange at the rectangle it already had.
+        // What makes this safe is that measure() sets _arrangeDirty whenever
+        // it works out a new answer: an element whose measure went stale
+        // cannot slip out of arrange at the rectangle it already had, not even
+        // if it was arranged once more in between by the answer it had before.
         if (!_arrangeDirty && finalRect == _arrangeSlot)
             return;
+
+        // Cleared before the work and not after it.  Arranging a child raises
+        // its onSizeChanged, and the handler may take a sibling out or give
+        // one another size; that invalidates this element while it is still
+        // walking its children, some of them already placed by numbers that
+        // have just changed.  Clearing the mark on the way out would wipe that
+        // request along with the one being answered, and the children would
+        // keep their old places until something else came along.  Left
+        // standing, it is answered before the pass is over.
+        //
+        // An arrangeOverride that throws has placed nothing for certain, so
+        // the element is out of date again.
+        _arrangeDirty = false;
+        scope (failure) _arrangeDirty = true;
 
         immutable previous = Size(actualWidth, actualHeight);
 
@@ -898,11 +919,6 @@ class Element : Visual
 
         setValue(actualWidthKey,  Value(arranged.width));
         setValue(actualHeightKey, Value(arranged.height));
-
-        // Cleared before the event, so that a handler calling invalidateArrange
-        // is left invalid rather than having its request wiped out on the way
-        // out of the call it made it from.
-        _arrangeDirty = false;
 
         // An element that ended up somewhere new has to be drawn there, and
         // the place it left has to be drawn without it -- otherwise it stays
@@ -3109,6 +3125,124 @@ unittest
     c.invalidateArrange();
     c.arrange(Rect(0, 0, 200, 130));
     assert(c.arranges == 3, "nowhere new to go, but something changed underneath");
+}
+
+unittest
+{
+    // What a handler asks for while its parent is still placing children is
+    // left standing when the parent is done.  The parent has passed some of
+    // them already, by numbers the handler has just changed.
+    auto parent = new Counter;
+    auto child = new Element;
+    parent.children.add(child);
+
+    void layOut(float height)
+    {
+        parent.measure(Size(200, 100));
+        parent.arrange(Rect(0, 0, 200, height));
+    }
+
+    layOut(100);
+    assert(parent.isMeasureValid && parent.isArrangeValid);
+
+    bool asked;
+    child.onSizeChanged ~= (Element sender, RoutedEventArgs args) {
+        if (!asked)
+            parent.invalidateArrange();
+        asked = true;
+    };
+
+    layOut(130);
+    assert(asked && !parent.isArrangeValid, "still owed a second look");
+
+    immutable before = parent.arranges;
+    layOut(130);
+    assert(parent.arranges == before + 1, "the same rectangle, and it is looked at again");
+    assert(parent.isArrangeValid, "and that settles it");
+}
+
+unittest
+{
+    // The same for a child the walk had yet to reach: it is placed by the size
+    // it had before the handler changed it, and that must not pass for an
+    // answer to the new one.
+    auto parent = new TestContainer;
+    auto first = new Element;
+    auto second = new Element;
+    parent.children.add(first);
+    parent.children.add(second);
+    second.horizontalAlignment = HorizontalAlignment.left;
+    second.width = 40;
+
+    void layOut(float height)
+    {
+        parent.measure(Size(200, 100));
+        parent.arrange(Rect(0, 0, 200, height));
+    }
+
+    layOut(100);
+    assert(second.actualWidth == 40);
+
+    first.onSizeChanged ~= (Element sender, RoutedEventArgs args) { second.width = 90; };
+
+    layOut(130);
+    layOut(130);
+    assert(second.actualWidth == 90);
+}
+
+unittest
+{
+    // An element measured afresh is placed afresh, even in the rectangle it
+    // already has.  A different offer can change what it needs without anyone
+    // having invalidated it -- text folds at another width -- and what it
+    // needs is half of what decides its size.
+    static class Folding : Element
+    {
+        protected override Size measureOverride(Size availableSize)
+        {
+            return Size(10, availableSize.width < 100 ? 40 : 20);
+        }
+    }
+
+    auto e = new Folding;
+    e.verticalAlignment = VerticalAlignment.top;
+
+    e.measure(Size(200, 100));
+    e.arrange(Rect(0, 0, 200, 100));
+    assert(e.actualHeight == 20);
+
+    e.measure(Size(50, 100));
+    e.arrange(Rect(0, 0, 200, 100));
+    assert(e.actualHeight == 40);
+}
+
+unittest
+{
+    // An arrangeOverride that throws leaves its element out of date, so the
+    // next pass places it rather than taking the rectangle for an answer.
+    import std.exception : assertThrown;
+
+    static class Brittle : Element
+    {
+        bool broken = true;
+
+        protected override Size arrangeOverride(Size finalSize)
+        {
+            if (broken)
+                throw new Exception("arrangeOverride said no");
+
+            return super.arrangeOverride(finalSize);
+        }
+    }
+
+    auto e = new Brittle;
+
+    assertThrown(e.arrange(Rect(0, 0, 200, 100)));
+    assert(!e.isArrangeValid);
+
+    e.broken = false;
+    e.arrange(Rect(0, 0, 200, 100));
+    assert(e.isArrangeValid && e.actualWidth == 200);
 }
 
 unittest

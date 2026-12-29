@@ -809,3 +809,43 @@ unittest
             assert(i == victim || rung.actualWidth == 100, "placed all the same");
     }
 }
+
+unittest
+{
+    // The line closes up behind a child taken out that way, and in the same
+    // pass: nobody else has to move for the ones after it to find out.  The
+    // panel under this one hears of it too, since the line above it is shorter.
+    import cherry.core.threading;
+    import cherry.core.threading.testing : withDispatcher;
+    import cherry.platform.eventloop : ManualEventLoop;
+    import cherry.ui.event : RoutedEventArgs;
+
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto column = new StackPanel;
+        auto panel = new StackPanel;
+        auto below = new Rung(10);
+        column.children.add(panel);
+        column.children.add(below);
+
+        Rung[3] rungs = [new Rung(10), new Rung(10), new Rung(10)];
+        foreach (rung; rungs)
+            panel.children.add(rung);
+
+        layOut(column, Size(100, 400));
+        column.updateLayout();
+        assert(rungs[2].arrangedRect.y == 20 && below.arrangedRect.y == 30);
+
+        rungs[0].onSizeChanged ~= (Element sender, RoutedEventArgs args) {
+            if (rungs[1].parent !is null)
+                panel.children.remove(rungs[1]);
+        };
+
+        rungs[0].height = 15;
+        column.updateLayout();
+
+        assert(rungs[1].parent is null);
+        assert(rungs[2].arrangedRect.y == 15, "right behind the first");
+        assert(below.arrangedRect.y == 25);
+        assert(column.isArrangeValid && panel.isArrangeValid);
+    });
+}
