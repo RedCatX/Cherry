@@ -106,30 +106,30 @@ private:
  *
  * This is the shape a scroll viewer's inside has, minus the scrolling.
  */
-class Viewport : Element
+class Viewport : ContentControl
 {
     this()
     {
         clipToBounds = true;
+
+        // A control stops the Tab key by default, and there is nothing to do
+        // with the keyboard here.
+        focusable = false;
     }
 
 protected:
     override Size measureOverride(Size availableSize)
     {
-        auto view = children;
-
-        foreach (i; 0 .. view.length)
-            view[i].measure(availableSize);
+        if (content !is null)
+            content.measure(availableSize);
 
         return Size(0, 0);
     }
 
     override Size arrangeOverride(Size finalSize)
     {
-        auto view = children;
-
-        foreach (i; 0 .. view.length)
-            view[i].arrange(Rect(0, 0, finalSize.width, finalSize.height));
+        if (content !is null)
+            content.arrange(Rect(0, 0, finalSize.width, finalSize.height));
 
         return finalSize;
     }
@@ -272,7 +272,7 @@ void main()
     layout.addRow(GridLength.autoSize);
     layout.rowSpacing = 12;
 
-    window.addChild(layout);
+    window.content = layout;
 
     // A column down the left, laid out by the framework rather than by hand:
     // the panel is 160 wide, its children have a height each and no opinion
@@ -293,20 +293,20 @@ void main()
     caption.fontWeight = FontWeight.semiBold;
     caption.margin = Thickness(0, 0, 0, 4);
 
-    stripes.addChild(caption);
+    stripes.children.add(caption);
 
     // Each band lights up under the pointer and names itself when clicked.
     // Nothing here says where any of them is: the hit test walks the same
     // placements the render walk does, so a band that the panel moves is a band
     // the mouse follows.
-    stripes.addChild(new Swatch("dark red", Color.rgb(0.82, 0.06, 0.16), 40));
-    stripes.addChild(new Swatch("bright red", Color.rgb(0.90, 0.10, 0.20), 26));
+    stripes.children.add(new Swatch("dark red", Color.rgb(0.82, 0.06, 0.16), 40));
+    stripes.children.add(new Swatch("bright red", Color.rgb(0.90, 0.10, 0.20), 26));
 
     auto inset = new Swatch("green", Color.rgb(0.22, 0.62, 0.28), 26);
     inset.margin = Thickness(24, 0, 8, 0);
-    stripes.addChild(inset);
+    stripes.children.add(inset);
 
-    stripes.addChild(new Swatch("brown", Color.rgb(0.45, 0.30, 0.12), 12));
+    stripes.children.add(new Swatch("brown", Color.rgb(0.45, 0.30, 0.12), 12));
 
     // Nothing says how big it is: the label asks the text service how wide the
     // word is, Control adds its padding, and the stack panel takes that as the
@@ -321,7 +321,7 @@ void main()
     // has the keyboard; Space presses the focused one on the way up, so it can
     // still be taken back by Tabbing away before letting go.
     button.isDefault = true;
-    stripes.addChild(button);
+    stripes.children.add(button);
 
     button.onClick ~= (Element sender, RoutedEventArgs args) {
         // The same sentence, drawn by the system instead of by us.  A
@@ -335,7 +335,7 @@ void main()
     auto close = new HelloButton("Close");
     close.margin = Thickness(0, 6, 0, 0);
     close.isCancel = true;
-    stripes.addChild(close);
+    stripes.children.add(close);
 
     close.onClick ~= (Element sender, RoutedEventArgs args) {
         window.close();
@@ -345,7 +345,7 @@ void main()
     // says 160 twice: the column asked the panel how wide it wanted to be.
     Grid.setColumn(stripes, 0);
     Grid.setRow(stripes, 0);
-    layout.addChild(stripes);
+    layout.children.add(stripes);
 
     // And the picture in the column that takes everything left over, which is
     // the whole point of the grid: drag the window wider and the cherries grow
@@ -357,11 +357,11 @@ void main()
     // cherries straight over the footer.  Drag it narrow and watch them meet
     // the edge of the column and stop.
     auto viewport = new Viewport;
-    viewport.addChild(new Cherries);
+    viewport.content = new Cherries;
 
     Grid.setColumn(viewport, 1);
     Grid.setRow(viewport, 0);
-    layout.addChild(viewport);
+    layout.children.add(viewport);
 
     // Over the picture rather than in the panel it hides, for the obvious
     // reason.  It sits in the same cell as the frame and was added after it, so
@@ -374,7 +374,7 @@ void main()
 
     Grid.setColumn(toggle, 1);
     Grid.setRow(toggle, 0);
-    layout.addChild(toggle);
+    layout.children.add(toggle);
 
     // One property, and the layout answers: the panel stops being measured, so
     // the auto column it was holding open closes to nothing, and the star
@@ -395,7 +395,7 @@ void main()
 
     Grid.setRow(footer, 1);
     Grid.setColumnSpan(footer, 2);
-    layout.addChild(footer);
+    layout.children.add(footer);
 
     // Everything a band or the button did not claim arrives here on the way up,
     // with args naming whatever was actually under the pointer.

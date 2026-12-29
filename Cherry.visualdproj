@@ -813,7 +813,9 @@
     <Folder name="controls">
      <File path="cherry\ui\controls\button.d" />
      <File path="cherry\ui\controls\content.d" />
+     <File path="cherry\ui\controls\content_test.d" />
      <File path="cherry\ui\controls\control.d" />
+     <File path="cherry\ui\controls\control_test.d" />
      <File path="cherry\ui\controls\grid.d" />
      <File path="cherry\ui\controls\package.d" />
      <File path="cherry\ui\controls\panel.d" />

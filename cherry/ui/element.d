@@ -638,7 +638,7 @@ class Element : Visual
     void detach()
     {
         if (_parent !is null)
-            _parent.removeChild(this);
+            _parent.detachChild(this);
     }
 
    /**
@@ -1638,10 +1638,40 @@ protected:
     {
     }
 
-private:
-   /*
-    * What gaining a child does to the tree, whichever storage the child went
-    * into: the list of this class or an Elements collection.
+   /**
+    * Takes a direct child out of whatever this element keeps it in, because the
+    * child asked to leave: this is what detach() calls.
+    *
+    * A container overrides it with its own way of removing one, and that way is
+    * expected to end in releaseChild and onDetached like any other.
+    */
+    void detachChild(Element child)
+    {
+        removeChild(child);
+    }
+
+   /**
+    * Checks that an element may become a child of this one.
+    *
+    * Throws: NullElementException when child is null, ElementParentException
+    * when it already has a parent -- this element included -- or when it is this
+    * element or an ancestor of it, which would close the tree into a cycle.  The
+    * root of a tree has no parent either, so the first rule alone would let it
+    * in under its own descendant.
+    */
+    final void verifyAdoptable(const(Element) child) const
+    {
+        if (child is null)
+            throw new NullElementException("Null element cannot be added");
+        if (child._parent !is null)
+            throw new ElementParentException("The element already has a parent");
+
+        verifyAcyclic(child);
+    }
+
+   /**
+    * What gaining a child does to the tree, whatever the child is kept in.  A
+    * container calls it when a child comes, and stores the child itself.
     *
     * Here rather than in onAttached: a subclass may override that hook and
     * has no obligation to chain, and one that forgot would break layout for
@@ -1650,9 +1680,13 @@ private:
     *
     * The hook itself is left to the caller, to be called last: it is somebody
     * else's code, and it may change the tree again.
+    *
+    * Throws: what verifyAdoptable does, before anything has changed.
     */
-    void adoptChild(Element child)
+    final void adoptChild(Element child)
     {
+        verifyAdoptable(child);
+
         child._parent = this;
 
         invalidateMeasure();
@@ -1665,14 +1699,18 @@ private:
         child.invalidateVisual();
     }
 
-   /*
-    * What losing a child does to the tree.
+   /**
+    * What losing a child does to the tree.  A container calls it when a child
+    * goes.
     *
     * This element's own measure is left to the caller along with the hook:
     * several children can go at once, and one invalidation covers them all.
     */
-    void releaseChild(Element child)
-    {
+    final void releaseChild(Element child)
+    in {
+        assert(child !is null && child._parent is this, "only a child can be released");
+    }
+    do {
         immutable vacated = child.arrangedRect;
 
         child._parent = null;
@@ -1683,6 +1721,14 @@ private:
         // expressed in.  arrangedRect is already in this element's space,
         // which is exactly what the region form wants.
         invalidateVisual(vacated);
+    }
+
+private:
+    /// The half of verifyAdoptable that holds whoever the parent is now.
+    void verifyAcyclic(const(Element) child) const
+    {
+        if (child is this || child.isAncestorOf(this))
+            throw new ElementParentException("Adding this element would create a cycle in the tree");
     }
 
    /*
@@ -1956,7 +2002,7 @@ class ElementNotFoundException : Exception
     }
 }
 
-/// Thrown when a $(D null) element is added to an $(D Elements) collection.
+/// Thrown when a $(D null) element is added to a container that takes elements.
 class NullElementException : Exception
 {
     this(string msg, string file = __FILE__, size_t line = __LINE__) pure nothrow @safe
@@ -1969,8 +2015,8 @@ class NullElementException : Exception
 * Thrown when adding an element would break the "one element, one parent"
 * rule: the element already has a parent, it occurs more than once in the
 * array being assigned, or it would be stored at several positions at once.
-* Also thrown when the element is the owner of the collection or one of the
-* owner's ancestors, which would close the tree into a cycle.
+* Also thrown when the element is the container it is being added to or one of
+* that container's ancestors, which would close the tree into a cycle.
 */
 class ElementParentException : Exception
 {
@@ -2246,14 +2292,7 @@ protected:
     {
         super.validateValue(v);
 
-        auto e = v.get!Element;
-
-        if (e is null)
-            throw new NullElementException("Null element cannot be added");
-        if (e.parent !is null)
-            throw new ElementParentException("The element already has a parent");
-
-        checkAcyclic(e);
+        _owner.verifyAdoptable(v.get!Element);
     }
 
     /**
@@ -2288,7 +2327,7 @@ protected:
             if (e.parent !is null && e.parent !is _owner)
                 throw new ElementParentException("The element already has a parent");
 
-            checkAcyclic(e);
+            _owner.verifyAcyclic(e);
 
             void* key = cast(void*) e;
 
@@ -2380,17 +2419,53 @@ protected:
     }
 
 private:
-    /// Rejects an element whose subtree the owner is already in.
-    void checkAcyclic(Element e) const
-    {
-        if (e is _owner || e.isAncestorOf(_owner))
-            throw new ElementParentException("Adding this element would create a cycle in the tree");
-    }
-
     Element _owner;
 
     // What snapshot() handed out last, or null since the last change.
     Element[] _snapshot;
+}
+
+version (unittest)
+{
+   /*
+    * An element that keeps children, for the tests of everything below the
+    * controls: the tree, the layout pass, the events, the window.
+    *
+    * They need a container, and none of these modules may import a control to
+    * get one -- the banner in controls/stackpanel.d says why, and a test import
+    * is still an import.  A Panel in all but name: it stores the children and
+    * lays them out the way Element does on its own, each one in the whole of
+    * the room.
+    */
+    package(cherry.ui) class TestContainer : Element
+    {
+        this()
+        {
+            _children = new Elements(this);
+        }
+
+        final @property inout(Elements) children() inout pure nothrow @safe @nogc
+        {
+            return _children;
+        }
+
+        override @property ChildrenView logicalChildren()
+        {
+            return _children.snapshot;
+        }
+
+        override @property size_t childCount() const pure nothrow @nogc
+        {
+            return _children.length;
+        }
+
+        protected override void detachChild(Element child)
+        {
+            _children.remove(child);
+        }
+
+        private Elements _children;
+    }
 }
 
 /// Elements keeps the parent of every element in step with the collection.
@@ -2504,6 +2579,18 @@ unittest
  */
 struct ChildrenView
 {
+   /**
+    * A view over the given elements.
+    *
+    * The array is kept, not copied, so whoever hands one over must not write to
+    * it afterwards: a container whose children change makes a new array and
+    * leaves the old one to the views that are still walking it.
+    */
+    this(Element[] items) pure nothrow @nogc
+    {
+        _items = items;
+    }
+
     @property size_t length() const pure nothrow @nogc
     {
         return _items.length;

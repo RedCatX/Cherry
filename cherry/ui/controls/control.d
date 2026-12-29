@@ -4,6 +4,12 @@ module cherry.ui.controls.control;
  * A module constructor here is safe for the reason stackpanel.d's banner spells
  * out: the imports of this package run one way.  This one imports the element
  * tree and the media package; nothing in either imports a control.
+ *
+ * One thing is different here.  Window is a ContentControl and so a Control:
+ * cherry.ui.window imports this module, and has a constructor of its own.  An
+ * import from here back to it, or to cherry.ui.testing, which imports it, would
+ * close the cycle -- from a unittest just the same, so the tests that need a
+ * window are in control_test.d.
  */
 
 import cherry.core.property;
@@ -220,8 +226,10 @@ protected:
     * Offers the content what is left after the border and the padding, and
     * asks for that much back plus the two of them.
     *
-    * A single-cell container, like the plain Element it derives from -- what a
-    * control is until a template gives it a shape.
+    * Here and not in ContentControl, although a Control keeps no children
+    * itself: whatever a derived one keeps, this is where it goes -- in a single
+    * cell inside the border and the padding, which is what a control is until a
+    * template gives it a shape.
     */
     override Size measureOverride(Size availableSize)
     {
@@ -231,7 +239,7 @@ protected:
                                atLeastZero(availableSize.height - inset.vertical));
 
         Size content;
-        auto view = children;
+        auto view = logicalChildren;
 
         foreach (i; 0 .. view.length)
         {
@@ -257,7 +265,7 @@ protected:
                                atLeastZero(finalSize.width - inset.horizontal),
                                atLeastZero(finalSize.height - inset.vertical));
 
-        auto view = children;
+        auto view = logicalChildren;
 
         foreach (i; 0 .. view.length)
             view[i].arrange(inner);
@@ -409,6 +417,10 @@ protected:
     * control that also wants to act on it -- every button -- calls super first
     * and then does so.  That ordering is why the hooks are documented as
     * "override and call super first".
+    *
+    * Not marked handled also means that the press goes on up, to a control this
+    * one may be the content of.  That one leaves the keyboard where it is: a
+    * click belongs to the innermost control that can take it.
     */
     override void handleMouseDown(RoutedEventArgs args)
     {
@@ -417,6 +429,10 @@ protected:
         auto mouse = cast(MouseEventArgs) args;
         if (mouse is null || mouse.button != MouseButton.left)
             return;
+
+        for (auto e = args.source; e !is null && e !is this; e = e.parent)
+            if (e.focusable)
+                return;
 
         if (focusable && !isFocused)
             focus();
@@ -506,25 +522,6 @@ version (unittest)
 
     import std.exception : assertThrown;
 
-   /*
-    * A child with a size of its own, pinned to the near corner.
-    *
-    * Pinned on purpose: these tests are about where the inset puts the content,
-    * and stretch cannot stretch a child that has both dimensions of its own, so
-    * it centres it instead.  A fixture left at the default would have every
-    * placement test reading the centring and calling it the padding.
-    */
-    private class Box : Element
-    {
-        this(float w, float h)
-        {
-            width = w;
-            height = h;
-            horizontalAlignment = HorizontalAlignment.left;
-            verticalAlignment = VerticalAlignment.top;
-        }
-    }
-
     /// Lays a control out and gives back what it drew.
     private RecordingContext paint(Control control, float w, float h)
     {
@@ -535,32 +532,6 @@ version (unittest)
         control.renderSubtree(context);
         return context;
     }
-}
-
-unittest
-{
-    // The border and the padding both take room away from the content, and the
-    // control asks its parent for the content plus the two of them.
-    auto control = new Control;
-    control.borderThickness = Thickness(2);
-    control.padding = Thickness(10, 5);
-
-    auto box = new Box(40, 20);
-    control.addChild(box);
-
-    control.measure(Size(500, 400));
-    assert(control.desiredSize == Size(40 + 24, 20 + 14),
-           "ten of padding and two of border on each side, and the box between them");
-
-    control.arrange(Rect(0, 0, 500, 400));
-    assert(box.arrangedRect == Rect(12, 7, 40, 20),
-           "in by the border and the padding, and no further");
-
-    // And with neither, it is the plain single-cell container it derives from.
-    auto bare = new Control;
-    bare.addChild(new Box(40, 20));
-    bare.measure(Size(500, 400));
-    assert(bare.desiredSize == Size(40, 20));
 }
 
 unittest
@@ -655,118 +626,4 @@ unittest
 
     auto plain = new Element;
     assert(!plain.focusable, "and structure still does not");
-}
-
-unittest
-{
-    import cherry.platform.render : RecordingContext;
-    import cherry.ui.testing : makeWindow;
-
-    // The ring is drawn only while the keyboard is here, inside the border,
-    // and with the pen the control was given.
-    auto w = makeWindow();
-
-    auto control = new Control;
-    control.width = 100;
-    control.height = 40;
-    control.horizontalAlignment = HorizontalAlignment.left;
-    control.verticalAlignment = VerticalAlignment.top;
-    control.borderThickness = Thickness(2);
-    control.borderBrush = new SolidColorBrush(Color.black);
-
-    w.window.addChild(control);
-    w.window.updateLayout();
-
-    auto before = new RecordingContext;
-    control.renderSubtree(before);
-    immutable unfocused = before.entries.length;
-
-    control.focus();
-    assert(control.isFocused);
-
-    auto after = new RecordingContext;
-    control.renderSubtree(after);
-
-    assert(after.entries.length == unfocused + 1, "one more thing drawn, and only one");
-
-    auto ring = after.entries[$ - 1];
-    assert(ring.kind == RecordingContext.Kind.drawRectangle);
-    assert(ring.stroke.dashStyle == DashStyle.dot, "dotted, the way a focus ring is");
-    assert(ring.stroke.dashCap == LineCap.square,
-           "and with a cap, or a dot of zero length would draw nothing");
-
-    // Inside the 2-wide border, inset by one, and pulled in by half the stroke.
-    assert(ring.rect == Rect(3.5f, 3.5f, 93, 33));
-
-    control.unfocus();
-
-    auto gone = new RecordingContext;
-    control.renderSubtree(gone);
-    assert(gone.entries.length == unfocused, "and it goes when the keyboard does");
-}
-
-unittest
-{
-    import cherry.platform.render : RecordingContext;
-    import cherry.ui.testing : makeWindow;
-
-    // The pen is a property, so a theme can replace the ring -- and a pen with
-    // no brush is how to ask for no ring at all.
-    auto w = makeWindow();
-
-    auto control = new Control;
-    control.width = 100;
-    control.height = 40;
-    control.horizontalAlignment = HorizontalAlignment.left;
-    control.verticalAlignment = VerticalAlignment.top;
-    w.window.addChild(control);
-    w.window.updateLayout();
-    control.focus();
-
-    auto own = new Pen(new SolidColorBrush(Color.white), 3);
-    control.focusPen = own;
-
-    auto context = new RecordingContext;
-    control.renderSubtree(context);
-
-    assert(context.entries.length == 1);
-    assert(context.entries[0].stroke.thickness == 3);
-    assert(context.entries[0].stroke.dashStyle == DashStyle.solid, "this one is not dotted");
-
-    control.focusPen = new Pen;   // no brush: nothing to draw with
-
-    auto silent = new RecordingContext;
-    control.renderSubtree(silent);
-    assert(silent.entries.length == 0);
-}
-
-unittest
-{
-    import cherry.ui.input : onMouseDown;
-    import cherry.ui.testing : makeWindow;
-
-    // Clicking puts the keyboard on the control, and does not claim the press
-    // while doing it -- a control that also acts on the click still can.
-    auto w = makeWindow();
-
-    auto control = new Control;
-    control.width = 100;
-    control.height = 40;
-    control.horizontalAlignment = HorizontalAlignment.left;
-    control.verticalAlignment = VerticalAlignment.top;
-    w.window.addChild(control);
-    w.window.updateLayout();
-
-    int windowHeard;
-    w.window.onMouseDown ~= (Element sender, RoutedEventArgs args) { ++windowHeard; };
-
-    w.platform.host.onMouseDown(MouseButton.left, 50, 20);
-
-    assert(control.isFocused);
-    assert(windowHeard == 1, "taking the focus is not dealing with the press");
-
-    // The right button is not how anything is focused.
-    control.unfocus();
-    w.platform.host.onMouseDown(MouseButton.right, 50, 20);
-    assert(!control.isFocused);
 }

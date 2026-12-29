@@ -1,11 +1,22 @@
 module cherry.ui.window;
 
+/*
+ * The one module of cherry.ui outside the controls package that imports a
+ * control, because a Window is one.
+ *
+ * This module has a module constructor and so has control.d, which it reaches
+ * through content.d.  That is safe for as long as neither of the two reaches
+ * back here: see the banner in content.d.  Everything below -- element.d,
+ * layout.d, event.d, input.d, visual.d -- goes on importing no control at all.
+ */
+
 import cherry.ui.application : UIApplication;
 import cherry.core.multicast;
 import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform;
+import cherry.ui.controls.content : ContentControl;
 import cherry.ui.element;
 import cherry.ui.event;
 import cherry.ui.input;
@@ -34,8 +45,13 @@ alias WindowClosingHandler = void delegate(Window window, ref bool cancel);
  * element under the pointer -- so the platform plumbing does not leak into the
  * window's public API, and a handler on an ancestor still hears it on the way
  * up.
+ *
+ * **It shows one element, its content**, and gives it the whole client area,
+ * less the border and the padding when there are any.  A window with several
+ * things in it has a panel for its content, which is what decides who goes
+ * where.
  */
-class Window : Element
+class Window : ContentControl
 {
     shared static this()
     {
@@ -58,6 +74,15 @@ class Window : Element
         heightMeta.defaultValue = Value(400.0f);
         heightMeta.onPropertyChanged ~= &sizeChanged;
         heightProperty.overrideMetadata(getRtti!Window(), heightMeta);
+
+        // A control takes the keyboard when it is clicked, and a window is a
+        // control -- but it is what gives the keyboard out.  Left at Control's
+        // answer, a click on the empty part of a window would take the keyboard
+        // away from the field being typed into.  With nothing focused the keys
+        // come to the window anyway; see keyTarget.
+        PropertyMetadata focusableMeta;
+        focusableMeta.defaultValue = Value(false);
+        focusableProperty.overrideMetadata(getRtti!Window(), focusableMeta);
     }
 
     static immutable(Property) titleProperty;
@@ -386,7 +411,7 @@ private:
     * Checked rather than merely remembered: an element taken out of the tree is
     * no longer in this window, and nothing tells the window when that happens.
     * Asking `root is this` costs a walk up the parents and settles it without
-    * every removeChild having to search its subtree for the focused element.
+    * every detach having to search its subtree for the focused element.
     */
     @property Element focusedElement()
     {
@@ -647,7 +672,7 @@ private:
     */
     static Element findAction(Element parent, bool wantsDefault)
     {
-        auto view = parent.children;
+        auto view = parent.logicalChildren;
 
         foreach (i; 0 .. view.length)
         {
@@ -680,7 +705,7 @@ private:
     */
     static void collectTabStops(Element parent, ref Element[] stops)
     {
-        auto view = parent.children;
+        auto view = parent.logicalChildren;
 
         foreach (i; 0 .. view.length)
         {
@@ -1152,10 +1177,10 @@ unittest
     // Two bands stacked down the left of a container: the click at (30, 70) is
     // inside the container and inside the second band.
     //
-    // Placed by margins rather than by a StackPanel, because nothing in
-    // cherry.ui may import a control -- the banner in controls/stackpanel.d
-    // explains what that rule is protecting, and a test import is still an
-    // import.
+    // Placed by margins rather than by a StackPanel, because this module
+    // imports no control beyond the ContentControl it is -- the banner in
+    // controls/stackpanel.d explains what that rule is protecting, and a test
+    // import is still an import.
     static class Band : Element
     {
         this(float top)
@@ -1168,7 +1193,7 @@ unittest
 
     auto w = makeWindow();
 
-    auto container = new Element;
+    auto container = new TestContainer;
     container.width = 100;
     container.height = 100;
     container.horizontalAlignment = HorizontalAlignment.left;
@@ -1176,9 +1201,9 @@ unittest
 
     auto first = new Band(0);
     auto second = new Band(50);
-    container.addChild(first);
-    container.addChild(second);
-    w.window.addChild(container);
+    container.children.add(first);
+    container.children.add(second);
+    w.window.content = container;
     w.window.updateLayout();
 
     assert(second.arrangedRect == Rect(0, 50, 100, 50), "the bands do not overlap");
@@ -1215,7 +1240,7 @@ version (unittest)
     * it.  Two of these side by side inside a third is the smallest tree that
     * has a shared ancestor to keep quiet about.
     */
-    private class Zone : Element
+    private class Zone : TestContainer
     {
         string  name;
         string[]* log;
@@ -1254,9 +1279,9 @@ unittest
     auto host = new Zone("host", &log, Rect(0, 0, 200, 100));
     auto left = new Zone("left", &log, Rect(0, 0, 100, 100));
     auto right = new Zone("right", &log, Rect(100, 0, 100, 100));
-    host.addChild(left);
-    host.addChild(right);
-    w.window.addChild(host);
+    host.children.add(left);
+    host.children.add(right);
+    w.window.content = host;
     w.window.updateLayout();
 
     // In from outside: everything from the window down learns about it, and
@@ -1294,7 +1319,7 @@ unittest
 
     auto w = makeWindow();
     auto zone = new Zone("zone", &log, Rect(0, 0, 100, 100));
-    w.window.addChild(zone);
+    w.window.content = zone;
     w.window.updateLayout();
 
     bool overWhenMoved;
@@ -1315,8 +1340,8 @@ unittest
     auto w = makeWindow();
     auto host = new Zone("host", &log, Rect(0, 0, 200, 100));
     auto inner = new Zone("inner", &log, Rect(0, 0, 100, 100));
-    host.addChild(inner);
-    w.window.addChild(host);
+    host.children.add(inner);
+    w.window.content = host;
     w.window.updateLayout();
 
     w.platform.host.onMouseMove(50, 50);
@@ -1347,7 +1372,7 @@ unittest
 
     auto w = makeWindow();
     auto zone = new Zone("zone", &log, Rect(0, 0, 100, 100));
-    w.window.addChild(zone);
+    w.window.content = zone;
     w.window.updateLayout();
 
     Element[] heard;
@@ -1387,7 +1412,7 @@ unittest
 
     auto w = makeWindow();
     auto zone = new Zone("zone", &log, Rect(0, 0, 100, 100));
-    w.window.addChild(zone);
+    w.window.content = zone;
     w.window.updateLayout();
 
     w.platform.host.onMouseMove(50, 50);
@@ -1412,8 +1437,10 @@ unittest
     string[] log;
 
     auto w = makeWindow();
+    auto host = new TestContainer;
     auto zone = new Zone("zone", &log, Rect(0, 0, 100, 100));
-    w.window.addChild(zone);
+    host.children.add(zone);
+    w.window.content = host;
     w.window.updateLayout();
 
     int lost;
@@ -1432,7 +1459,7 @@ unittest
     assert(lost == 1 && w.platform.releases == 0);
 
     auto other = new Zone("other", &log, Rect(0, 0, 10, 10));
-    w.window.addChild(other);
+    host.children.add(other);
 
     zone.captureMouse();
     other.releaseMouseCapture();
@@ -1632,7 +1659,7 @@ unittest
     assert(w.window.isMeasureValid && w.window.isArrangeValid);
 
     auto child = new Element;
-    w.window.addChild(child);
+    w.window.content = child;
     w.window.updateLayout();
 
     assert(child.actualWidth == 600 && child.actualHeight == 400);
@@ -1646,7 +1673,7 @@ unittest
     // gained by making it wait its turn.
     auto w = makeWindow();
     auto child = new Element;
-    w.window.addChild(child);
+    w.window.content = child;
     w.window.updateLayout();
 
     w.platform.host.onResized(1024, 768);
@@ -1664,7 +1691,7 @@ unittest
     withApplication((app, loop) {
         auto w = makeWindow();
         auto child = new Element;
-        w.window.addChild(child);
+        w.window.content = child;
         w.window.updateLayout();
 
         w.window.width = 800;
@@ -1687,7 +1714,7 @@ unittest
     // no pump, because the answer came back inside the assignment.
     auto w = makeWindow();
     auto child = new Element;
-    w.window.addChild(child);
+    w.window.content = child;
     w.window.updateLayout();
 
     w.platform.echoResize = true;
@@ -1717,7 +1744,7 @@ unittest
 
     auto w = makeWindow();
     auto child = new Counter;
-    w.window.addChild(child);
+    w.window.content = child;
     w.window.updateLayout();
 
     auto before = child.arranges;
@@ -1734,7 +1761,7 @@ unittest
     // the same amount off the bottom right.
     auto w = makeWindow();
     auto child = new Element;
-    w.window.addChild(child);
+    w.window.content = child;
     w.window.updateLayout();
 
     w.window.margin = Thickness(10);
@@ -1753,7 +1780,7 @@ unittest
     // PlatformWindow knows setClientSize and nothing about limits.
     auto w = makeWindow();
     auto child = new Element;
-    w.window.addChild(child);
+    w.window.content = child;
     w.window.updateLayout();
 
     w.window.minWidth = 1000;
@@ -1787,7 +1814,7 @@ unittest
     // would have been invisible to the whole suite.
     auto w = makeWindow();
     auto child = new RenderMarker;
-    w.window.addChild(child);
+    w.window.content = child;
     w.window.updateLayout();
 
     auto plain = new RecordingContext;
@@ -1818,7 +1845,7 @@ unittest
     // Only now does anything read it.
     auto w = makeWindow();
     auto child = new RenderMarker;
-    w.window.addChild(child);
+    w.window.content = child;
     w.window.updateLayout();
 
     w.window.minWidth = 1000;
@@ -1838,12 +1865,14 @@ unittest
     // decides -- element.d only asks.
     auto w = makeWindow();
 
+    auto host = new TestContainer;
     auto field = new Element;
     auto other = new Element;
     field.focusable = true;
     other.focusable = true;
-    w.window.addChild(field);
-    w.window.addChild(other);
+    host.children.add(field);
+    host.children.add(other);
+    w.window.content = host;
 
     string[] log;
     field.onGotFocus ~= (Element sender, RoutedEventArgs args) { log ~= "field:got"; };
@@ -1868,7 +1897,7 @@ unittest
 
     // Nothing that cannot take the keyboard takes it away either.
     auto structure = new Element;
-    w.window.addChild(structure);
+    host.children.add(structure);
     assert(!structure.focus());
     assert(other.isFocused, "a refused request changes nothing");
 
@@ -1884,11 +1913,11 @@ unittest
     // args.source naming where it started.
     auto w = makeWindow();
 
-    auto panel = new Element;
+    auto panel = new TestContainer;
     auto field = new Element;
     field.focusable = true;
-    panel.addChild(field);
-    w.window.addChild(panel);
+    panel.children.add(field);
+    w.window.content = panel;
 
     Element source;
     Key seen;
@@ -1926,7 +1955,7 @@ unittest
 
     auto field = new Element;
     field.focusable = true;
-    w.window.addChild(field);
+    w.window.content = field;
     field.focus();
 
     assert(!w.platform.host.onKeyDown(Key.f4, ModifierKeys.alt, false),
@@ -1944,11 +1973,11 @@ unittest
     // detach having to search its subtree for the one that was.
     auto w = makeWindow();
 
-    auto panel = new Element;
+    auto panel = new TestContainer;
     auto field = new Element;
     field.focusable = true;
-    panel.addChild(field);
-    w.window.addChild(panel);
+    panel.children.add(field);
+    w.window.content = panel;
 
     field.focus();
     assert(w.window.focusedElement is field);
@@ -1976,7 +2005,7 @@ unittest
 
     auto field = new Element;
     field.focusable = true;
-    w.window.addChild(field);
+    w.window.content = field;
     field.focus();
 
     string[] log;
@@ -2012,17 +2041,19 @@ unittest
     // Tab walks in document order and wraps; Shift+Tab walks back.
     auto w = makeWindow();
 
-    auto panel = new Element;
+    auto host = new TestContainer;
+    auto panel = new TestContainer;
     auto first = new Element;
     auto second = new Element;
     auto third = new Element;
 
     // Nested, to show the order is the tree's and not the child list of any
     // one element: panel comes before what is inside it.
-    w.window.addChild(panel);
-    panel.addChild(first);
-    panel.addChild(second);
-    w.window.addChild(third);
+    w.window.content = host;
+    host.children.add(panel);
+    panel.children.add(first);
+    panel.children.add(second);
+    host.children.add(third);
 
     foreach (e; [first, second, third])
         e.focusable = true;
@@ -2060,15 +2091,17 @@ unittest
 
     auto structure = new Element;              // not focusable
     auto skipped = new Element;                // focusable, not a tab stop
-    auto hidden = new Element;                 // a layer out of the way
+    auto hidden = new TestContainer;           // a layer out of the way
     auto insideHidden = new Element;
     auto reachable = new Element;
 
-    w.window.addChild(structure);
-    w.window.addChild(skipped);
-    w.window.addChild(hidden);
-    hidden.addChild(insideHidden);
-    w.window.addChild(reachable);
+    auto host = new TestContainer;
+    host.children.add(structure);
+    host.children.add(skipped);
+    host.children.add(hidden);
+    hidden.children.add(insideHidden);
+    host.children.add(reachable);
+    w.window.content = host;
 
     skipped.focusable = true;
     skipped.isTabStop = false;
@@ -2095,7 +2128,7 @@ unittest
     // With nowhere to go, Tab is left alone -- so a window with no focusable
     // element still passes the key on rather than swallowing it.
     auto w = makeWindow();
-    w.window.addChild(new Element);
+    w.window.content = new Element;
 
     assert(!w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false));
     assert(w.window.focusedElement is null);
@@ -2111,8 +2144,11 @@ unittest
     auto second = new Element;
     first.focusable = true;
     second.focusable = true;
-    w.window.addChild(first);
-    w.window.addChild(second);
+
+    auto host = new TestContainer;
+    host.children.add(first);
+    host.children.add(second);
+    w.window.content = host;
 
     first.focus();
     first.onKeyDown ~= (Element sender, RoutedEventArgs args) { args.handled = true; };
@@ -2120,4 +2156,42 @@ unittest
     w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
 
     assert(w.window.focusedElement is first, "claimed before it ever reached the window");
+}
+
+unittest
+{
+    // A window is a control with content, down to the padding and the fill --
+    // except that it does not take the keyboard for itself.
+    import cherry.ui.media.brush : SolidColorBrush;
+
+    auto w = makeWindow();
+    auto field = new RenderMarker;
+    field.focusable = true;
+    field.width = 100;
+    field.height = 40;
+    field.horizontalAlignment = HorizontalAlignment.left;
+    field.verticalAlignment = VerticalAlignment.top;
+
+    w.window.padding = Thickness(10, 20);
+    w.window.background = new SolidColorBrush(Color.white);
+    w.window.content = field;
+    w.window.updateLayout();
+
+    assert(field.arrangedRect == Rect(10, 20, 100, 40));
+
+    auto context = new RecordingContext;
+    w.window.renderSubtree(context);
+    assert(context.entries.length == 2, "the fill, and the content over it");
+    assert(context.entries[0].rect == Rect(0, 0, 600, 400));
+
+    assert(!w.window.focusable);
+    field.focus();
+    w.platform.host.onMouseDown(MouseButton.left, 300, 200);
+    assert(field.isFocused, "a click beside it leaves the keyboard where it was");
+
+    // One content, so another takes its place.
+    auto other = new Element;
+    w.window.content = other;
+    assert(field.parent is null && w.window.focusedElement is null);
+    assert(w.window.childCount == 1 && other.root is w.window);
 }

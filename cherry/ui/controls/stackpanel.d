@@ -22,7 +22,10 @@ module cherry.ui.controls.stackpanel;
  *
  * The rule every control in this package inherits: import downwards only.  A
  * control may import the element tree, the events, the input and the
- * platform.  Nothing in cherry.ui may import a control.
+ * platform.  Nothing in cherry.ui may import a control -- except
+ * cherry.ui.window, which is one: a Window is a ContentControl.  It sits above
+ * the two controls it is made of, content.d and control.d, and so those two may
+ * not import it back; their banners say so.
  */
 
 import cherry.core.property;

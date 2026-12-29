@@ -6,7 +6,8 @@ module cherry.ui.controls;
  * cherry.ui below this holds the machinery -- the tree, the property and
  * event plumbing, the layout pass, the window.  This package holds what is
  * built out of it, and the dependency runs one way: a control imports the
- * machinery, and the machinery never imports a control.
+ * machinery, and the machinery never imports a control.  The window is the one
+ * that stands above both: it is a ContentControl, and imports it.
  *
  * That is not tidiness.  It is what lets a control register its properties
  * from a module constructor of its own without joining an import cycle, which
@@ -15,6 +16,7 @@ module cherry.ui.controls;
  */
 
 public import cherry.ui.controls.button;
+public import cherry.ui.controls.content;
 public import cherry.ui.controls.control;
 public import cherry.ui.controls.grid;
 public import cherry.ui.controls.panel;

@@ -10,7 +10,7 @@ import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Thickness;
-import cherry.ui.controls.control;
+import cherry.ui.controls.content;
 import cherry.ui.controls.textblock;
 import cherry.ui.element;
 import cherry.ui.event;
@@ -26,12 +26,13 @@ import cherry.ui.input;
  * its theme wraps around one -- with the difference that we are not going to
  * need a chrome, because a flat button is a fill, a border and a label.
  *
- * **The label is an ordinary child.** Button builds a TextBlock in its
- * constructor and pushes Text into it; Control already measures and arranges
- * children inside the padding, so nothing here overrides either.  The cost is
- * that `children` contains something the caller did not put there -- the price
- * of having no content model, and the first thing a ContentPresenter will take
- * over.
+ * **The label is its content**, until it is given another.  Button builds a
+ * TextBlock in its constructor and pushes Text into it; Control already measures
+ * and arranges what is inside the padding, so nothing here overrides either.
+ * Assigning `content` puts something else on the button -- a picture, a panel
+ * with both -- and takes the label off; `text` keeps what it says, but nothing
+ * shows it any more.  Turning a text into a label only when there is one to show
+ * is what a ContentPresenter will do.
  *
  * **The behaviour is class handling**: it overrides Element's handleMouseXxx
  * hooks rather than subscribing to its own events, so that none of it stands in
@@ -55,7 +56,7 @@ import cherry.ui.input;
  * immediately, and a held Enter clicks again on every repeat, exactly as a
  * native button and WPF's both do.
  */
-class Button : Control
+class Button : ContentControl
 {
     shared static this()
     {
@@ -167,7 +168,7 @@ class Button : Control
         return getValue(isPressedProperty).get!bool;
     }
 
-    /// The words on it.
+    /// The words on it, for as long as its content is the label they go into.
     @property string text() const
     {
         return getValue(textProperty).get!string;
@@ -197,7 +198,7 @@ class Button : Control
         _label = new TextBlock;
         _label.horizontalAlignment = HorizontalAlignment.center;
         _label.verticalAlignment = VerticalAlignment.center;
-        addChild(_label);
+        content = _label;
     }
 
 protected:
@@ -401,6 +402,7 @@ version (unittest)
     private struct Bench
     {
         TestWindow window;
+        TestContainer host;
         Button button;
 
         alias button this;
@@ -417,10 +419,14 @@ version (unittest)
         button.horizontalAlignment = HorizontalAlignment.left;
         button.verticalAlignment = VerticalAlignment.top;
 
-        w.window.addChild(button);
+        // In a container, so that a test can put another one beside it.
+        auto host = new TestContainer;
+        host.children.add(button);
+
+        w.window.content = host;
         w.window.updateLayout();
 
-        return Bench(w, button);
+        return Bench(w, host, button);
     }
 }
 
@@ -429,13 +435,38 @@ unittest
     // The text goes into the label, and the label is what the layout measures.
     auto b = bench();
 
-    assert(b.button.childCount == 1, "the label the caller did not add");
-
-    auto label = cast(TextBlock) b.button.children[0];
-    assert(label !is null && label.text == "Press");
+    auto label = cast(TextBlock) b.button.content;
+    assert(label !is null && label.text == "Press", "the label the caller did not add");
 
     b.button.text = "Other";
     assert(label.text == "Other", "the property pushes, the label holds");
+}
+
+unittest
+{
+    // Something else on the button instead of the label, and it is pressed all
+    // the same -- with the pointer on what is inside it.
+    auto b = bench();
+
+    auto picture = new Element;
+    b.button.content = picture;
+    b.window.window.updateLayout();
+
+    assert(b.button.childCount == 1 && picture.parent is b.button);
+    assert(picture.actualWidth == 100 - 24, "in the room the label had");
+
+    b.button.text = "Unseen";
+    assert(b.button.text == "Unseen" && b.button.content is picture);
+
+    int clicks;
+    b.button.onClick ~= (Element sender, RoutedEventArgs args) { ++clicks; };
+
+    b.window.platform.host.onMouseMove(50, 20);
+    assert(picture.isMouseOver);
+    b.window.platform.host.onMouseDown(MouseButton.left, 50, 20);
+    assert(b.button.isFocused && b.button.isPressed);
+    b.window.platform.host.onMouseUp(MouseButton.left, 50, 20);
+    assert(clicks == 1);
 }
 
 unittest
@@ -569,7 +600,7 @@ unittest
     button.height = 40;
     button.horizontalAlignment = HorizontalAlignment.left;
     button.verticalAlignment = VerticalAlignment.top;
-    w.window.addChild(button);
+    w.window.content = button;
     w.window.updateLayout();
 
     int afterwards;
@@ -688,7 +719,7 @@ unittest
     auto b = bench();
 
     auto other = new Button;
-    b.window.window.addChild(other);
+    b.host.children.add(other);
     b.window.window.updateLayout();
 
     b.button.focus();
@@ -743,7 +774,7 @@ unittest
     b.button.isDefault = true;
 
     auto elsewhere = new Button;
-    b.window.window.addChild(elsewhere);
+    b.host.children.add(elsewhere);
     b.window.window.updateLayout();
 
     int clicks;
@@ -772,7 +803,7 @@ unittest
 
     auto cancel = new Button;
     cancel.isCancel = true;
-    b.window.window.addChild(cancel);
+    b.host.children.add(cancel);
     b.window.window.updateLayout();
 
     int cancelled;
@@ -808,7 +839,7 @@ unittest
 
     auto w = makeWindow();
     auto deaf = new Deaf;
-    w.window.addChild(deaf);
+    w.window.content = deaf;
     w.window.updateLayout();
 
     assert(!w.platform.host.onKeyDown(Key.enter, ModifierKeys.none, false),
@@ -841,7 +872,7 @@ unittest
 
     panel.children.add(first);
     panel.children.add(second);
-    w.window.addChild(panel);
+    w.window.content = panel;
     w.window.updateLayout();
 
     int clicks;
