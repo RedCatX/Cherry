@@ -247,7 +247,11 @@ struct JuiceCompiler
                         _output ~= "static assert(!is(" ~ elementType ~ " == void), juiceNotContainer(__fn, " ~
                                                   text(_parser.line, ", ", dStringLiteral(propName), "));");
 
-                        _stack ~= StackItem(Entity.array, null, elementType, _parser.line, false);
+                        // Named here, by the number this array opened with.
+                        // By the time it closes the count has moved on to
+                        // whatever was nested inside it.
+                        _stack ~= StackItem(Entity.array, text("__arr", arrayCount),
+                                            elementType, _parser.line, false);
                     }
                     break;
 
@@ -266,7 +270,7 @@ struct JuiceCompiler
                         // rightly, since writing a base into it would be
                         // unsound.  Declaring the element type converts each
                         // element on the way in, where it is still safe.
-                        string name = text("__arr", arrayCount);
+                        string name = _stack[$-1].name;
 
                         _output ~= _stack[$-1].type ~ "[] " ~ name ~ " = ["
                                  ~ _stack[$-1].elements.join(",") ~ "];";
@@ -277,7 +281,7 @@ struct JuiceCompiler
                         {
                             _output ~= text("#line ", _stack[$-1].line, " " ~ dStringLiteral(_parser.file));
                             if (_stack[$-1].owner.empty)
-                                _output ~= assignBuilt(_stack[$-2].name, _stack[$-1].name, name);
+                                _output ~= assignArray(_stack[$-2].name, _stack[$-1].name, name);
                             else
                                 _output ~= assignAttached(_stack[$-2].name, _stack[$-1].owner, _stack[$-1].name, name, _stack[$-1].line);
 
@@ -616,6 +620,21 @@ private:
     {
         return obj ~ "." ~ prop ~ " = juiceValue!(typeof(" ~ obj ~ "." ~ prop
              ~ "))(" ~ valueExpr ~ ");";
+    }
+
+   /*
+    * An array assigned to a property, or put into the container that is there.
+    *
+    * Which of the two it is depends on the type of the property, so both are
+    * written out and the choice is made where the types are.
+    */
+    string assignArray(string obj, string prop, string valueExpr)
+    {
+        immutable target = obj ~ "." ~ prop;
+
+        return "static if (juiceFills!(typeof(" ~ target ~ "), typeof(" ~ valueExpr ~ "))) "
+             ~ "juiceFill(" ~ target ~ ", " ~ valueExpr ~ "); "
+             ~ "else " ~ assignBuilt(obj, prop, valueExpr);
     }
 
     string assignAttached(string obj, string owner, string prop, string expr, uint line)

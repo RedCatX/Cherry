@@ -97,3 +97,82 @@ unittest
 
     assert(twice.title == "one" && twice.width == 5);
 }
+
+version (unittest)
+{
+    /// Holds others of its kind, so that an array can stand inside an array.
+    private class Branch : Leaf
+    {
+        Leaf[] leaves;
+    }
+
+   /*
+    * A container the object keeps for itself: read-only as a property, and
+    * filled by the assignment it declares.
+    */
+    private class Basket
+    {
+        Leaf[] items;
+
+        Leaf opIndex(size_t i) { return items[i]; }
+        Leaf[] opIndex() { return items; }
+        void opAssign(Leaf[] value) { items = value; }
+    }
+
+    private class Shelf
+    {
+        this() { _basket = new Basket; }
+
+        @property Basket basket() { return _basket; }
+
+        private Basket _basket;
+    }
+}
+
+unittest
+{
+    // An array inside an array, and another after it: each closes under the
+    // name it was opened with, not under the last one handed out.
+    static class Nested : Board
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Nested { leaves: [ Branch { leaves: [ Leaf { n: 1 }, Leaf { n: 2 } ] },
+                                    Branch { leaves: [ Leaf { n: 3 } ] },
+                                    Leaf { n: 4 } ] }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto nested = new Nested;
+
+    assert(nested.leaves.length == 3);
+
+    auto first = cast(Branch) nested.leaves[0];
+    auto second = cast(Branch) nested.leaves[1];
+
+    assert(first.leaves.length == 2 && first.leaves[1].n == 2);
+    assert(second.leaves.length == 1 && second.leaves[0].n == 3);
+    assert(nested.leaves[2].n == 4);
+}
+
+unittest
+{
+    // An array for a container that cannot be replaced goes into it.
+    static class Stocked : Shelf
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Stocked { basket: [ Leaf { n: 1 }, Twig { n: 2 } ] }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto stocked = new Stocked;
+
+    assert(stocked.basket.items.length == 2);
+    assert(stocked.basket[1].n == 2);
+    assert(cast(Twig) stocked.basket[1] !is null);
+}

@@ -40,12 +40,21 @@ import cherry.core.value : Value;
  * which is how a container of the framework's own gets to be written in
  * markup without this module knowing its name.
  *
+ * Single, not counting `c[]` and `c[a .. b]`: D spells those as overloads of
+ * `opIndex` too, and neither of them is a way to one item.
+ *
  * `void` rather than a compile error, so the caller can turn the miss into a
  * message that names the property; see juiceNotContainer.
  */
 template JuiceElementType(T)
 {
-    import std.traits : ReturnType, Unqual;
+    import std.meta : Filter;
+    import std.traits : isStaticArray, Parameters, ReturnType, Unqual;
+
+    // The whole of a container and a slice of it: no argument at all, or the
+    // pair of bounds opSlice made.
+    enum returnsItem(alias f) = Parameters!f.length > 0
+                             && !isStaticArray!(Parameters!f[0]);
 
     // Associative array first: it also matches the slice test below.
     static if (is(T == V[K], V, K))
@@ -54,7 +63,7 @@ template JuiceElementType(T)
         alias JuiceElementType = E;
     else static if (__traits(hasMember, T, "opIndex"))
     {
-        alias overloads = __traits(getOverloads, T, "opIndex");
+        alias overloads = Filter!(returnsItem, __traits(getOverloads, T, "opIndex"));
 
         static if (overloads.length == 1 && __traits(compiles, ReturnType!(overloads[0])))
             alias JuiceElementType = Unqual!(ReturnType!(overloads[0]));
@@ -80,6 +89,15 @@ unittest
         string opIndex(string s) { return null; }
     }
     static assert(is(JuiceElementType!Ambiguous == void), "two ways in is no answer");
+
+    static struct Sliced
+    {
+        int opIndex(size_t i) { return 0; }
+        int[] opIndex() { return null; }
+        int[] opIndex(size_t[2] bounds) { return null; }
+        size_t[2] opSlice(size_t dim : 0)(size_t a, size_t b) { return [a, b]; }
+    }
+    static assert(is(JuiceElementType!Sliced == int), "a slice is not a way to an item");
 
     static assert(is(JuiceElementType!int == void));
 }
@@ -323,6 +341,32 @@ T juiceValue(T, R)(R source)
         return Value(source);
     else
         static assert(false, noConversion!(T, R));
+}
+
+/**
+ * Whether an array in the markup goes *into* the value of a property rather
+ * than becoming it.
+ *
+ * `children: [a, b]` cannot be a conversion.  The collection belongs to its
+ * panel, no other can take its place, and the property has no setter to put
+ * one there -- so the collection that is already there takes the array as its
+ * new content, by the `opAssign` it declares for exactly that.
+ *
+ * Asked only when no conversion applies: a type that says how it is made from
+ * an array means it more.  And only of classes, because a struct read from a
+ * property is a copy and filling it would be lost without a word.
+ */
+template juiceFills(T, R)
+{
+    enum juiceFills = is(T == class)
+                   && juiceConversion!(T, R) == JuiceConversion.none
+                   && is(typeof((T container, R items) { container = items; }));
+}
+
+/// ditto
+void juiceFill(T, R)(T container, R items)
+{
+    container = items;
 }
 
 /// The ways a value of one type becomes a value of another.
@@ -700,6 +744,32 @@ unittest
     auto cell = new Cell(3);
     auto held = juiceValue!Value(cell);
     assert(held.get!Cell is cell);
+}
+
+unittest
+{
+    // What is filled in place and what is not.
+    static class Shelf
+    {
+        Cell[] cells;
+        void opAssign(Cell[] items) { cells = items; }
+    }
+
+    static struct Loose
+    {
+        Cell[] cells;
+        void opAssign(Cell[] items) { cells = items; }
+    }
+
+    static assert(juiceFills!(Shelf, Cell[]));
+    static assert(!juiceFills!(Shelf, string), "only what its opAssign takes");
+    static assert(!juiceFills!(Loose, Cell[]), "a copy would be filled and thrown away");
+    static assert(!juiceFills!(Cell[], Cell[]), "an array is simply assigned");
+    static assert(!juiceFills!(Holder, Cell), "and a converter comes first");
+
+    auto shelf = new Shelf;
+    juiceFill(shelf, [new Cell(1), new Cell(2)]);
+    assert(shelf.cells.length == 2 && shelf.cells[1].n == 2);
 }
 
 unittest
