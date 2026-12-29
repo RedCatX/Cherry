@@ -167,12 +167,13 @@ struct JuiceCompiler
                             {
                                 // startArray already worked the element type
                                 // out and left it on the stack item; there is
-                                // nothing here to work out again.
+                                // nothing here to work out again.  The object
+                                // joins the elements when it closes, like one
+                                // that names its class.
                                 type = _stack[$-1].type;
 
                                 _output ~= text("#line ", _parser.line, " " ~ dStringLiteral(_parser.file));
                                 _output ~= "auto " ~ name ~ " = new " ~ type ~ ";";
-                                _stack[$-1].elements ~= name;
                             }
                         }
                         else

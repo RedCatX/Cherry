@@ -176,3 +176,39 @@ unittest
     assert(stocked.basket[1].n == 2);
     assert(cast(Twig) stocked.basket[1] !is null);
 }
+
+unittest
+{
+    // Objects without a class take it from what the array is of, and each is
+    // put in once -- among others that name theirs, and in either kind of
+    // container.
+    static class Unnamed : Board
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Unnamed { leaves: [ { n: 1 }, Twig { n: 2 }, { n: 3 } ] }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    static class Restocked : Shelf
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Restocked { basket: [ { n: 4 }, { n: 5 } ] }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto unnamed = new Unnamed;
+
+    assert(unnamed.leaves.length == 3);
+    assert(unnamed.leaves[0].n == 1 && unnamed.leaves[1].n == 2 && unnamed.leaves[2].n == 3);
+    assert(typeid(unnamed.leaves[0]) is typeid(Leaf), "of the type the array declares");
+
+    auto restocked = new Restocked;
+
+    assert(restocked.basket.items.length == 2);
+    assert(restocked.basket[0].n == 4 && restocked.basket[1].n == 5);
+}
