@@ -763,11 +763,13 @@
      <File path="cherry\core\containers\collection.d" />
     </Folder>
     <Folder name="juice">
+     <File path="cherry\core\juice\binding_test.d" />
+     <File path="cherry\core\juice\compiler.d" />
+     <File path="cherry\core\juice\compiler_test.d" />
      <File path="cherry\core\juice\convert.d" />
      <File path="cherry\core\juice\package.d" />
      <File path="cherry\core\juice\parser.d" />
      <File path="cherry\core\juice\syntax.d" />
-     <File path="cherry\core\juice\translator.d" />
     </Folder>
     <Folder name="threading">
      <File path="cherry\core\threading\dispatcher.d" />
@@ -780,6 +782,7 @@
      <File path="cherry\core\threading\types.d" />
     </Folder>
     <File path="cherry\core\application.d" />
+    <File path="cherry\core\binding.d" />
     <File path="cherry\core\multicast.d" />
     <File path="cherry\core\obj.d" />
     <File path="cherry\core\obj_test.d" />
@@ -809,9 +812,11 @@
    <Folder name="ui">
     <Folder name="controls">
      <File path="cherry\ui\controls\button.d" />
+     <File path="cherry\ui\controls\content.d" />
      <File path="cherry\ui\controls\control.d" />
      <File path="cherry\ui\controls\grid.d" />
      <File path="cherry\ui\controls\package.d" />
+     <File path="cherry\ui\controls\panel.d" />
      <File path="cherry\ui\controls\stackpanel.d" />
      <File path="cherry\ui\controls\textblock.d" />
     </Folder>
