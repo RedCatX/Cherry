@@ -617,9 +617,9 @@ unittest
 {
     // Focus bubbles: a container hears that something inside it has the
     // keyboard, with args.source naming which.
-    auto panel = new Element;
+    auto panel = new TestContainer;
     auto field = new Element;
-    panel.addChild(field);
+    panel.children.add(field);
 
     Element heard;
     panel.onGotFocus ~= (Element sender, RoutedEventArgs args) { heard = args.source; };
@@ -646,11 +646,11 @@ unittest
     // The same event read in three coordinate spaces.
     import cherry.platform.render : Rect, Size, Thickness;
 
-    auto root = new Element;
-    auto middle = new Element;
+    auto root = new TestContainer;
+    auto middle = new TestContainer;
     auto leaf = new Element;
-    root.addChild(middle);
-    middle.addChild(leaf);
+    root.children.add(middle);
+    middle.children.add(leaf);
 
     middle.margin = Thickness(30, 20, 0, 0);
     leaf.margin = Thickness(5);

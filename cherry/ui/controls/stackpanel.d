@@ -438,9 +438,9 @@ unittest
 {
     // A column: the lengths add up, the widest child decides the width.
     auto panel = new StackPanel;
-    panel.addChild(new Box(40, 10));
-    panel.addChild(new Box(70, 20));
-    panel.addChild(new Box(30, 30));
+    panel.children.add(new Box(40, 10));
+    panel.children.add(new Box(70, 20));
+    panel.children.add(new Box(30, 30));
 
     panel.measure(Size(200, 100));
 
@@ -453,9 +453,9 @@ unittest
     // the two axes are not confused with each other.
     auto panel = new StackPanel;
     panel.orientation = Orientation.horizontal;
-    panel.addChild(new Box(10, 40));
-    panel.addChild(new Box(20, 70));
-    panel.addChild(new Box(30, 30));
+    panel.children.add(new Box(10, 40));
+    panel.children.add(new Box(20, 70));
+    panel.children.add(new Box(30, 30));
 
     panel.measure(Size(200, 100));
 
@@ -473,8 +473,8 @@ unittest
     auto spaced = new Box(40, 20);
     spaced.margin = Thickness(5);
 
-    panel.addChild(plain);
-    panel.addChild(spaced);
+    panel.children.add(plain);
+    panel.children.add(spaced);
 
     panel.measure(Size(200, 100));
 
@@ -492,15 +492,15 @@ unittest
 
     auto one = new StackPanel;
     one.spacing = 10;
-    one.addChild(new Box(40, 25));
+    one.children.add(new Box(40, 25));
     one.measure(Size(200, 100));
     assert(one.desiredSize == Size(40, 25), "one child, and still nothing to be between");
 
     auto three = new StackPanel;
     three.spacing = 10;
-    three.addChild(new Box(40, 10));
-    three.addChild(new Box(40, 20));
-    three.addChild(new Box(40, 30));
+    three.children.add(new Box(40, 10));
+    three.children.add(new Box(40, 20));
+    three.children.add(new Box(40, 30));
     three.measure(Size(200, 100));
     assert(three.desiredSize.height == 80, "three children and two gaps, not three and not four");
 }
@@ -511,8 +511,8 @@ unittest
     // panel to nothing rather than to a negative size.
     auto panel = new StackPanel;
     panel.spacing = -5;
-    panel.addChild(new Box(40, 20));
-    panel.addChild(new Box(40, 20));
+    panel.children.add(new Box(40, 20));
+    panel.children.add(new Box(40, 20));
 
     panel.measure(Size(200, 100));
     assert(panel.desiredSize.height == 35, "two of twenty, pulled five together");
@@ -528,7 +528,7 @@ unittest
     // that is what measure promises a parent -- and what it really wanted is
     // still on the record.
     auto panel = new StackPanel;
-    panel.addChild(new Box(300, 500));
+    panel.children.add(new Box(300, 500));
 
     panel.measure(Size(100, 50));
 
@@ -549,8 +549,8 @@ unittest
     inner.orientation = Orientation.horizontal;
 
     auto probe = new Probe(Size(40, 25));
-    inner.addChild(probe);
-    outer.addChild(inner);
+    inner.children.add(probe);
+    outer.children.add(inner);
 
     outer.measure(Size(200, float.infinity));
 
@@ -568,9 +568,9 @@ unittest
     auto a = new Rung(10);
     auto b = new Rung(20);
     auto c = new Rung(30);
-    panel.addChild(a);
-    panel.addChild(b);
-    panel.addChild(c);
+    panel.children.add(a);
+    panel.children.add(b);
+    panel.children.add(c);
 
     layOut(panel, Size(200, 100));
 
@@ -586,7 +586,7 @@ unittest
     // stretch does when it cannot stretch, decided in Element and not here.
     auto panel = new StackPanel;
     auto box = new Box(40, 10);
-    panel.addChild(box);
+    panel.children.add(box);
 
     layOut(panel, Size(200, 100));
 
@@ -600,8 +600,8 @@ unittest
     panel.orientation = Orientation.horizontal;
     auto a = new Bar(10);
     auto b = new Bar(20);
-    panel.addChild(a);
-    panel.addChild(b);
+    panel.children.add(a);
+    panel.children.add(b);
 
     layOut(panel, Size(200, 100));
 
@@ -622,8 +622,8 @@ unittest
     a.margin = Thickness(5);
     b.margin = Thickness(5);
 
-    panel.addChild(a);
-    panel.addChild(b);
+    panel.children.add(a);
+    panel.children.add(b);
 
     layOut(panel, Size(200, 200));
 
@@ -639,8 +639,8 @@ unittest
     auto panel = new StackPanel;
     auto big = new Box(300, 500);
     auto after = new Box(40, 20);
-    panel.addChild(big);
-    panel.addChild(after);
+    panel.children.add(big);
+    panel.children.add(after);
 
     layOut(panel, Size(100, 50));
 
@@ -659,8 +659,8 @@ unittest
     auto sized = new Box(50, 20);
     sized.horizontalAlignment = HorizontalAlignment.right;
 
-    panel.addChild(filling);
-    panel.addChild(sized);
+    panel.children.add(filling);
+    panel.children.add(sized);
 
     layOut(panel, Size(200, 100));
 
@@ -677,8 +677,8 @@ unittest
     panel.spacing = -10;
     auto a = new Box(40, 30);
     auto b = new Box(40, 30);
-    panel.addChild(a);
-    panel.addChild(b);
+    panel.children.add(a);
+    panel.children.add(b);
 
     layOut(panel, Size(200, 200));
 
@@ -703,10 +703,10 @@ unittest
     // Both properties change how much the panel asks for, so both invalidate
     // the measure -- and the parent hears about it, because invalidateMeasure
     // walks up on its own.
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto panel = new StackPanel;
-    parent.addChild(panel);
-    panel.addChild(new Box(40, 20));
+    parent.children.add(panel);
+    panel.children.add(new Box(40, 20));
 
     void settle()
     {
@@ -737,9 +737,9 @@ unittest
     auto first  = new Rung(30);
     auto hidden = new Rung(50);
     auto last   = new Rung(20);
-    panel.addChild(first);
-    panel.addChild(hidden);
-    panel.addChild(last);
+    panel.children.add(first);
+    panel.children.add(hidden);
+    panel.children.add(last);
 
     layOut(panel, Size(200, 400));
 

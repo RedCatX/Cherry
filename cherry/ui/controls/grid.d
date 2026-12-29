@@ -1380,7 +1380,7 @@ version (unittest)
     {
         Grid.setColumn(child, column);
         Grid.setRow(child, row);
-        grid.addChild(child);
+        grid.children.add(child);
         return child;
     }
 }
@@ -1396,7 +1396,7 @@ unittest
     // only in the layout.
     auto grid = new Grid;
     auto child = new Box(40, 20);
-    grid.addChild(child);
+    grid.children.add(child);
 
     grid.measure(Size(200, 100));
     grid.arrange(Rect(0, 0, 200, 100));
@@ -1535,7 +1535,7 @@ unittest
     // nothing.
     auto grid = new Grid;
     auto child = new Filler;
-    grid.addChild(child);
+    grid.children.add(child);
 
     layOut(grid, Size(300, 200));
 
@@ -1878,7 +1878,7 @@ unittest
     // because the number is the whole offer: the implicit track is a star, and
     // a star takes what it is given.
     auto bare = new Grid;
-    bare.addChild(new Filler);
+    bare.children.add(new Filler);
 
     bare.measure(Size(500, 400));
     immutable without = bare.desiredSize;
@@ -2097,7 +2097,7 @@ unittest
     grid.addRow(GridLength(50));
 
     auto child = new Marked;
-    grid.addChild(child);
+    grid.children.add(child);
     child.initializeComponents();
 
     assert(Grid.getRow(child) == 1);

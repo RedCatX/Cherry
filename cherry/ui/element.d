@@ -54,8 +54,15 @@ enum VerticalAlignment
  * Non-visual property-bearing objects (fonts, brushes, styles) remain plain
  * CherryObjects and never enter it.
  *
- * Invariants maintained by the mutation methods:
- *   - a child's parent is always the element whose child list contains it;
+ * **It keeps no children itself.** Where they are is the business of the
+ * containers: a Panel has a collection of them, a ContentControl has one.  What
+ * is here is the three members a container answers with -- childCount,
+ * logicalChildren and detachChild -- and the two it calls when a child comes and
+ * goes, adoptChild and releaseChild.  Everything that walks the tree goes
+ * through the first three and never has to know which container it is in.
+ *
+ * Invariants, kept by adoptChild and releaseChild:
+ *   - a child's parent is always the element that keeps it;
  *   - an element can have at most one parent (detach before re-adding);
  *   - the tree is acyclic (an ancestor cannot become a child).
  */
@@ -508,7 +515,7 @@ class Element : Visual
     }
 
    /**
-    * Number of direct children.
+    * Number of direct children: none, for an element that is not a container.
     *
     * An override goes with one of logicalChildren: the two answer for the same
     * children.  This one is separate only because it can answer without
@@ -516,39 +523,28 @@ class Element : Visual
     */
     @property size_t childCount() const pure nothrow @nogc
     {
-        return _children.length;
+        return 0;
     }
 
    /**
     * The direct children, wherever this element keeps them: a read-only,
     * indexable forward range.
     *
-    * **This is the one place that knows.** An element keeps its children in
-    * the list below, a Panel in its `children` collection, and everything that
+    * **This is the one place that knows.** A Panel keeps its children in a
+    * collection and a ContentControl keeps a single one, and everything that
     * walks the tree -- layout, drawing, the mouse, the Tab key -- asks here.  A
-    * container with a storage of its own overrides this and childCount, and
+    * container overrides this together with childCount and detachChild, and
     * nothing that walks it has to be told.
     *
     * The view is a snapshot: structural changes made after obtaining it are
     * not reflected in it.  A layout pass depends on that.  Arranging a child
     * raises its onSizeChanged, a handler is free to take a sibling out, and a
-    * walk over the live list would then step over an element that nobody has
-    * placed yet.
+    * walk over the live children would then step over an element that nobody
+    * has placed yet.
     */
     @property ChildrenView logicalChildren()
     {
-        return ChildrenView(_children);
-    }
-
-   /**
-    * The same view under its old name.
-    *
-    * It goes when the child list below does.  `children` is then what a Panel
-    * has and an element without a collection does not.
-    */
-    @property ChildrenView children()
-    {
-        return logicalChildren;
+        return ChildrenView.init;
     }
 
     /// The child element at the specified index.
@@ -558,82 +554,8 @@ class Element : Visual
     }
 
    /**
-    * Appends a child to the end of the child list.
-    */
-    void addChild(Element child)
-    {
-        insertChild(_children.length, child);
-    }
-
-   /**
-    * Inserts a child at the given position in the child list.
-    *
-    * Throws: Exception when child is null, already parented, would create a
-    * cycle, or index is out of range.
-    */
-    void insertChild(size_t index, Element child)
-    {
-        if (child is null)
-            throw new Exception("Cannot add a null child.");
-        if (child._parent is this)
-            throw new Exception("The element is already a child of this element.");
-        if (child._parent !is null)
-            throw new Exception("The element already has a parent; detach it from its current parent first.");
-        if (child is this || child.isAncestorOf(this))
-            throw new Exception("Adding this element would create a cycle in the tree.");
-        if (index > _children.length)
-            throw new Exception("Child index is out of range.");
-
-        _children = _children[0 .. index] ~ child ~ _children[index .. $];
-
-        adoptChild(child);
-        child.onAttached(this);
-    }
-
-   /**
-    * Removes a direct child.  The child keeps its own subtree.
-    *
-    * Throws: Exception when the element is not a direct child of this one.
-    */
-    void removeChild(Element child)
-    {
-        if (child is null || child._parent !is this)
-            throw new Exception("The element is not a child of this element.");
-
-        foreach (i, c; _children)
-        {
-            if (c is child)
-            {
-                _children = _children[0 .. i] ~ _children[i + 1 .. $];
-                break;
-            }
-        }
-
-        releaseChild(child);
-        invalidateMeasure();
-        child.onDetached(this);
-    }
-
-   /**
-    * Detaches every direct child.  Each child keeps its own subtree.
-    */
-    void clearChildren()
-    {
-        auto detached = _children;
-        _children = null;
-
-        if (detached.length)
-            invalidateMeasure();
-
-        foreach (child; detached)
-        {
-            releaseChild(child);
-            child.onDetached(this);
-        }
-    }
-
-   /**
-    * Removes this element from its parent.  Does nothing for a tree root.
+    * Removes this element from its parent, whatever the parent keeps it in.
+    * Does nothing for a tree root.
     */
     void detach()
     {
@@ -1647,7 +1569,8 @@ protected:
     */
     void detachChild(Element child)
     {
-        removeChild(child);
+        throw new Exception(typeid(this).name
+            ~ " has a child and does not override detachChild, so the child cannot leave it.");
     }
 
    /**
@@ -1875,7 +1798,6 @@ private:
     static immutable(ReadOnlyPropertyKey) isFocusedKey;
 
     Element              _parent;
-    Element[]            _children;
     HandlerEntry[][uint] _handlers;
     // What the parent is told this element costs: the content's size, bounded,
     // plus the margin, and never more than the parent offered.
@@ -2036,9 +1958,8 @@ class ElementParentException : Exception
 *   $(LI Only an element without a parent can be added. Adding sets its
 *        parent to the owner $(I before) $(D onChanged) is raised, so handlers
 *        already see a consistent state.)
-*   $(LI Every change invalidates the layout and the picture of the owner, the
-*        same way $(D Element.addChild) does. The owner has nothing to
-*        subscribe to and nothing to forget.)
+*   $(LI Every change invalidates the layout and the picture of the owner. The
+*        owner has nothing to subscribe to and nothing to forget.)
 *   $(LI $(D onAttached) and $(D onDetached) of the elements are called last,
 *        when the notification is over, so these two may change the collection
 *        again while an $(D onChanged) handler may not. They are called even
@@ -2697,14 +2618,14 @@ unittest
     import std.exception : assertThrown;
     import std.algorithm : equal;
 
-    auto root = new Element;
-    auto a = new Element;
-    auto b = new Element;
-    auto c = new Element;
+    auto root = new TestContainer;
+    auto a = new TestContainer;
+    auto b = new TestContainer;
+    auto c = new TestContainer;
 
-    root.addChild(a);
-    root.addChild(b);
-    a.addChild(c);
+    root.children.add(a);
+    root.children.add(b);
+    a.children.add(c);
 
     // Structure
     assert(root.parent is null);
@@ -2719,16 +2640,16 @@ unittest
     assert(root.root is root);
 
     // Invariants
-    assertThrown(root.addChild(null));   // null child
-    assertThrown(root.addChild(a));      // already a child of this element
-    assertThrown(b.addChild(a));         // already parented elsewhere
-    assertThrown(c.addChild(root));      // would create a cycle
+    assertThrown(root.children.add(null));   // null child
+    assertThrown(root.children.add(a));      // already a child of this element
+    assertThrown(b.children.add(a));         // already parented elsewhere
+    assertThrown(c.children.add(root));      // would create a cycle
     {
-        auto solo = new Element;
-        assertThrown(solo.addChild(solo)); // self as child
+        auto solo = new TestContainer;
+        assertThrown(solo.children.add(solo)); // self as child
     }
-    assertThrown(root.removeChild(c));   // not a direct child
-    assertThrown(root.removeChild(null));
+    assertThrown(root.children.remove(c));   // not a direct child
+    assertThrown(root.children.remove(null));
 
     // Traversal
     assert(c.ancestors.equal([a, root]));
@@ -2746,7 +2667,7 @@ unittest
     assert(!root.isAncestorOf(null));
 
     // Removal clears the parent link but keeps the child's subtree
-    root.removeChild(b);
+    root.children.remove(b);
     assert(b.parent is null);
     assert(root.childCount == 1);
     assert(c.parent is a); // untouched
@@ -2757,19 +2678,62 @@ unittest
     assert(a.childCount == 0);
     c.detach(); // no-op on a root
 
-    // insertChild ordering
-    root.insertChild(0, b);
+    // Inserting puts a child where it was asked to go
+    root.children.insert(b, 0);
     assert(root.children[0] is b);
     assert(root.children[1] is a);
-    assertThrown(root.insertChild(5, c)); // index out of range
 
-    // clearChildren detaches every child
-    root.addChild(c);
-    root.clearChildren();
+    // Clearing detaches every child
+    root.children.add(c);
+    root.children.clear();
     assert(root.childCount == 0);
     assert(a.parent is null);
     assert(b.parent is null);
     assert(c.parent is null);
+}
+
+unittest
+{
+    // An element that is not a container has no children, and says so to
+    // everything that walks a tree.
+    auto lone = new Element;
+
+    assert(lone.childCount == 0);
+    assert(lone.logicalChildren.empty);
+    assert(lone.descendants.empty);
+    assert(lone.visualChildCount == 0);
+}
+
+unittest
+{
+    // The rules hold for a container that keeps its children its own way, and
+    // a refusal comes before anything has changed.
+    import std.exception : assertThrown;
+
+    static class Pair : Element
+    {
+        void take(Element child) { adoptChild(child); }
+    }
+
+    auto top = new TestContainer;
+    auto pair = new Pair;
+    auto child = new Element;
+    top.children.add(pair);
+
+    assertThrown!NullElementException(pair.take(null));
+    assertThrown!ElementParentException(pair.take(pair));
+    assertThrown!ElementParentException(pair.take(top));
+    assert(pair.parent is top && top.parent is null);
+
+    pair.take(child);
+    assert(child.parent is pair);
+    assertThrown!ElementParentException(pair.take(child));
+    assertThrown!ElementParentException(top.children.add(child));
+
+    // This one takes children and never said how to give one back.  That is
+    // reported, and not passed over as if the child had left.
+    assertThrown!Exception(child.detach());
+    assert(child.parent is pair);
 }
 
 unittest
@@ -2797,27 +2761,27 @@ unittest
         }
     }
 
-    auto host = new Element;
+    auto host = new TestContainer;
     auto probe = new Probe;
 
-    host.addChild(probe);
+    host.children.add(probe);
     assert(probe.attachedCount == 1);
     assert(probe.seenParent is host);
     assert(probe.parentWasSetInHook); // state updated before the hook runs
 
-    host.removeChild(probe);
+    host.children.remove(probe);
     assert(probe.detachedCount == 1);
     assert(probe.seenOldParent is host);
     assert(probe.parent is null);
 
-    host.addChild(probe);
+    host.children.add(probe);
     probe.detach();
     assert(probe.attachedCount == 2);
     assert(probe.detachedCount == 2);
 
-    // clearChildren also fires the hook
-    host.addChild(probe);
-    host.clearChildren();
+    // Clearing fires the hook too
+    host.children.add(probe);
+    host.children.clear();
     assert(probe.detachedCount == 3);
 }
 
@@ -2840,11 +2804,11 @@ unittest
     plainMeta.defaultValue = Value(7);
     auto plainProperty = Property.register("plainSize", getRtti!int(), getRtti!Label(), plainMeta);
 
-    auto root  = new Element;
-    auto panel = new Element;
+    auto root  = new TestContainer;
+    auto panel = new TestContainer;
     auto label = new Label;
-    root.addChild(panel);
-    panel.addChild(label);
+    root.children.add(panel);
+    panel.children.add(label);
 
     // Nothing set anywhere: the element's own effective default.
     assert(label.getValue(sizeProperty).get!int == 10);
@@ -2876,7 +2840,7 @@ unittest
     assert(label.getValue(sizeProperty).get!int == 10);
 
     // ...and re-attaching restores it.
-    root.addChild(panel);
+    root.children.add(panel);
     assert(label.getValue(sizeProperty).get!int == 20);
 
     // Non-inheriting properties never flow down the tree.
@@ -2892,7 +2856,7 @@ unittest
     // parents paint under their children.
     static string[] renderLog;
 
-    static class Painter : Element
+    static class Painter : TestContainer
     {
         string tag;
 
@@ -2911,9 +2875,9 @@ unittest
     auto a = new Painter("a");
     auto b = new Painter("b");
     auto c = new Painter("c");
-    root.addChild(a);
-    root.addChild(b);
-    a.addChild(c);
+    root.children.add(a);
+    root.children.add(b);
+    a.children.add(c);
 
     renderLog = null;
     root.renderSubtree(new RecordingContext);
@@ -3001,7 +2965,7 @@ unittest
     // An element with no layout of its own asks for as much as its largest
     // child needs -- in each dimension separately, so two children can each
     // decide one of them.
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto tall = new Element;
     auto wide = new Element;
 
@@ -3010,8 +2974,8 @@ unittest
     wide.width = 200;
     wide.height = 80;
 
-    parent.addChild(tall);
-    parent.addChild(wide);
+    parent.children.add(tall);
+    parent.children.add(wide);
     parent.measure(Size(1000, 1000));
 
     assert(parent.desiredSize == Size(200, 300));
@@ -3039,9 +3003,9 @@ unittest
 unittest
 {
     // onSizeChanged reports a change, only a change, and only its own.
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto child = new Element;
-    parent.addChild(child);
+    parent.children.add(child);
 
     int parentSeen;
     int childSeen;
@@ -3085,7 +3049,7 @@ version (unittest)
     * Counts the passes it is put through, which is how the tests below tell
     * work that was done from work that was skipped.
     */
-    private static class Counter : Element
+    private static class Counter : TestContainer
     {
         int measures;
         int arranges;
@@ -3215,7 +3179,7 @@ unittest
     auto child = new Counter;
     child.width = 50;
     child.height = 20;
-    parent.addChild(child);
+    parent.children.add(child);
 
     parent.measure(Size(200, 100));
     parent.arrange(Rect(0, 0, 200, 100));
@@ -3232,9 +3196,9 @@ unittest
     // Its size is untouched -- arrange never squeezes -- so this clip is the
     // whole of what keeps an element that outgrew its slot off whatever the
     // parent has beside it.
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto child = new Element;
-    parent.addChild(child);
+    parent.children.add(child);
 
     child.width = 200;
     child.height = 50;
@@ -3269,9 +3233,9 @@ unittest
 unittest
 {
     // What the layout cut away is not there to be clicked either.
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto child = new Element;
-    parent.addChild(child);
+    parent.children.add(child);
 
     child.width = 200;
     child.height = 50;
@@ -3291,11 +3255,11 @@ unittest
     // Invalidating a measure travels up: a child that may want a different
     // size changes what its parent wants.  Invalidating an arrange does not --
     // where a child ends up does not move its parent.
-    auto root = new Element;
-    auto middle = new Element;
+    auto root = new TestContainer;
+    auto middle = new TestContainer;
     auto leaf = new Element;
-    root.addChild(middle);
-    middle.addChild(leaf);
+    root.children.add(middle);
+    middle.children.add(leaf);
 
     root.measure(Size(500, 400));
     root.arrange(Rect(0, 0, 500, 400));
@@ -3357,9 +3321,9 @@ unittest
         static immutable(Property) idleProperty;
     }
 
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto e = new Flagged;
-    parent.addChild(e);
+    parent.children.add(e);
 
     // Puts the pair back into a known clean state.  Both are invalidated
     // first, because a clean parent stops at its own early-out and never
@@ -3405,7 +3369,7 @@ unittest
 {
     // A tree that changes shape has to be laid out again: what a parent asks
     // for is worked out from its children, so the set of them is an input.
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto first = new Element;
     auto second = new Element;
 
@@ -3418,25 +3382,25 @@ unittest
         parent.arrange(Rect(0, 0, 500, 400));
     }
 
-    parent.addChild(first);
+    parent.children.add(first);
     settle();
     assert(parent.isMeasureValid);
 
-    parent.addChild(second);
+    parent.children.add(second);
     assert(!parent.isMeasureValid, "one more child to account for");
     assert(!second.isMeasureValid, "and it has never been measured under this parent");
 
     settle();
-    parent.removeChild(second);
+    parent.children.remove(second);
     assert(!parent.isMeasureValid, "one fewer");
 
     settle();
-    parent.clearChildren();
+    parent.children.clear();
     assert(!parent.isMeasureValid);
 
     // Clearing nothing changes nothing.
     settle();
-    parent.clearChildren();
+    parent.children.clear();
     assert(parent.isMeasureValid);
 }
 
@@ -3445,20 +3409,20 @@ unittest
     // An element that leaves the tree is marked, but has nowhere to be laid
     // out until it joins one again -- and joining one is what brings a pass
     // down to it.
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto child = new Element;
-    parent.addChild(child);
+    parent.children.add(child);
 
     parent.measure(Size(500, 400));
     parent.arrange(Rect(0, 0, 500, 400));
     assert(child.isMeasureValid && child.isArrangeValid);
 
-    parent.removeChild(child);
+    parent.children.remove(child);
     assert(!child.isMeasureValid && !child.isArrangeValid);
 
     // Back in, and measured again under whoever has it now.
-    auto adopter = new Element;
-    adopter.addChild(child);
+    auto adopter = new TestContainer;
+    adopter.children.add(child);
     adopter.measure(Size(120, 90));
     adopter.arrange(Rect(0, 0, 120, 90));
 
@@ -3530,9 +3494,9 @@ unittest
     // Which pass each of the new properties asks for.  Sizing bounds change
     // how much room the element wants, so they reach the parent; alignment
     // only moves it inside room it already has, so it does not.
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto e = new Element;
-    parent.addChild(e);
+    parent.children.add(e);
 
     void settle()
     {
@@ -3815,7 +3779,7 @@ version (unittest)
     * Draws its own bounds, which in its own space start at the origin.  What
     * a test then reads back from the recorder is where those bounds landed.
     */
-    private static class Marker : Element
+    private static class Marker : TestContainer
     {
         protected override void onRender(DrawingContext context)
         {
@@ -3831,8 +3795,8 @@ unittest
     auto root = new Marker;
     auto a = new Marker;
     auto g = new Marker;
-    root.addChild(a);
-    a.addChild(g);
+    root.children.add(a);
+    a.children.add(g);
 
     a.margin = Thickness(10);
     g.margin = Thickness(5);
@@ -3870,9 +3834,9 @@ unittest
         }
     }
 
-    auto root = new Element;
+    auto root = new TestContainer;
     auto scaler = new Scaler;
-    root.addChild(scaler);
+    root.children.add(scaler);
 
     scaler.width = 50;
     scaler.height = 20;
@@ -3898,9 +3862,9 @@ unittest
     // A margin and an alignment move a child, and its drawing code does not
     // notice.  Both halves matter: the first is that the placement is
     // honoured, the second is the promise of the whole design.
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto child = new Marker;
-    parent.addChild(child);
+    parent.children.add(child);
 
     child.width = 50;
     child.height = 20;
@@ -3948,9 +3912,9 @@ unittest
         }
     }
 
-    auto root = new Element;
+    auto root = new TestContainer;
     auto asker = new Asker;
-    root.addChild(asker);
+    root.children.add(asker);
 
     asker.width = 40;
     asker.height = 30;
@@ -3978,11 +3942,11 @@ unittest
         }
     }
 
-    auto root = new Element;
-    auto middle = new Element;
+    auto root = new TestContainer;
+    auto middle = new TestContainer;
     auto thrower = new Thrower;
-    root.addChild(middle);
-    middle.addChild(thrower);
+    root.children.add(middle);
+    middle.children.add(thrower);
 
     root.measure(Size(200, 100));
     root.arrange(Rect(0, 0, 200, 100));
@@ -4018,8 +3982,8 @@ unittest
     auto root = new Marker;
     auto a = new Marker;
     auto g = new Marker;
-    root.addChild(a);
-    a.addChild(g);
+    root.children.add(a);
+    a.children.add(g);
 
     a.margin = Thickness(10);
     g.margin = Thickness(5);
@@ -4071,9 +4035,9 @@ unittest
         static immutable(Property) shadeProperty;
     }
 
-    auto parent = new Element;
+    auto parent = new TestContainer;
     auto e = new Painted;
-    parent.addChild(e);
+    parent.children.add(e);
 
     parent.measure(Size(500, 400));
     parent.arrange(Rect(0, 0, 500, 400));
@@ -4110,7 +4074,7 @@ unittest
 {
     // The request travels to the root, and the root is the one that answers --
     // the same shape the capture uses, so that element.d never names a window.
-    static class Surface : Element
+    static class Surface : TestContainer
     {
         Element focused;
         Element released;
@@ -4142,11 +4106,11 @@ unittest
     auto surface = new Surface;
     auto first = new Element;
     auto second = new Element;
-    auto structure = new Element;
+    auto structure = new TestContainer;
 
-    surface.addChild(structure);
-    structure.addChild(first);
-    structure.addChild(second);
+    surface.children.add(structure);
+    structure.children.add(first);
+    structure.children.add(second);
 
     first.focusable = true;
     second.focusable = true;

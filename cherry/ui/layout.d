@@ -447,7 +447,7 @@ version (unittest)
     * Writes down every pass it is put through, so a test can tell what the
     * layout reached from what it left alone.
     */
-    private class Logger : Element
+    private class Logger : TestContainer
     {
         string name;
         string[]* log;
@@ -492,13 +492,13 @@ version (unittest)
     * A stand-in for a window: the top of a tree that has somewhere to put
     * pixels, recording what it was asked to repaint.
     *
-    * An Element and not a Window, and it has to be.  This module may not
+    * An ordinary element and not a Window, and it has to be.  This module may not
     * import cherry.ui.window -- not even under version(unittest) -- because
     * window.d already imports this one from its own tests, and both it and
     * element.d have module constructors: the cycle would abort every binary
     * before main.  The banner at the top of this file is about exactly this.
     */
-    private class Surface : Element
+    private class Surface : TestContainer
     {
         Rect[] repaints;
 
@@ -518,8 +518,8 @@ unittest
         auto root = new Logger("root", &log);
         auto a = new Logger("a", &log);
         auto b = new Logger("b", &log);
-        root.addChild(a);
-        root.addChild(b);
+        root.children.add(a);
+        root.children.add(b);
         settle(root);
 
         auto manager = LayoutManager.forCurrentThread();
@@ -574,8 +574,8 @@ unittest
         auto root = new Logger("root", &log);
         auto middle = new Logger("middle", &log);
         auto leaf = new Logger("leaf", &log);
-        root.addChild(middle);
-        middle.addChild(leaf);
+        root.children.add(middle);
+        middle.children.add(leaf);
         settle(root);
 
         leaf.invalidateMeasure();
@@ -599,8 +599,8 @@ unittest
         auto root = new Logger("root", &log);
         auto changed = new Logger("changed", &log);
         auto untouched = new Logger("untouched", &log);
-        root.addChild(changed);
-        root.addChild(untouched);
+        root.children.add(changed);
+        root.children.add(untouched);
         settle(root);
 
         changed.invalidateMeasure();
@@ -665,7 +665,7 @@ unittest
         string[] log;
         auto root = new Logger("root", &log);
         auto child = new Logger("child", &log);
-        root.addChild(child);
+        root.children.add(child);
         settle(root);
 
         bool reacted;
@@ -852,8 +852,8 @@ unittest
         auto surface = new Surface;
         auto a = new Element;
         auto b = new Element;
-        surface.addChild(a);
-        surface.addChild(b);
+        surface.children.add(a);
+        surface.children.add(b);
 
         a.width = 40;
         a.height = 20;
@@ -890,10 +890,10 @@ unittest
     // way and the only clip is the one somebody asked for.
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
-        auto frame = new Element;
+        auto frame = new TestContainer;
         auto child = new Element;
-        surface.addChild(frame);
-        frame.addChild(child);
+        surface.children.add(frame);
+        frame.children.add(child);
 
         frame.width = 100;
         frame.height = 100;
@@ -934,10 +934,10 @@ unittest
     // is all there is to repaint.
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
-        auto frame = new Element;
+        auto frame = new TestContainer;
         auto child = new Element;
-        surface.addChild(frame);
-        frame.addChild(child);
+        surface.children.add(frame);
+        frame.children.add(child);
 
         frame.width = 100;
         frame.height = 100;
@@ -969,10 +969,10 @@ unittest
     // asked and answered.
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
-        auto frame = new Element;
+        auto frame = new TestContainer;
         auto child = new Element;
-        surface.addChild(frame);
-        frame.addChild(child);
+        surface.children.add(frame);
+        frame.children.add(child);
 
         frame.width = 100;
         frame.height = 100;
@@ -1017,7 +1017,7 @@ unittest
         }
 
         auto surface = new Noisy;
-        surface.addChild(new Element);
+        surface.children.add(new Element);
 
         settle(surface);
         log = null;
@@ -1042,7 +1042,7 @@ unittest
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
         auto child = new Element;
-        surface.addChild(child);
+        surface.children.add(child);
 
         child.width = 40;
         child.height = 20;
@@ -1075,7 +1075,7 @@ unittest
 
         auto surface = new Surface;
         auto child = new Overflowing;
-        surface.addChild(child);
+        surface.children.add(child);
 
         child.width = 40;
         child.height = 20;
@@ -1098,7 +1098,7 @@ unittest
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
         auto child = new Element;
-        surface.addChild(child);
+        surface.children.add(child);
 
         settle(surface);
 
@@ -1125,8 +1125,8 @@ unittest
         auto second = new Surface;
         auto a = new Element;
         auto b = new Element;
-        first.addChild(a);
-        second.addChild(b);
+        first.children.add(a);
+        second.children.add(b);
 
         settle(first);
         settle(second);
@@ -1162,7 +1162,7 @@ unittest
 
         auto surface = new Surface;
         auto brittle = new Brittle;
-        surface.addChild(brittle);
+        surface.children.add(brittle);
 
         assertThrown(settle(surface));
         assert(surface.repaints.length == 0, "a half-arranged tree is not shown");
@@ -1182,9 +1182,9 @@ unittest
     // A tree with no surface over it: the ask walks up, finds an ordinary
     // element, and evaporates -- the same answer layout gives a detached one.
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
-        auto root = new Element;
+        auto root = new TestContainer;
         auto child = new Element;
-        root.addChild(child);
+        root.children.add(child);
 
         settle(root);
 
@@ -1218,7 +1218,7 @@ unittest
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
         auto child = new Element;
-        surface.addChild(child);
+        surface.children.add(child);
 
         child.width = 50;
         child.height = 20;
@@ -1246,7 +1246,7 @@ unittest
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
         auto child = new Element;
-        surface.addChild(child);
+        surface.children.add(child);
 
         settle(surface);
         surface.repaints = null;
@@ -1268,7 +1268,7 @@ unittest
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
         auto child = new Element;
-        surface.addChild(child);
+        surface.children.add(child);
 
         settle(surface);
         surface.repaints = null;
@@ -1293,7 +1293,7 @@ unittest
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
         auto child = new Element;
-        surface.addChild(child);
+        surface.children.add(child);
 
         child.width = 50;
         child.height = 20;
@@ -1304,7 +1304,7 @@ unittest
         assert(child.arrangedRect == Rect(0, 0, 50, 20));
         surface.repaints = null;
 
-        surface.removeChild(child);
+        surface.children.remove(child);
         surface.updateLayout();
 
         assert(surface.repaints.length == 1);
@@ -1324,7 +1324,7 @@ unittest
         settle(surface);
         surface.repaints = null;
 
-        surface.addChild(child);
+        surface.children.add(child);
         assert(!child.isVisualValid);
 
         surface.updateLayout();

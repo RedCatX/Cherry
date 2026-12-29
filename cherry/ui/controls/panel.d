@@ -24,8 +24,8 @@ import cherry.ui.element;
  * not one yet.
  *
  * Only for containers of many.  Something that holds a single child -- a
- * border, a scroll viewer, a control with content -- is not a Panel: it would
- * inherit a collection it has to refuse every second element of.
+ * border, a scroll viewer, a ContentControl -- is not a Panel: it would inherit
+ * a collection it has to refuse every second element of.
  *
  * **Walk logicalChildren in a layout pass, not children.** Arranging a child
  * can run a handler that adds or removes another one, and only the first of
@@ -66,42 +66,10 @@ abstract class Panel : Element
         return _children.length;
     }
 
-   /**
-    * Element's own way of changing children, carried over to the collection.
-    *
-    * Final because overriding one of these would not do what it looks like: a
-    * change made through `children` does not pass through here.  A panel that
-    * wants to know about every change subscribes to `children.onChanged`.
-    *
-    * Throws: Exception in the cases Element's own versions do; the classes
-    * thrown are those of Elements.
-    */
-    final override void addChild(Element child)
-    {
-        _children.add(child);
-    }
-
-    /// ditto
-    final override void insertChild(size_t index, Element child)
-    {
-        // Elements only asserts this, and an assert is gone from a release
-        // build.
-        if (index > _children.length)
-            throw new Exception("Child index is out of range.");
-
-        _children.insert(child, index);
-    }
-
-    /// ditto
-    final override void removeChild(Element child)
+protected:
+    final override void detachChild(Element child)
     {
         _children.remove(child);
-    }
-
-    /// ditto
-    final override void clearChildren()
-    {
-        _children.clear();
     }
 
 private:
@@ -142,8 +110,7 @@ version (unittest)
 
 unittest
 {
-    // One storage behind every way in: what goes through the collection is
-    // what the rest of the framework sees, and the other way round.
+    // What is in the collection is what the rest of the framework sees.
     import std.algorithm.comparison : equal;
 
     static assert(__traits(isAbstractClass, Panel));
@@ -154,8 +121,8 @@ unittest
     auto c = new Element;
 
     panel.children.add(a);
-    panel.addChild(c);
-    panel.insertChild(1, b);
+    panel.children.add(c);
+    panel.children.insert(b, 1);
 
     assert(panel.children[].equal!"a is b"([a, b, c]));
     assert(panel.childCount == 3 && panel.childAt(1) is b);
@@ -165,23 +132,24 @@ unittest
 
     // Through a reference that knows nothing about panels.
     Element element = panel;
-    assert(element.children.equal!"a is b"([a, b, c]));
+    assert(element.logicalChildren.equal!"a is b"([a, b, c]));
+    assert(element.childCount == 3);
 
     assert(b.parent is panel && b.logicalParent is panel && b.visualParent is panel);
 
     b.detach();
     assert(panel.children[].equal!"a is b"([a, c]));
 
-    panel.removeChild(a);
+    panel.children.remove(a);
     assert(panel.children.length == 1 && a.parent is null);
 
-    panel.clearChildren();
+    panel.children.clear();
     assert(panel.children.empty && c.parent is null);
 }
 
 unittest
 {
-    // What Element refuses a panel refuses too, whichever way it is asked.
+    // One element, one parent, and no cycles.
     import std.exception : assertThrown;
 
     auto outer = new Bare;
@@ -191,19 +159,18 @@ unittest
     outer.children.add(inner);
     inner.children.add(child);
 
-    assertThrown!Exception(outer.addChild(null));
-    assertThrown!Exception(outer.addChild(inner));
-    assertThrown!Exception(outer.addChild(child));
-    assertThrown!Exception(inner.addChild(outer));
-    assertThrown!Exception(outer.removeChild(child));
-    assertThrown!Exception(outer.removeChild(null));
-    assertThrown!Exception(outer.insertChild(5, new Element));
+    assertThrown!NullElementException(outer.children.add(cast(Element) null));
+    assertThrown!ElementParentException(outer.children.add(inner));
+    assertThrown!ElementParentException(outer.children.add(child));
+    assertThrown!ElementParentException(inner.children.add(outer));
+    assertThrown!ElementNotFoundException(outer.children.remove(child));
+    assertThrown!ElementNotFoundException(outer.children.remove(cast(Element) null));
 
-    // An ordinary element on the way does not hide the cycle.
-    auto plain = new Element;
-    inner.children.add(plain);
+    // Another kind of container on the way does not hide the cycle.
+    auto between = new TestContainer;
+    inner.children.add(between);
     auto lowest = new Bare;
-    plain.addChild(lowest);
+    between.children.add(lowest);
     assertThrown!ElementParentException(lowest.children.add(outer));
 
     assert(outer.children.length == 1 && inner.children.length == 2);

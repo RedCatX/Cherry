@@ -428,11 +428,11 @@ unittest
     auto pokeEvent    = RoutedEvent.register("onPoke", RoutingStrategy.direct, getRtti!Panel());
 
     // Tree: root -> mid -> leaf.
-    auto root = new Element;
-    auto mid  = new Element;
+    auto root = new TestContainer;
+    auto mid  = new TestContainer;
     auto leaf = new Element;
-    root.addChild(mid);
-    mid.addChild(leaf);
+    root.children.add(mid);
+    mid.children.add(leaf);
 
     string[]  log;
     Element[] senders;
@@ -555,9 +555,9 @@ unittest
 
     auto clickEvent = RoutedEvent.register("onAccessorClick", RoutingStrategy.bubble, getRtti!Button());
 
-    auto panel  = new Element;
+    auto panel  = new TestContainer;
     auto button = new Button(clickEvent);
-    panel.addChild(button);
+    panel.children.add(button);
 
     string[] log;
 
@@ -677,14 +677,14 @@ unittest
     // A type may class-handle an event it has nothing to do with: this is the
     // window that wants to hear the Click of every button inside it.
     static class Owner : Element { }
-    static class Panel : Element { }
+    static class Panel : TestContainer { }
 
     auto foreignEvent = RoutedEvent.register("onForeign", RoutingStrategy.bubble, getRtti!Owner());
     foreignEvent.registerClassHandler(getRtti!Panel(), logging!"panel");
 
     auto panel = new Panel;
     auto owner = new Owner;
-    panel.addChild(owner);
+    panel.children.add(owner);
 
     classLog = null;
     owner.raiseEvent(new RoutedEventArgs(foreignEvent));
@@ -713,7 +713,7 @@ unittest
     // The tier travels the whole route, in the direction the event travels --
     // and the handler learns which element it is on from the sender, which is
     // the only way it can, having no instance of its own.
-    static class Node : Element
+    static class Node : TestContainer
     {
         string name;
         this(string name) { this.name = name; }
@@ -734,8 +734,8 @@ unittest
     auto root = new Node("root");
     auto mid = new Node("mid");
     auto leaf = new Node("leaf");
-    root.addChild(mid);
-    mid.addChild(leaf);
+    root.children.add(mid);
+    mid.children.add(leaf);
 
     classLog = null;
     leaf.raiseEvent(new RoutedEventArgs(upEvent));

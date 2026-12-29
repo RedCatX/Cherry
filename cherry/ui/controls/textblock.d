@@ -434,9 +434,9 @@ version (unittest)
    /*
     * The top of a tree with somewhere to put pixels, recording what it was
     * asked to repaint.  layout.d keeps one of these for the same reason and
-    * explains at length why it is an Element and not a Window.
+    * explains at length why it is not a Window.
     */
-    private class Surface : Element
+    private class Surface : TestContainer
     {
         Rect[] repaints;
 
@@ -518,9 +518,9 @@ unittest
     // Changing the text changes what it costs, and the parent hears about it
     // without being told: invalidateMeasure walks up.
     withFakeText((FakeTextService fake) {
-        auto parent = new Element;
+        auto parent = new TestContainer;
         auto label = new TextBlock;
-        parent.addChild(label);
+        parent.children.add(label);
         label.text = "hi";
 
         parent.measure(Size(500, 400));
@@ -621,8 +621,8 @@ unittest
         auto second = new TextBlock;
         second.text = "two";
 
-        panel.addChild(first);
-        panel.addChild(second);
+        panel.children.add(first);
+        panel.children.add(second);
 
         panel.measure(Size(500, 400));
         panel.arrange(Rect(0, 0, 500, 400));
@@ -660,7 +660,7 @@ unittest
             label.horizontalAlignment = HorizontalAlignment.left;
             label.verticalAlignment = VerticalAlignment.top;
 
-            surface.addChild(label);
+            surface.children.add(label);
 
             surface.measure(Size(500, 400));
             surface.arrange(Rect(0, 0, 500, 400));
