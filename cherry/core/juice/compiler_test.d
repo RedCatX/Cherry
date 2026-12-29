@@ -395,3 +395,37 @@ unittest
     static assert(!builds!`{ pot { n: 1 } }`);
     static assert(!builds!`{ { n: 1 } }`);
 }
+
+unittest
+{
+    // An empty array leaves nothing of what was there, whether the property
+    // is assigned or its container filled.
+    static class Bare : Board
+    {
+        int[][] rows;
+
+        this()
+        {
+            leaves = [new Leaf];
+
+            mixin(JuiceCompiler.loadFromText(
+                `Bare { leaves: [], rows: [ [], [ 1, 2 ] ] }`, "t.juice", __LINE__));
+        }
+    }
+
+    static class SoldOut : Shelf
+    {
+        this()
+        {
+            basket.items = [new Leaf];
+
+            mixin(JuiceCompiler.loadFromText(`SoldOut { basket: [] }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto bare = new Bare;
+
+    assert(bare.leaves.length == 0);
+    assert(bare.rows == [[], [1, 2]]);
+    assert((new SoldOut).basket.items.length == 0);
+}

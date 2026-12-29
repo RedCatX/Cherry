@@ -250,6 +250,15 @@ struct Parser(T)
                 break;
 
             case ParserEvent.startArray:
+                // Nothing in it, and so nothing to tell an array from a
+                // dictionary by either.
+                if (testToken(Token.Type.rightSquareBracket))
+                {
+                    popNode();
+                    _evt = ParserEvent.endArray;
+                    break;
+                }
+
                 doValue();
                 if (testToken(Token.Type.colon)) 
                 {
@@ -2267,6 +2276,12 @@ unittest
     assert(read(`{ a: { Lid { Lid { b: Lid {} } } } }`)
            == [" {", "a:", " {", "Lid {", "Lid {", "b:", "Lid {", "}", "}", "}", "}", "}"]);
 
+    // An array may be empty, inside another one too.
+    assert(read(`Box { a: [], b: [ ], c: [[], [1]], Lid { d: [] } }`)
+           == ["Box {", "a:", "[", "]", "b:", "[", "]",
+               "c:", "[", "[", "]", "[", "1", "]", "]",
+               "Lid {", "d:", "[", "]", "}", "}"]);
+
     // The comma after a closing brace is there or not, and means the same.
     const spelled = read(`Box { Lid {}, a: {}, Lid {}, version (X) { b: 1 }, Lid {}, c: 2, }`);
     assert(read(`Box { Lid {} a: {} Lid {} version (X) { b: 1 } Lid {} c: 2 }`) == spelled);
@@ -2284,6 +2299,9 @@ unittest
     foreach (value; ["1 2", "Lid {} 2", "1: 1 2", "1: Lid {} 2"])
         assert(refusal("Box { a: [" ~ value ~ "] }")
                == "t.juice(1): Expected `,` or `]` but value found.");
+
+    assert(refusal(`Box { a: [,] }`) == "t.juice(1): Expected value but `,` found.");
+    assert(refusal(`Box { a: [ }`) == "t.juice(1): Expected value but `}` found.");
 
     // An object without a class has nothing to take one from here.
     foreach (markup; [`Box { { a: 1 } }`, `Box { b: 1, { a: 1 } }`, `Box { Lid {} { a: 1 } }`])
