@@ -201,54 +201,32 @@ private:
 private enum sample = "The quick brown fox jumps over the lazy dog.";
 
 /**
- * A button that changes colour as it is used.
+ * What the buttons of this window look like: rounded and pink, lighter under the
+ * mouse and darker while they are pressed.
  *
- * **It watches the state, not the events**, and the difference is worth
- * knowing.  Button handles MouseDown and MouseUp itself and marks them
- * handled -- a press on a button is not also a press on what it sits in -- and
- * a handled event skips every handler after it on the same element, this one
- * included.  So subscribing to the mouse here would work for entering and
- * leaving and quietly do nothing for pressing.  WPF's ButtonBase behaves the
- * same way, and the same answer applies: read IsPressed and IsMouseOver.
+ * **A style and not a class of buttons.**  There is nothing these buttons do
+ * that other buttons do not, so they are plain Buttons, and the window says how
+ * a button looks in it.  The one object serves all three.
  *
- * This override is what a style trigger will be, once there are styles.
+ * The states are written from the weakest to the strongest: a button that is
+ * pressed has the mouse over it as well, and the last state that is on counts.
  */
-class HelloButton : Button
+Style pinkButtons()
 {
-    this(string caption)
-    {
-        text = caption;
-        cornerRadius = 5;
-        borderThickness = Thickness(1);
-        borderBrush = new SolidColorBrush(Color.rgb(0.62, 0.16, 0.22));
+    auto style = new StyleFor!Button;
 
-        _normal = new LinearGradientBrush(Color.rgb(0.98, 0.93, 0.94), Color.rgb(0.93, 0.84, 0.86));
-        _hot = new LinearGradientBrush(Color.white, Color.rgb(0.97, 0.90, 0.92));
-        _pressed = new LinearGradientBrush(Color.rgb(0.88, 0.76, 0.79), Color.rgb(0.94, 0.86, 0.88));
+    style.cornerRadius = 5;
+    style.borderThickness = Thickness(1);
+    style.borderBrush = new SolidColorBrush(Color.rgb(0.62, 0.16, 0.22));
+    style.background =
+        new LinearGradientBrush(Color.rgb(0.98, 0.93, 0.94), Color.rgb(0.93, 0.84, 0.86));
 
-        background = _normal;
-    }
+    style.when(b => b.isMouseOver).background =
+        new LinearGradientBrush(Color.white, Color.rgb(0.97, 0.90, 0.92));
+    style.when(b => b.isPressed).background =
+        new LinearGradientBrush(Color.rgb(0.88, 0.76, 0.79), Color.rgb(0.94, 0.86, 0.88));
 
-protected:
-    override void propertyChangedInternal(immutable(Property) property,
-                                          ref immutable(PropertyMetadata) metadata,
-                                          const(Value) oldValue,
-                                          const(Value) newValue)
-    {
-        super.propertyChangedInternal(property, metadata, oldValue, newValue);
-
-        // The brushes are built after the base constructor has run, and the
-        // base constructor sets properties -- so this can be reached before
-        // there is anything to paint with.
-        if (_normal is null)
-            return;
-
-        if (property is Button.isPressedProperty || property is Element.isMouseOverProperty)
-            background = isPressed ? _pressed : (isMouseOver ? _hot : _normal);
-    }
-
-private:
-    LinearGradientBrush _normal, _hot, _pressed;
+    return style;
 }
 
 void main()
@@ -257,6 +235,9 @@ void main()
 
     auto window = new Window;
     window.title = "Hello from Cherry!";
+
+    // For every button in the window, whatever it sits in.
+    window.styles.add(pinkButtons());
 
     // The window is one cell, so anything with more than one thing in it needs
     // something that divides.  Two columns and two rows: the stripes take the
@@ -312,7 +293,8 @@ void main()
     // word is, Control adds its padding, and the stack panel takes that as the
     // height it needs.  Across the column it stretches, because that is what
     // an alignment nobody set means.
-    auto button = new HelloButton("Compare");
+    auto button = new Button;
+    button.text = "Compare";
     button.margin = Thickness(0, 10, 0, 0);
 
     // Enter presses it from anywhere in the window -- unless whatever has the
@@ -332,7 +314,8 @@ void main()
         showMessage("Cherry", sample, MessageKind.information);
     };
 
-    auto close = new HelloButton("Close");
+    auto close = new Button;
+    close.text = "Close";
     close.margin = Thickness(0, 6, 0, 0);
     close.isCancel = true;
     stripes.children.add(close);
@@ -367,7 +350,8 @@ void main()
     // reason.  It sits in the same cell as the frame and was added after it, so
     // it is drawn on top and the mouse finds it first -- which is what sibling
     // order means before anybody sets a zIndex.
-    auto toggle = new HelloButton("Hide the stripes");
+    auto toggle = new Button;
+    toggle.text = "Hide the stripes";
     toggle.horizontalAlignment = HorizontalAlignment.right;
     toggle.verticalAlignment = VerticalAlignment.top;
     toggle.margin = Thickness(0, 0, 8, 0);
