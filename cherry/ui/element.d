@@ -132,6 +132,14 @@ class Element : Visual
 
         isFocusedKey = Property.registerReadOnly("isFocused", getRtti!bool(), getRtti!Element(), focusedMeta);
 
+        // Written by the window, which is the only one that sees both the
+        // keyboard and the whole tree.
+        PropertyMetadata defaultedMeta;
+        defaultedMeta.defaultValue = Value(false);
+
+        isDefaultedKey = Property.registerReadOnly("isDefaulted",
+            getRtti!bool(), getRtti!Element(), defaultedMeta);
+
         // Two properties for what WPF does with one, because there are two
         // questions: what this element was told, and what came of it once
         // everything above has had its say.  The first is the program's to
@@ -153,8 +161,9 @@ class Element : Visual
         // What is not on the screen has no business with the mouse or the
         // keyboard, so whoever holds them has to be looked at again.
         PropertyMetadata shownMeta;
-        shownMeta.onPropertyChanged ~= &visibleChanged;
+        shownMeta.onPropertyChanged ~= &reachChanged;
         visibleProperty.overrideMetadata(getRtti!Element(), shownMeta);
+        isHitTestVisibleProperty.overrideMetadata(getRtti!Element(), shownMeta);
 
         PropertyMetadata fadedMeta;
         fadedMeta.onPropertyChanged ~= &opacityChanged;
@@ -323,6 +332,32 @@ class Element : Visual
     @property bool isFocused() const
     {
         return getValue(isFocusedProperty).get!bool;
+    }
+
+   /**
+    * Whether an Enter pressed now would come to this element and be acted upon.
+    *
+    * That is the element with the keyboard if it takes Enter for itself, as any
+    * button does, and otherwise the default button of the window.  At most one
+    * element of a window at a time, and none while the window is not the one
+    * being typed into.
+    *
+    * What a theme marks the button by that Enter is going to press.  In WPF
+    * IsDefaulted is false on a button that has the keyboard; here it is true, so
+    * the mark follows the keyboard from button to button as it does in the
+    * dialogs of Windows.
+    *
+    * Read-only: `isDefault` of a button is how to be chosen.
+    */
+    static @property immutable(Property) isDefaultedProperty() pure nothrow
+    {
+        return isDefaultedKey.property;
+    }
+
+    /// ditto
+    @property bool isDefaulted() const
+    {
+        return getValue(isDefaultedProperty).get!bool;
     }
 
    /**
@@ -1266,7 +1301,8 @@ class Element : Visual
     * one walk of the tree, on a keystroke nobody else wanted, which is nothing.
     *
     * Element answers no to both.  Button answers with IsDefault and IsCancel;
-    * anything else with an opinion overrides them.
+    * anything else with an opinion overrides them, and calls
+    * root.settleInputAsRoot(this) when it changes its mind.
     */
     @property bool isDefaultAction() const
     {
@@ -1275,6 +1311,19 @@ class Element : Visual
 
     /// ditto
     @property bool isCancelAction() const
+    {
+        return false;
+    }
+
+   /**
+    * Whether the element does something of its own with an Enter when it has the
+    * keyboard, so that the default button does not get it.
+    *
+    * Nothing is sent or held back by it: it only says beforehand what the
+    * element's handling of the key will come to, which is what isDefaulted
+    * needs to know.  Overridden and changed like the two above.
+    */
+    @property bool takesEnter() const
     {
         return false;
     }
@@ -1312,22 +1361,28 @@ class Element : Visual
     }
 
    /**
-    * Takes the pointer and the keyboard away from whoever may no longer have
-    * them, once some part of the tree has been enabled or disabled, shown or
-    * hidden.
+    * Brings the input in line with the tree once an element has been enabled or
+    * disabled, shown or hidden, or answers one of the questions above in
+    * another way: who may no longer have the pointer or the keyboard, and whose
+    * the next Enter is.
     *
     * The default does nothing: with no surface under the tree nobody in it has
-    * either.  Window overrides it.
+    * any of these.  Window overrides it.
     */
-    void settleInputAsRoot()
+    void settleInputAsRoot(Element changed)
     {
     }
 
    /**
-    * The same once an element has left the tree, with everything in it.  Asked
-    * on every such occasion, so the answer has to be quick when it was nobody
-    * who had anything.
+    * The same once an element has come into the tree or left it, with everything
+    * in it.  Asked on every such occasion, so the answer has to be quick when it
+    * makes no difference.
     */
+    void attachedAsRoot(Element child)
+    {
+    }
+
+    /// ditto
     void detachedAsRoot(Element child)
     {
     }
@@ -1364,6 +1419,12 @@ package:
     void setFocused(bool value)
     {
         setValue(isFocusedKey, Value(value));
+    }
+
+    /// The write side of isDefaulted, the same way.
+    void setDefaulted(bool value)
+    {
+        setValue(isDefaultedKey, Value(value));
     }
 
    /*
@@ -1793,6 +1854,8 @@ protected:
         // A handler of one of those changes may have taken it out again, and
         // then it has been told that it is gone.
         if (child._parent is this)
+            root.attachedAsRoot(child);
+        if (child._parent is this)
             child.onAttached(this);
     }
 
@@ -1815,10 +1878,10 @@ private:
             element.enabledMayHaveChanged();
     }
 
-    static void visibleChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
+    static void reachChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
     {
         if (auto element = cast(Element) cast() obj)
-            element.root.settleInputAsRoot();
+            element.root.settleInputAsRoot(element);
     }
 
     static void opacityChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
@@ -1829,7 +1892,7 @@ private:
             return;
 
         if (auto element = cast(Element) cast() obj)
-            element.root.settleInputAsRoot();
+            element.root.settleInputAsRoot(element);
     }
 
    /*
@@ -1843,7 +1906,7 @@ private:
     void enabledMayHaveChanged()
     {
         if (settleEnabled())
-            root.settleInputAsRoot();
+            root.settleInputAsRoot(this);
     }
 
    /*
@@ -2028,6 +2091,7 @@ private:
     static immutable(ReadOnlyPropertyKey) isMouseOverKey;
     static immutable(ReadOnlyPropertyKey) isFocusedKey;
     static immutable(ReadOnlyPropertyKey) isEnabledKey;
+    static immutable(ReadOnlyPropertyKey) isDefaultedKey;
 
     Element              _parent;
     HandlerEntry[][uint] _handlers;

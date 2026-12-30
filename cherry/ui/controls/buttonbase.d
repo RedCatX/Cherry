@@ -79,6 +79,7 @@ abstract class ButtonBase : ContentControl
 
         PropertyMetadata modeMeta;
         modeMeta.defaultValue = Value(ClickMode.release);
+        modeMeta.onPropertyChanged ~= &clickModeChanged;
 
         clickModeProperty = Property.register("clickMode",
             getRtti!ClickMode(), getRtti!ButtonBase(), modeMeta);
@@ -131,6 +132,12 @@ abstract class ButtonBase : ContentControl
     @event @property auto onClick()
     {
         return routedAccessor(this, clickEvent);
+    }
+
+    /// Enter clicks a button that has the keyboard, default or not.
+    override @property bool takesEnter() const
+    {
+        return clickMode != ClickMode.hover;
     }
 
 protected:
@@ -388,6 +395,13 @@ private:
         // registration.  The control that changes appearance says so, and this
         // is it saying so.
         invalidateVisual();
+    }
+
+    /// A button only the pointer can click has no part in what Enter does.
+    static void clickModeChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
+    {
+        if (auto button = cast(ButtonBase) cast() obj)
+            button.root.settleInputAsRoot(button);
     }
 
     static bool isLeftButton(RoutedEventArgs args)

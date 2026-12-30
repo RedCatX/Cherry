@@ -45,10 +45,11 @@ class Button : ButtonBase
             getRtti!string(), getRtti!Button(), textMeta);
 
         // Neither changes how the button looks or how big it is.  A theme that
-        // wants to mark the default one draws on IsDefault itself, the way it
-        // draws on IsPressed.
+        // wants to mark the one Enter will press looks at isDefaulted, which
+        // the window keeps, and the window has to hear of a change.
         PropertyMetadata actionMeta;
         actionMeta.defaultValue = Value(false);
+        actionMeta.onPropertyChanged ~= &actionChanged;
 
         isDefaultProperty = Property.register("isDefault",
             getRtti!bool(), getRtti!Button(), actionMeta);
@@ -110,13 +111,13 @@ class Button : ButtonBase
     */
     override @property bool isDefaultAction() const
     {
-        return isDefault;
+        return isDefault && clickMode != ClickMode.hover;
     }
 
     /// ditto
     override @property bool isCancelAction() const
     {
-        return isCancel;
+        return isCancel && clickMode != ClickMode.hover;
     }
 
     /// The words on it, for as long as its content is the label they go into.
@@ -151,7 +152,7 @@ protected:
         // Only when this is the cancel button -- otherwise Escape on a focused
         // button would press it, which is the one thing somebody pressing
         // Escape certainly did not mean.
-        if (pressed.key == Key.escape && isCancel && clickMode != ClickMode.hover)
+        if (pressed.key == Key.escape && isCancelAction)
         {
             args.handled = true;
             click();
@@ -159,6 +160,12 @@ protected:
     }
 
 private:
+    static void actionChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
+    {
+        if (auto button = cast(Button) cast() obj)
+            button.root.settleInputAsRoot(button);
+    }
+
    /*
     * Pushes the text into the label, the way Window pushes its title to the
     * platform: the property is the thing that can be bound and styled, the
@@ -783,4 +790,111 @@ unittest
 
     b.window.platform.host.onMouseUp(MouseButton.left, 50, 20);
     assert(clicks == 0);
+}
+
+unittest
+{
+    // isDefaulted says beforehand where Enter goes, and the two agree in every
+    // case.  One button of the window at most.
+    auto w = makeWindow();
+    auto host = new TestContainer;
+    auto field = new Element;
+    field.focusable = true;
+    host.children.add(field);
+
+    Button[] buttons;
+    int[] clicks;
+    foreach (i; 0 .. 3)
+    {
+        buttons ~= new Button;
+        clicks ~= 0;
+        host.children.add(buttons[i]);
+        buttons[i].onClick ~= (size_t which) {
+            return (Element sender, RoutedEventArgs args) { ++clicks[which]; };
+        }(i);
+    }
+
+    w.window.content = host;
+    auto input = w.platform.host;
+
+    // The button Enter is for by its number, or -1 for none of them.
+    void enterGoesTo(int expected, string why)
+    {
+        foreach (i, button; buttons)
+            assert(button.isDefaulted == (cast(int) i == expected), why);
+
+        clicks[] = 0;
+        input.onKeyDown(Key.enter, ModifierKeys.none, false);
+        foreach (i, count; clicks)
+            assert(count == (cast(int) i == expected ? 1 : 0), why);
+    }
+
+    enterGoesTo(-1, "nobody has been chosen");
+
+    buttons[1].isDefault = true;
+    enterGoesTo(1, "chosen, with the keyboard nowhere");
+    field.focus();
+    enterGoesTo(1, "and with it on something that leaves Enter alone");
+
+    buttons[0].focus();
+    enterGoesTo(0, "a button that has the keyboard takes it");
+    buttons[1].focus();
+    enterGoesTo(1, "the default one as well");
+    buttons[2].focus();
+    enterGoesTo(2, "from button to button");
+    buttons[2].unfocus();
+    enterGoesTo(1, "and back when the keyboard is gone");
+
+    // Whatever takes the default button out of the running passes it on.
+    buttons[2].isDefault = true;
+    enterGoesTo(1, "the first of two");
+    buttons[1].enabled = false;
+    enterGoesTo(2, "disabled");
+    buttons[1].enabled = true;
+    enterGoesTo(1, "enabled again");
+    buttons[1].visible = false;
+    enterGoesTo(2, "hidden");
+    buttons[1].visible = true;
+    buttons[1].clickMode = ClickMode.hover;
+    enterGoesTo(2, "for the mouse alone");
+    buttons[1].clickMode = ClickMode.release;
+    enterGoesTo(1, "and for both");
+    host.children.remove(buttons[1]);
+    assert(!buttons[1].isDefaulted && buttons[2].isDefaulted, "taken out");
+    host.children.insert(buttons[1], 0);
+    enterGoesTo(1, "put back in front");
+    buttons[1].isDefault = false;
+    enterGoesTo(2, "no longer chosen");
+
+    // A window that is not being typed into has no Enter to promise.
+    input.onFocusChanged(false);
+    assert(!buttons[2].isDefaulted);
+    input.onFocusChanged(true);
+    enterGoesTo(2, "until it is again");
+
+    host.enabled = false;
+    enterGoesTo(-1, "a panel at once");
+    host.enabled = true;
+    enterGoesTo(2, "");
+
+    w.window.close();
+    assert(!buttons[2].isDefaulted);
+}
+
+unittest
+{
+    // It comes with a whole form that is put into the window, and goes with it.
+    auto w = makeWindow();
+    auto form = new TestContainer;
+    auto inner = new TestContainer;
+    auto ok = new Button;
+    ok.isDefault = true;
+    form.children.add(inner);
+    inner.children.add(ok);
+    assert(!ok.isDefaulted, "in no window there is no Enter");
+
+    w.window.content = form;
+    assert(ok.isDefaulted);
+    w.window.content = null;
+    assert(!ok.isDefaulted);
 }

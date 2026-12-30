@@ -388,10 +388,14 @@ private:
         // on the way out can have disabled the very button that was clicked, or
         // asked for the keyboard back.
         if (_focused !is null || !mayFocus(target))
+        {
+            settleDefaulted();
             return currentFocus is target;
+        }
 
         _focused = target;
         target.setFocused(true);
+        settleDefaulted();
         target.raiseEvent(new RoutedEventArgs(gotFocusEvent));
 
         return true;
@@ -410,6 +414,7 @@ private:
             return;
 
         dropFocus();
+        settleDefaulted();
     }
 
    /**
@@ -419,8 +424,12 @@ private:
     * without waiting for the mouse, which may not move again for a while.
     *
     * The keyboard is left nowhere rather than passed on, as it is by unfocus.
+    *
+    * Whose the next Enter is takes a walk over the whole tree to find out, so it
+    * is looked for only when the change can have a part in it.  A list that
+    * hides a thousand rows one by one is spared a thousand such walks.
     */
-    public override void settleInputAsRoot()
+    public override void settleInputAsRoot(Element changed)
     {
         if (_destroyed)
             return;
@@ -428,10 +437,31 @@ private:
         if (_mouseCaptor !is null && !mayHaveInput(_mouseCaptor))
             releaseCaptureAsRoot(_mouseCaptor);
 
+        bool enterMoved = changed is _focused || changed is _defaulted;
+
         if (_focused !is null && !mayHaveInput(_focused))
+        {
             dropFocus();
+            enterMoved = true;
+        }
 
         settleMouseOver();
+
+        if (enterMoved || (_defaulted !is null && !isReachable(_defaulted))
+            || findAction(changed, true) !is null)
+        {
+            settleDefaulted();
+        }
+    }
+
+   /**
+    * Something has come into this window.  It takes nothing from anybody, but
+    * there may be a default button in it.
+    */
+    public override void attachedAsRoot(Element child)
+    {
+        if (findAction(child, true) !is null)
+            settleDefaulted();
     }
 
    /**
@@ -439,15 +469,17 @@ private:
     * may have left with it, and has to be told: a button that is gone would
     * never see the release, and the window would go on sending it the mouse.
     *
-    * Asked from this side it is cheap.  The two are known, and where each of
-    * them is now takes a walk up its parents, however much has left.
+    * Asked from this side it is cheap.  They are known, along with the one that
+    * Enter was for, and where each of them is now takes a walk up its parents,
+    * however much has left.
     */
     public override void detachedAsRoot(Element child)
     {
         if ((_mouseCaptor !is null && _mouseCaptor.root !is this)
-            || (_focused !is null && _focused.root !is this))
+            || (_focused !is null && _focused.root !is this)
+            || (_defaulted !is null && _defaulted.root !is this))
         {
-            settleInputAsRoot();
+            settleInputAsRoot(child);
         }
     }
 
@@ -559,19 +591,56 @@ private:
     */
     void platformFocusChanged(bool focused)
     {
-        if (focused)
-        {
-            if (_focusOnReturn !is null)
-            {
-                focusAsRoot(_focusOnReturn);
-                _focusOnReturn = null;
-            }
+        _hasKeyboard = focused;
 
-            return;
+        if (!focused)
+        {
+            _focusOnReturn = currentFocus;
+            dropFocus();
+        }
+        else if (_focusOnReturn !is null)
+        {
+            auto returning = _focusOnReturn;
+            _focusOnReturn = null;
+            focusAsRoot(returning);
         }
 
-        _focusOnReturn = currentFocus;
-        dropFocus();
+        settleDefaulted();
+    }
+
+   /*
+    * Brings isDefaulted in line with where an Enter would go now.
+    *
+    * The one before is told first, as with the focus.  A handler of its change
+    * may move things on, and then the news for the one after is old.
+    */
+    void settleDefaulted()
+    {
+        auto target = enterTarget();
+        if (target is _defaulted)
+            return;
+
+        auto was = _defaulted;
+        _defaulted = target;
+
+        if (was !is null)
+            was.setDefaulted(false);
+        if (target !is null && _defaulted is target)
+            target.setDefaulted(true);
+    }
+
+    /// Who would act on an Enter pressed now, or null.  What handleKeyDown does,
+    /// told in advance.
+    Element enterTarget()
+    {
+        if (_destroyed || !_hasKeyboard || !isEnabled)
+            return null;
+
+        auto focus = currentFocus;
+        if (focus !is null && focus.takesEnter)
+            return focus;
+
+        return findAction(this, true);
     }
 
    /*
@@ -732,33 +801,40 @@ private:
     }
 
    /*
-    * The first element of the tree that wants the key, in document order.
+    * The first element that wants the key, in document order: the one given or
+    * something in it.
     *
     * One per window: there are no focus scopes, so a dialog with two panels
     * each holding their own default button is not something this can express.
-    * The walk prunes the same way the tab walk does -- a layer the keyboard
-    * passes by does not have a default button in it, and a default button that
-    * is disabled leaves the key to the next one.
+    *
+    * Like the tab walk it leaves out what the keyboard passes by, so a default
+    * button that is disabled or hidden leaves the key to the next one.  Unlike
+    * it, this asks that last and only about those that want the key.  They are
+    * one or two in a window, and the walk is made every time the focus moves:
+    * asking everything else on the way would take several times as long.
     */
-    static Element findAction(Element parent, bool wantsDefault)
+    Element findAction(Element top, bool wantsDefault)
     {
-        auto view = parent.logicalChildren;
+        if ((wantsDefault ? top.isDefaultAction : top.isCancelAction) && isReachable(top))
+            return top;
+
+        auto view = top.logicalChildren;
 
         foreach (i; 0 .. view.length)
-        {
-            auto child = view[i];
-
-            if (!takesKeys(child))
-                continue;
-
-            if (wantsDefault ? child.isDefaultAction : child.isCancelAction)
-                return child;
-
-            if (auto found = findAction(child, wantsDefault))
+            if (auto found = findAction(view[i], wantsDefault))
                 return found;
-        }
 
         return null;
+    }
+
+    /// Whether the keyboard passes by neither the element nor anything it is in.
+    static bool isReachable(Element element)
+    {
+        for (auto e = element; e !is null; e = e.parent)
+            if (!takesKeys(e))
+                return false;
+
+        return true;
     }
 
    /*
@@ -787,7 +863,7 @@ private:
     }
 
    /*
-    * Whether the walks above go into an element at all.
+    * Whether the walks above take an element into account at all.
     *
     * Not into one that is disabled, and not into one that is not on the screen:
     * the keyboard would land where nobody can see it, and Enter would press a
@@ -998,6 +1074,7 @@ private:
         _destroyed = true;
         endCapture();
         dropFocus();
+        settleDefaulted();
         disposeRenderer();
 
         // Unregister this Window object from UIApplication
@@ -1185,6 +1262,11 @@ private:
     // Where the keyboard was when the window lost it, so that coming back from
     // another application lands where the user left off.
     Element        _focusOnReturn;
+    // Whether the window is the one being typed into.  Taken to be so until the
+    // platform says otherwise.
+    bool           _hasKeyboard = true;
+    // Whoever has been told that the next Enter is theirs.
+    Element        _defaulted;
     // Whether an Enter or an Escape is already being handed to the button that
     // wanted it, so that a button which does nothing with it cannot start the
     // journey over.
