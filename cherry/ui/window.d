@@ -369,9 +369,10 @@ private:
     * new one second, so a handler on either finds the state already settled --
     * the same ordering the hover chains use.
     *
-    * Refused for an element that is not focusable or not enabled, and for one
-    * that is not in this window: focus is a window's to give, and an element
-    * that has left the tree has left the window that would have given it.
+    * Refused for an element that is not focusable, not enabled or not on the
+    * screen, and for one that is not in this window: focus is a window's to
+    * give, and an element that has left the tree has left the window that would
+    * have given it.
     */
     public override bool focusAsRoot(Element target)
     {
@@ -412,10 +413,10 @@ private:
     }
 
    /**
-    * Something in this window has been enabled or disabled, and the whole tree
-    * already knows.  Whoever is no longer enabled gives up the pointer and then
-    * the keyboard, and hovering moves to where it belongs now -- without waiting
-    * for the mouse, which may not move again for a while.
+    * Something in this window has been enabled or disabled, shown or hidden, and
+    * the whole tree already knows.  Whoever may no longer have the pointer gives
+    * it up, then the keyboard, and hovering moves to where it belongs now --
+    * without waiting for the mouse, which may not move again for a while.
     *
     * The keyboard is left nowhere rather than passed on, as it is by unfocus.
     */
@@ -424,23 +425,38 @@ private:
         if (_destroyed)
             return;
 
-        if (_mouseCaptor !is null && !_mouseCaptor.isEnabled)
+        if (_mouseCaptor !is null && !mayHaveInput(_mouseCaptor))
             releaseCaptureAsRoot(_mouseCaptor);
 
-        auto focus = currentFocus;
-        if (focus !is null && !focus.isEnabled)
+        if (_focused !is null && !mayHaveInput(_focused))
             dropFocus();
 
         settleMouseOver();
     }
 
    /**
+    * Something has left this window.  Whoever had the pointer or the keyboard
+    * may have left with it, and has to be told: a button that is gone would
+    * never see the release, and the window would go on sending it the mouse.
+    *
+    * Asked from this side it is cheap.  The two are known, and where each of
+    * them is now takes a walk up its parents, however much has left.
+    */
+    public override void detachedAsRoot(Element child)
+    {
+        if ((_mouseCaptor !is null && _mouseCaptor.root !is this)
+            || (_focused !is null && _focused.root !is this))
+        {
+            settleInputAsRoot();
+        }
+    }
+
+   /**
     * The element the typing goes to, or null.
     *
-    * Checked rather than merely remembered: an element taken out of the tree is
-    * no longer in this window, and nothing tells the window when that happens.
-    * Asking `root is this` costs a walk up the parents and settles it without
-    * every detach having to search its subtree for the focused element.
+    * Checked rather than merely remembered: an element that is on its way out of
+    * the tree is no longer in this window, and the window hears of it only when
+    * it is out.
     */
     @property Element focusedElement()
     {
@@ -460,27 +476,15 @@ private:
     * The focused element, or null -- including when the one being remembered
     * has since left the tree.
     *
-    * The lazy half of keeping focus honest.  Nothing tells a window that an
-    * element was detached, and making every detach look for the focused
-    * element would put a subtree walk on a common operation to serve a rare
-    * one.  So the question is asked here instead, where it is cheap: an
-    * element's root is a walk up its parents, and an element out of the tree
-    * roots somewhere that is not this window.
+    * It usually hears of that from detachedAsRoot.  This is for whoever asks
+    * before then, from a handler that runs while things are being taken apart.
     */
     @property Element currentFocus()
     {
-        if (_focused is null)
-            return null;
+        if (_focused !is null && _focused.root !is this)
+            dropFocus();
 
-        if (_focused.root is this)
-            return _focused;
-
-        // Noticed rather than merely reported: leaving the flag set would let
-        // a detached element go on claiming the keyboard for good.
-        _focused.setFocused(false);
-        _focused = null;
-
-        return null;
+        return _focused;
     }
 
    /*
@@ -494,7 +498,7 @@ private:
     */
     void dropFocus()
     {
-        auto was = currentFocus;
+        auto was = _focused;
         _focused = null;
 
         if (was is null)
@@ -590,8 +594,26 @@ private:
     /// Whether the element could be given the keyboard at this moment.
     bool mayFocus(Element target)
     {
-        return !_destroyed && target !is null && target.focusable
-            && target.isEnabled && target.root is this;
+        return !_destroyed && target !is null && target.focusable && mayHaveInput(target);
+    }
+
+   /*
+    * Whether the element may hold the pointer or the keyboard: it is in this
+    * window, enabled, and on the screen -- itself and everything it is in.
+    *
+    * isHitTestVisible is left out on purpose.  Something being dragged turns it
+    * off to see what it is over, and holds the pointer all the while.
+    */
+    bool mayHaveInput(Element element)
+    {
+        if (!element.isEnabled || element.root !is this)
+            return false;
+
+        for (auto e = element; e !is null; e = e.parent)
+            if (!e.visible || !(e.opacity > 0))
+                return false;
+
+        return true;
     }
 
 protected:
@@ -790,7 +812,7 @@ private:
     */
     public override void captureAsRoot(Element target)
     {
-        if (_destroyed || target is null || !target.isEnabled || _mouseCaptor is target)
+        if (_destroyed || target is null || _mouseCaptor is target || !mayHaveInput(target))
             return;
 
         endCapture();
@@ -975,6 +997,7 @@ private:
     {
         _destroyed = true;
         endCapture();
+        dropFocus();
         disposeRenderer();
 
         // Unregister this Window object from UIApplication
@@ -2594,4 +2617,88 @@ unittest
     p.left.enabled = false;
     p.input.onFocusChanged(true);
     assert(p.w.window.focusedElement is null && !p.left.isFocused);
+}
+
+unittest
+{
+    // An element that is taken out while it holds the mouse and the keyboard
+    // lets go of both and hears so, although it was a panel further up that
+    // was removed.  The mouse then goes to whoever is there.
+    string[] log;
+    auto p = makePair(&log);
+
+    auto inside = new Zone("inside", &log);
+    inside.focusable = true;
+    p.left.children.add(inside);
+    p.w.window.updateLayout();
+
+    p.input.onMouseMove(50, 50);
+    inside.focus();
+    inside.captureMouse();
+    assert(inside.isMouseCaptured && p.w.platform.mouseCaptured);
+
+    inside.onMouseCaptureLost ~= (Element sender, RoutedEventArgs args) { log ~= "capture lost"; };
+    inside.onLostFocus ~= (Element sender, RoutedEventArgs args) { log ~= "focus lost"; };
+
+    log = null;
+    p.host.children.remove(p.right);
+    assert(log == [] && inside.isMouseCaptured && inside.isFocused, "somebody else's going");
+
+    p.host.children.remove(p.left);
+    assert(log == ["capture lost", "focus lost"]);
+    assert(!inside.isMouseCaptured && !p.w.platform.mouseCaptured && !inside.isFocused);
+
+    Element pressed;
+    p.host.onMouseDown ~= (Element sender, RoutedEventArgs args) { pressed = args.source; };
+    p.input.onMouseDown(MouseButton.left, 50, 50);
+    assert(pressed is p.host);
+}
+
+unittest
+{
+    // The same for one that is no longer on the screen, whichever way it was
+    // hidden and however far up.  Shown again, it may ask again.
+    string[] log;
+    auto p = makePair(&log);
+
+    void hiddenBy(void delegate() hide, void delegate() show)
+    {
+        assert(p.left.focus());
+        p.left.captureMouse();
+        assert(p.left.isMouseCaptured);
+
+        hide();
+        assert(!p.left.isFocused && !p.left.isMouseCaptured && !p.w.platform.mouseCaptured);
+        assert(!p.left.focus());
+        p.left.captureMouse();
+        assert(!p.left.isMouseCaptured);
+
+        show();
+        assert(!p.left.isFocused, "it does not come back by itself");
+    }
+
+    hiddenBy({ p.left.visible = false; }, { p.left.visible = true; });
+    hiddenBy({ p.host.visible = false; }, { p.host.visible = true; });
+    hiddenBy({ p.host.opacity = 0; }, { p.host.opacity = 1; });
+
+    // Faded is not hidden, and neither is deaf to the mouse: something being
+    // dragged turns that off to see what it is over.
+    p.left.focus();
+    p.left.captureMouse();
+    p.left.opacity = 0.1;
+    p.left.isHitTestVisible = false;
+    assert(p.left.isFocused && p.left.isMouseCaptured);
+}
+
+unittest
+{
+    // A window that is gone takes the mouse and the keyboard with it, and
+    // whoever had them hears so: nobody else will tell a held button.
+    string[] log;
+    auto p = makePair(&log);
+
+    p.left.focus();
+    p.left.captureMouse();
+    p.w.window.close();
+    assert(!p.left.isFocused && !p.left.isMouseCaptured);
 }

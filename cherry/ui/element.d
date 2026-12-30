@@ -150,6 +150,16 @@ class Element : Visual
 
         isEnabledKey = Property.registerReadOnly("isEnabled", getRtti!bool(), getRtti!Element(), isEnabledMeta);
 
+        // What is not on the screen has no business with the mouse or the
+        // keyboard, so whoever holds them has to be looked at again.
+        PropertyMetadata shownMeta;
+        shownMeta.onPropertyChanged ~= &visibleChanged;
+        visibleProperty.overrideMetadata(getRtti!Element(), shownMeta);
+
+        PropertyMetadata fadedMeta;
+        fadedMeta.onPropertyChanged ~= &opacityChanged;
+        opacityProperty.overrideMetadata(getRtti!Element(), fadedMeta);
+
         // Space the element keeps clear around itself, and therefore part of
         // what it costs its parent: a margin changes the answer measure gives,
         // not merely where arrange puts things.
@@ -1177,7 +1187,8 @@ class Element : Visual
     * released somewhere else: without it the release lands on whatever is
     * under the pointer and the button is never told it is no longer pressed.
     *
-    * Refused for an element that is not enabled.
+    * Refused for an element that is not enabled or not on the screen, and taken
+    * away from one that stops being either or leaves the tree.
     *
     * The request travels to the top of the tree, because holding the pointer is
     * something a surface does and an element in no surface cannot do it -- the
@@ -1220,9 +1231,10 @@ class Element : Visual
     * the top of the tree and Window answers it.  An element in no window has
     * nowhere to ask and is refused.
     *
-    * Refused for an element that is not focusable, or not enabled.  Granted, and
-    * cheap, for one that already has the keyboard: the answer is about the state
-    * asked for, not about whether anything had to change to reach it.
+    * Refused for an element that is not focusable, not enabled or not on the
+    * screen.  Granted, and cheap, for one that already has the keyboard: the
+    * answer is about the state asked for, not about whether anything had to
+    * change to reach it.
     */
     bool focus()
     {
@@ -1301,12 +1313,22 @@ class Element : Visual
 
    /**
     * Takes the pointer and the keyboard away from whoever may no longer have
-    * them, once some part of the tree has been enabled or disabled.
+    * them, once some part of the tree has been enabled or disabled, shown or
+    * hidden.
     *
     * The default does nothing: with no surface under the tree nobody in it has
     * either.  Window overrides it.
     */
     void settleInputAsRoot()
+    {
+    }
+
+   /**
+    * The same once an element has left the tree, with everything in it.  Asked
+    * on every such occasion, so the answer has to be quick when it was nobody
+    * who had anything.
+    */
+    void detachedAsRoot(Element child)
     {
     }
 
@@ -1782,6 +1804,7 @@ protected:
     do {
         child.inheritanceParentChanged(this);
         child.enabledMayHaveChanged();
+        root.detachedAsRoot(child);
         child.onDetached(this);
     }
 
@@ -1790,6 +1813,23 @@ private:
     {
         if (auto element = cast(Element) cast() obj)
             element.enabledMayHaveChanged();
+    }
+
+    static void visibleChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
+    {
+        if (auto element = cast(Element) cast() obj)
+            element.root.settleInputAsRoot();
+    }
+
+    static void opacityChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
+    {
+        // Nothing at all is the only amount that matters here: a fade goes
+        // through a hundred others on the way.
+        if ((oldValue.get!float > 0) == (newValue.get!float > 0))
+            return;
+
+        if (auto element = cast(Element) cast() obj)
+            element.root.settleInputAsRoot();
     }
 
    /*
