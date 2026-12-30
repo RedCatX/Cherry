@@ -1,0 +1,1142 @@
+module cherry.ui.style;
+
+/*
+ * Nothing of cherry.ui is imported here, and nothing may be.  A style is a
+ * description: it knows properties and values, and neither the tree nor the
+ * controls it ends up on.  styledelement.d, which everything in cherry.ui sits
+ * on, imports this module, so an import back would close a cycle.
+ */
+
+import cherry.core.containers.collection;
+import cherry.core.obj;
+import cherry.core.property;
+import cherry.core.rtti;
+import cherry.core.threading : DispatcherObject;
+import cherry.core.value;
+
+/**
+ * The properties of a control that a condition or a value was worked out from.
+ *
+ * Filled in by the working out itself, every time: whatever a control was asked
+ * for is what has to be watched.  One list serves all the controls of a style,
+ * so what one of them was asked for the others are watched for too, which costs
+ * them a second look now and then and never an answer.
+ */
+struct Reads
+{
+    /// Notes that the property has been read.
+    void add(immutable(Property) property)
+    {
+        if (!has(property.id))
+            _ids ~= property.id;
+    }
+
+private:
+    bool has(uint id) const pure nothrow @nogc
+    {
+        foreach (known; _ids)
+            if (known == id)
+                return true;
+
+        return false;
+    }
+
+    uint[] _ids;
+}
+
+/// Whether a state is on for a control.  What it reads it notes down.
+alias Condition = bool delegate(CherryObject control, ref Reads reads);
+
+/// Works a value out from a control.  What it reads it notes down.
+alias Expression = Value delegate(CherryObject control, ref Reads reads);
+
+/**
+ * A control as the conditions and values of a style see it.
+ *
+ * It has the properties of the control and nothing else, and it notes down each
+ * one that is read.  Whatever is not a property cannot be asked for, because
+ * nobody would tell the style when it changes: that is an error of the build
+ * and not a button that stays the wrong colour.
+ *
+ * What a property holds comes back as it is.  Of `b.content` the style learns
+ * when the button gets other content, not when something inside of it changes.
+ */
+struct Watched(T)
+{
+    /// Reads a property by the name of its accessor.
+    @property auto opDispatch(string name)()
+    if (isPropertyOf!(T, name))
+    {
+        _reads.add(propertyOf!(T, name));
+        return __traits(getMember, _control, name);
+    }
+
+    /// Reads any property, for those attached to the control by others.
+    Value opIndex(immutable(Property) property)
+    {
+        _reads.add(property);
+        return _control.getValue(property);
+    }
+
+private:
+    T      _control;
+    Reads* _reads;
+}
+
+/**
+ * What a style and a state have in common: a list of properties and what each
+ * of them is to be.
+ *
+ * It can be changed until the first control uses it.  From then on it is shared
+ * and stays as it is, and a change means making another one.
+ */
+abstract class SetterList : DispatcherObject
+{
+    /// The class it is for; what is derived from that class can have it as well.
+    final @property TypeInfo_Class target() pure nothrow @nogc
+    {
+        return _target;
+    }
+
+   /**
+    * Says what a property is to be.  Said again, it replaces what was said
+    * before.
+    *
+    * The value goes through the checks of an assignment right here, so a wrong
+    * one is reported by whoever wrote it and not by some button later on.
+    */
+    final void set(immutable(Property) property, Value value)
+    in {
+        assert(property !is null);
+    }
+    do {
+        verifyOpen(property);
+
+        if (!property.accepts(value))
+            throw new Exception("A value of type " ~ value.typeinfo.toString()
+                ~ " cannot be given to property '" ~ property.name ~ "' of type "
+                ~ property.type.toString() ~ ".");
+
+        value = value.convertedTo(property.type);
+
+        if (auto validate = property.onValidateValue)
+            if (!validate(value))
+                throw new Exception("The value given to property '" ~ property.name
+                    ~ "' failed validation.");
+
+        put(new Setter(property, value, null));
+    }
+
+   /**
+    * The same with a value that depends on the control.  It is worked out for
+    * each of them, and again whenever something it was worked out from changes.
+    */
+    final void set(immutable(Property) property, Expression expression)
+    in {
+        assert(property !is null);
+        assert(expression !is null);
+    }
+    do {
+        verifyOpen(property);
+        put(new Setter(property, Value.init, expression));
+    }
+
+protected:
+    this(TypeInfo_Class target)
+    in {
+        assert(target !is null);
+    }
+    do {
+        _target = target;
+    }
+
+    final void verifyOpen()
+    {
+        verifyAccess();
+
+        if (_inUse)
+            throw new Exception("A style cannot be changed once a control uses it.");
+    }
+
+private:
+    void verifyOpen(immutable(Property) property)
+    {
+        verifyOpen();
+
+        if (property.isReadOnly)
+            throw new Exception("Property '" ~ property.name
+                ~ "' is read-only and cannot be set by a style.");
+
+        // It would be asked to take itself off in the middle of being put on.
+        if (property.type.isSameUnqualifiedType(getRtti!Style()))
+            throw new Exception("A style cannot set the style of a control.");
+    }
+
+    void put(Setter setter)
+    {
+        foreach (ref known; _setters)
+        {
+            if (known.property is setter.property)
+            {
+                known = setter;
+                return;
+            }
+        }
+
+        _setters ~= setter;
+    }
+
+    TypeInfo_Class _target;
+    Setter[]       _setters;
+    bool           _inUse;
+}
+
+/**
+ * What changes about a control for as long as a condition holds: the mouse is
+ * over it, it is pressed, it is disabled.
+ *
+ * ---
+ * auto hot = button.when(b => b.isMouseOver);
+ * hot.background = lighter;
+ * hot.borderBrush = blue;
+ * ---
+ *
+ * Where several states that are on give the same property a value, the last one
+ * of them does.  So they are written from the weakest to the strongest: under
+ * the mouse, then pressed, then disabled.  Once none of them is on, the
+ * property is what the style says without them, and if it says nothing, what it
+ * would be without the style.
+ *
+ * WPF has five kinds of trigger for this, with places of their own in the order
+ * of value sources.  A state gives its values as the style it is in, and its
+ * condition is any expression.
+ */
+class State : SetterList
+{
+    this(TypeInfo_Class target, Condition condition)
+    in {
+        assert(condition !is null);
+    }
+    do {
+        super(target);
+        _condition = condition;
+    }
+
+private:
+    bool holdsFor(CherryObject control)
+    {
+        return _condition(control, _reads);
+    }
+
+    Condition _condition;
+    Reads     _reads;
+}
+
+/**
+ * What the controls of a class look like: values for their properties, and
+ * states that change them.
+ *
+ * ---
+ * auto button = new StyleFor!Button;
+ * button.background = white;
+ * button.padding = Thickness(12, 4);
+ * button.when(b => b.isPressed).background = grey;
+ *
+ * window.styles.add(button);
+ * ---
+ *
+ * What the program assigns to a control is stronger than its style, and the
+ * style is there again once the program clears it.  Nothing is written over
+ * anything; see ValueOrigin.
+ *
+ * One style serves any number of controls and knows none of them.  It does not
+ * keep them in memory, and it cannot be changed under their feet: to restyle a
+ * window is to give it another style.
+ *
+ * This class works with properties and values.  StyleFor is the same with the
+ * names and types of one class of controls, which is how a style is written in
+ * a program.
+ */
+class Style : SetterList
+{
+   /**
+    * Params:
+    *   target = the class of controls it is for
+    *   basedOn = a style to start out from, for the same class or one above it
+    *
+    * Where this style gives a property a value, everything the other one had
+    * about that property is gone, its states included: a blue button based on a
+    * grey one does not turn light grey under the mouse.  States of this style
+    * that come without such a value are added to what the other one has.
+    */
+    this(TypeInfo_Class target, Style basedOn = null)
+    {
+        super(target);
+
+        if (basedOn !is null && !basedOn.target.isBaseOf(target))
+            throw new Exception("A style for " ~ target.name
+                ~ " cannot be based on one for " ~ basedOn.target.name ~ ".");
+
+        _basedOn = basedOn;
+    }
+
+    /// ditto
+    final @property Style basedOn() pure nothrow @nogc
+    {
+        return _basedOn;
+    }
+
+    /// Adds a state, after and therefore above those that are there.
+    final void add(State state)
+    in {
+        assert(state !is null);
+    }
+    do {
+        verifyOpen();
+
+        if (!state.target.isBaseOf(target))
+            throw new Exception("A style for " ~ target.name
+                ~ " cannot have a state for " ~ state.target.name ~ ".");
+
+        _states ~= state;
+    }
+
+    /// Adds a new state with this condition and returns it to be filled in.
+    final State when(Condition condition)
+    {
+        auto state = new State(target, condition);
+        add(state);
+        return state;
+    }
+
+private:
+   /*
+    * What it all comes to, with the styles it is based on counted in.  Worked
+    * out for the first control and used for all of them.
+    */
+    Rules rules()
+    {
+        verifyAccess();
+
+        if (_rules !is null)
+            return _rules;
+
+        auto rules = new Rules(_basedOn is null ? null : _basedOn.rules);
+
+        foreach (setter; _setters)
+            rules.replace(setter);
+
+        foreach (state; _states)
+        {
+            foreach (setter; state._setters)
+                rules.add(setter, state);
+
+            state._inUse = true;
+        }
+
+        rules.finish();
+
+        _inUse = true;
+        return _rules = rules;
+    }
+
+    Style   _basedOn;
+    State[] _states;
+    Rules   _rules;
+}
+
+/**
+ * A style written with the names of a class of controls.
+ *
+ * Every property of the class can be assigned here as it is on the control, and
+ * the build checks both the name and the type.  Instead of a value it takes a
+ * function that works one out from the control:
+ *
+ * ---
+ * auto button = new StyleFor!Button;
+ * button.cornerRadius = 4;
+ * button.borderBrush = b => b.foreground;
+ * button.when(b => b.isPressed && b.isMouseOver).background = grey;
+ * ---
+ *
+ * A property of another class that is attached to this one goes through `set`.
+ */
+class StyleFor(T : CherryObject) : Style
+{
+    this(Style basedOn = null)
+    {
+        super(typeid(T), basedOn);
+    }
+
+    alias when = Style.when;
+
+    /// Adds a state and returns it to be filled in.
+    final StateFor!T when(bool delegate(Watched!T) condition)
+    {
+        auto state = new StateFor!T(condition);
+        add(state);
+        return state;
+    }
+
+    mixin NamedSetters!T;
+}
+
+/// ditto
+class StateFor(T : CherryObject) : State
+{
+    this(bool delegate(Watched!T) condition)
+    in {
+        assert(condition !is null);
+    }
+    do {
+        super(typeid(T), (CherryObject control, ref Reads reads) =>
+            condition(Watched!T(cast(T) control, &reads)));
+    }
+
+    mixin NamedSetters!T;
+}
+
+/// The assignments StyleFor and StateFor have in place of properties.
+private mixin template NamedSetters(T)
+{
+    @property void opDispatch(string name)(PropertyTypeOf!(T, name) value)
+    if (isSettableOf!(T, name))
+    {
+        set(propertyOf!(T, name), Value(value));
+    }
+
+    @property void opDispatch(string name)(PropertyTypeOf!(T, name) delegate(Watched!T) expression)
+    if (isSettableOf!(T, name))
+    {
+        set(propertyOf!(T, name), (CherryObject control, ref Reads reads) =>
+            Value(expression(Watched!T(cast(T) control, &reads))));
+    }
+}
+
+/*
+ * A property as the names in a class show it: `width` is one when there is a
+ * `widthProperty` beside it.
+ */
+private enum isPropertyOf(T, string name) =
+    __traits(compiles, { immutable(Property) p = __traits(getMember, T, name ~ "Property"); });
+
+/// ditto
+private template propertyOf(T, string name)
+{
+    @property immutable(Property) propertyOf()
+    {
+        return __traits(getMember, T, name ~ "Property");
+    }
+}
+
+/// ditto
+private alias PropertyTypeOf(T, string name) = typeof(__traits(getMember, T.init, name));
+
+/// ditto
+private enum isSettableOf(T, string name) = isPropertyOf!(T, name)
+    && __traits(compiles, (T control, PropertyTypeOf!(T, name) value) {
+        __traits(getMember, control, name) = value;
+    });
+
+/// One property and what it is to be: a value, or how to work one out.
+private final class Setter
+{
+    this(immutable(Property) property, Value value, Expression expression)
+    {
+        this.property = property;
+        this.value = value;
+        this.expression = expression;
+    }
+
+    Value valueFor(CherryObject control)
+    {
+        return expression is null ? Value(value) : expression(control, reads);
+    }
+
+    immutable(Property) property;
+    Value               value;
+    Expression          expression;
+    Reads               reads;
+}
+
+/*
+ * A style turned round: for each property everything that may give it a value,
+ * weakest first.  At most the first of them comes without a state.
+ */
+private final class Rules
+{
+    this(Rules base)
+    {
+        if (base !is null)
+            foreach (track; base.tracks)
+                tracks ~= new Track(track.property, track.choices.dup);
+    }
+
+    void replace(Setter setter)
+    {
+        trackOf(setter.property).choices = [Choice(setter)];
+    }
+
+    void add(Setter setter, State state)
+    {
+        trackOf(setter.property).choices ~= Choice(setter, state);
+    }
+
+    /// Gathers the states that are still needed, and numbers them.
+    void finish()
+    {
+        states = null;
+
+        foreach (track; tracks)
+        {
+            foreach (ref choice; track.choices)
+            {
+                watching = watching || choice.state !is null || choice.setter.expression !is null;
+
+                if (choice.state is null)
+                    continue;
+
+                choice.number = 0;
+                while (choice.number < states.length && states[choice.number] !is choice.state)
+                    ++choice.number;
+
+                if (choice.number == states.length)
+                    states ~= choice.state;
+            }
+        }
+    }
+
+    Track[] tracks;
+    State[] states;
+
+    /// Whether anything in here depends on the control.
+    bool watching;
+
+private:
+    Track trackOf(immutable(Property) property)
+    {
+        foreach (track; tracks)
+            if (track.property is property)
+                return track;
+
+        tracks ~= new Track(property, null);
+        return tracks[$ - 1];
+    }
+}
+
+/// ditto
+private final class Track
+{
+    this(immutable(Property) property, Choice[] choices)
+    {
+        this.property = property;
+        this.choices = choices;
+    }
+
+    immutable(Property) property;
+    Choice[]            choices;
+}
+
+/// ditto
+private struct Choice
+{
+    Setter setter;
+    State  state;
+
+    /// The place of the state in Rules.states.
+    size_t number;
+}
+
+/**
+ * A style at work on one control: which of its states are on, and which of its
+ * values the control has because of that.
+ *
+ * All there is per control.  It is the control that keeps it and calls it, and
+ * nothing is subscribed to anything, so a control that is dropped is gone.
+ */
+package final class Styling
+{
+   /**
+    * Params:
+    *   control = whose properties it sets
+    *   origin = on whose behalf, which nothing else on this control may use
+    */
+    this(CherryObject control, ValueOrigin origin)
+    {
+        _control = control;
+        _origin = origin;
+    }
+
+    /// The style at work, or null.
+    @property Style style() pure nothrow @nogc
+    {
+        return _style;
+    }
+
+   /**
+    * Puts another style in place of this one, or none.
+    *
+    * A property that both of them set goes from one value to the other, and is
+    * not seen without either in between.
+    */
+    void change(Style style)
+    {
+        auto rules = style is null ? null : style.rules;
+        auto on = new bool[](rules is null ? 0 : rules.states.length);
+
+        foreach (i, ref isOn; on)
+            isOn = rules.states[i].holdsFor(_control);
+
+        // Nothing has been touched up to here.
+        auto former = _rules;
+        auto held = _chosen;
+
+        _style = style;
+        _rules = rules;
+        _on = on;
+        _chosen = new int[](rules is null ? 0 : rules.tracks.length);
+        _chosen[] = nothing;
+
+        if (rules !is null)
+            settle(rules, (Setter setter) => false);
+
+        // Goes by the style there is now: a handler may have changed it again,
+        // and has then cleared away what this one had given, not what the one
+        // before it had.
+        if (former !is null)
+            foreach (i, track; former.tracks)
+                if (held[i] != nothing && !gives(track.property))
+                    _control.clearValue(track.property, _origin);
+    }
+
+   /**
+    * To be called when a property of the control has changed, before anybody
+    * else hears of it.
+    */
+    void propertyChanged(immutable(Property) property)
+    {
+        if (_rules is null || !_rules.watching)
+            return;
+
+        // States can switch each other on and off for ever: wide makes narrow,
+        // and narrow makes wide.
+        if (_depth == deepest)
+            throw new Exception("The states of the style for " ~ _style.target.name
+                ~ " keep changing each other, by way of property '" ~ property.name ~ "'.");
+
+        ++_depth;
+        scope (exit) --_depth;
+
+        auto rules = _rules;
+
+        foreach (i, state; rules.states)
+            if (state._reads.has(property.id))
+                _on[i] = state.holdsFor(_control);
+
+        settle(rules, (Setter setter) => setter.reads.has(property.id));
+    }
+
+private:
+    /// In place of a choice: no state that is on has a value for the property.
+    enum nothing = -1;
+
+    /// More changes inside of one another than any sensible style comes to.
+    enum deepest = 50;
+
+   /*
+    * Gives every property the value it has now that the states are what they
+    * are.  Only what changes is written, and what is outdated: a value may have
+    * to be worked out anew although it is the same choice as before.
+    *
+    * Setting a property may come round to here again, by a state that depends on
+    * it or a handler of the change.  The inner call then does everything there
+    * is to do, and the outer one finds it done.
+    */
+    void settle(Rules rules, scope bool delegate(Setter) outdated)
+    {
+        foreach (i, track; rules.tracks)
+        {
+            immutable choice = choiceFor(track);
+
+            if (choice == nothing)
+            {
+                if (_chosen[i] == nothing)
+                    continue;
+
+                _chosen[i] = nothing;
+                _control.clearValue(track.property, _origin);
+            }
+            else
+            {
+                auto setter = track.choices[choice].setter;
+
+                if (choice == _chosen[i] && !outdated(setter))
+                    continue;
+
+                auto value = setter.valueFor(_control);
+
+                _chosen[i] = choice;
+                _control.setValue(track.property, _origin, value);
+            }
+
+            // Somebody has changed the style on that occasion.
+            if (_rules !is rules)
+                return;
+        }
+    }
+
+    /// The strongest value there is for a property, as an index into the track.
+    int choiceFor(Track track)
+    {
+        foreach_reverse (i, ref choice; track.choices)
+            if (choice.state is null || _on[choice.number])
+                return cast(int) i;
+
+        return nothing;
+    }
+
+    /// Whether the property has a value from the style at work.
+    bool gives(immutable(Property) property)
+    {
+        if (_rules !is null)
+            foreach (i, track; _rules.tracks)
+                if (track.property is property)
+                    return _chosen[i] != nothing;
+
+        return false;
+    }
+
+    CherryObject _control;
+    ValueOrigin  _origin;
+    Style        _style;
+    Rules        _rules;
+
+    // Which states are on, and by which of its choices every property has its
+    // value.
+    bool[]       _on;
+    int[]        _chosen;
+    uint         _depth;
+}
+
+/**
+ * The styles an element has for everything inside of it, each for the controls
+ * of its class and of the classes derived from that.
+ *
+ * A control takes the one for its own class if there is one, and otherwise the
+ * nearest class above.  Of two for the same class the later one counts.
+ *
+ * They can be added and taken out at any time, and the controls follow.
+ */
+final class Styles : Collection!Style
+{
+    /// Made by the element it belongs to, which wants to hear of every change.
+    package this(void delegate() changed)
+    {
+        _changed = changed;
+    }
+
+    /// The style for a control of this class, or null.
+    Style find(TypeInfo_Class type)
+    {
+        for (auto c = type; c !is null; c = c.base)
+            foreach_reverse (style; _list)
+                if (style.target is c)
+                    return style;
+
+        return null;
+    }
+
+protected:
+    override void validateValue(Value v)
+    {
+        super.validateValue(v);
+
+        if (v.get!Style is null)
+            throw new Exception("A null style cannot be added");
+    }
+
+    override void notify(OperationKind kind, size_t index, size_t newIndex, size_t count,
+                         Value oldValue = Value.init, Value[] removedItems = null)
+    {
+        // Asked by every control that comes into the window, so kept ready.
+        if (kind != OperationKind.beforeRemove)
+        {
+            _list.length = 0;
+            foreach (ref item; _container)
+                _list ~= item.get!Style;
+        }
+
+        super.notify(kind, index, newIndex, count, oldValue, removedItems);
+
+        if (kind != OperationKind.beforeRemove)
+            _changed();
+    }
+
+private:
+    void delegate() _changed;
+    Style[]         _list;
+}
+
+version (unittest)
+{
+    import std.exception : assertThrown, collectExceptionMsg;
+
+    /// Something to style, with nothing around it.
+    private class Lamp : CherryObject
+    {
+        shared static this()
+        {
+            PropertyMetadata number;
+            number.defaultValue = Value(0);
+            PropertyMetadata flag;
+            flag.defaultValue = Value(false);
+
+            powerProperty = Property.register("power", getRtti!int(), getRtti!Lamp(), number,
+                                              (const(Value) v) => v.get!int >= 0);
+            colorProperty = Property.register("color", getRtti!int(), getRtti!Lamp(), number);
+            sizeProperty = Property.register("size", getRtti!float(), getRtti!Lamp());
+            onProperty = Property.register("on", getRtti!bool(), getRtti!Lamp(), flag);
+            hotProperty = Property.register("hot", getRtti!bool(), getRtti!Lamp(), flag);
+            brokenKey = Property.registerReadOnly("broken", getRtti!bool(), getRtti!Lamp(), flag);
+        }
+
+        static immutable(Property) powerProperty, colorProperty, sizeProperty;
+        static immutable(Property) onProperty, hotProperty;
+        static immutable(ReadOnlyPropertyKey) brokenKey;
+        static @property immutable(Property) brokenProperty() { return brokenKey.property; }
+
+        this(ValueOrigin origin = ValueOrigin.style)
+        {
+            styling = new Styling(this, origin);
+            this.onPropertyChanged ~= (CherryObject sender, immutable(Property) property,
+                                       const(Value) oldValue, const(Value) newValue) {
+                if (property is colorProperty)
+                    colors ~= newValue.get!int;
+            };
+        }
+
+        @property int power() const { return getValue(powerProperty).get!int; }
+        @property void power(int value) { setValue(powerProperty, Value(value)); }
+        @property int color() const { return getValue(colorProperty).get!int; }
+        @property void color(int value) { setValue(colorProperty, Value(value)); }
+        @property float size() const { return getValue(sizeProperty).get!float; }
+        @property void size(float value) { setValue(sizeProperty, Value(value)); }
+        @property bool on() const { return getValue(onProperty).get!bool; }
+        @property void on(bool value) { setValue(onProperty, Value(value)); }
+        @property bool hot() const { return getValue(hotProperty).get!bool; }
+        @property void hot(bool value) { setValue(hotProperty, Value(value)); }
+        @property bool broken() const { return getValue(brokenProperty).get!bool; }
+
+        int plain;
+
+        Styling styling;
+
+        /// Every colour it has changed to.
+        int[] colors;
+
+        protected override void propertyChangedInternal(immutable(Property) property,
+                                                        ref immutable(PropertyMetadata) metadata,
+                                                        const(Value) oldValue,
+                                                        const(Value) newValue)
+        {
+            super.propertyChangedInternal(property, metadata, oldValue, newValue);
+            styling.propertyChanged(property);
+        }
+    }
+
+    private final class DeskLamp : Lamp
+    {
+    }
+}
+
+unittest
+{
+    // Values, and who is stronger.  What was assigned stays, and what the style
+    // gave is there again once that is cleared.
+    auto style = new StyleFor!Lamp;
+    style.color = 1;
+    style.size = 5;
+
+    auto lamp = new Lamp;
+    lamp.color = 7;
+    lamp.styling.change(style);
+
+    assert(lamp.color == 7 && lamp.size == 5);
+    assert(lamp.valueOrigin(Lamp.sizeProperty) == ValueOrigin.style);
+
+    lamp.clearValue(Lamp.colorProperty);
+    assert(lamp.color == 1);
+
+    lamp.styling.change(null);
+    assert(lamp.color == 0 && lamp.valueOrigin(Lamp.sizeProperty) == ValueOrigin.default_);
+
+    // The same on behalf of a theme, under a style of the control.
+    auto themed = new Lamp(ValueOrigin.theme);
+    themed.styling.change(style);
+    assert(themed.valueOrigin(Lamp.colorProperty) == ValueOrigin.theme);
+}
+
+unittest
+{
+    // Of the states that are on the last one counts, for every property by
+    // itself.  With none of them on it is what the style says without them, and
+    // where it says nothing, what the lamp would have had anyway.
+    auto style = new StyleFor!Lamp;
+    style.color = 1;
+
+    auto on = style.when(b => b.on);
+    on.color = 2;
+    on.power = 60;
+    style.when(b => b.hot).color = 3;
+
+    auto lamp = new Lamp;
+    lamp.styling.change(style);
+    assert(lamp.color == 1 && lamp.power == 0);
+
+    lamp.hot = true;
+    assert(lamp.color == 3 && lamp.power == 0);
+    lamp.on = true;
+    assert(lamp.color == 3 && lamp.power == 60, "the later one, although it came on first");
+    lamp.hot = false;
+    assert(lamp.color == 2);
+    lamp.on = false;
+    assert(lamp.color == 1 && lamp.power == 0);
+    assert(lamp.valueOrigin(Lamp.powerProperty) == ValueOrigin.default_);
+
+    // From value to value, with nothing seen in between.
+    assert(lamp.colors == [1, 3, 2, 1]);
+
+    // A state that is on from the start.
+    auto lit = new Lamp;
+    lit.on = true;
+    lit.styling.change(style);
+    assert(lit.colors == [2]);
+}
+
+unittest
+{
+    // A condition is any expression, and it is watched for what it has read:
+    // `hot` is not looked at until `on` is true.
+    auto style = new StyleFor!Lamp;
+    style.when(b => b.on && !b.hot).color = 4;
+    style.when(b => b.power > 100).size = 9;
+
+    auto first = new Lamp;
+    first.styling.change(style);
+
+    first.on = true;
+    assert(first.color == 4);
+    first.hot = true;
+    assert(first.color == 0);
+    first.hot = false;
+    assert(first.color == 4);
+
+    // And so is another lamp with the same style.
+    auto second = new Lamp;
+    second.styling.change(style);
+    second.hot = true;
+    second.on = true;
+    assert(second.color == 0);
+    second.hot = false;
+    assert(second.color == 4 && first.color == 4);
+
+    second.power = 150;
+    assert(second.size == 9 && !(first.size == 9));
+}
+
+unittest
+{
+    // A value that is worked out follows what it was worked out from, in a state
+    // while the state is on and otherwise when it comes on.
+    auto style = new StyleFor!Lamp;
+    style.color = b => b.power * 2;
+    style.when(b => b.on).color = b => b.power * 3;
+
+    auto lamp = new Lamp;
+    lamp.power = 5;
+    lamp.styling.change(style);
+    assert(lamp.color == 10);
+
+    lamp.power = 6;
+    assert(lamp.color == 12);
+    lamp.on = true;
+    assert(lamp.color == 18);
+    lamp.power = 7;
+    assert(lamp.color == 21);
+    lamp.on = false;
+    assert(lamp.color == 14);
+
+    lamp.styling.change(null);
+    lamp.power = 8;
+    assert(lamp.color == 0);
+}
+
+unittest
+{
+    // Based on another one.  A property that is given a value here has nothing
+    // of the other style any more, and the rest has all of it.
+    auto base = new StyleFor!Lamp;
+    base.color = 1;
+    base.size = 10;
+    base.when(b => b.hot).color = 2;
+    base.when(b => b.hot).size = 20;
+
+    auto derived = new StyleFor!DeskLamp(base);
+    derived.color = 5;
+    derived.when(b => b.on).size = 30;
+
+    auto lamp = new DeskLamp;
+    lamp.styling.change(derived);
+    assert(lamp.color == 5 && lamp.size == 10);
+
+    lamp.hot = true;
+    assert(lamp.color == 5, "the state went with the value");
+    assert(lamp.size == 20);
+    lamp.on = true;
+    assert(lamp.size == 30, "above the states that were there");
+    lamp.on = false;
+    assert(lamp.size == 20);
+
+    // The other style is what it was.
+    auto plain = new Lamp;
+    plain.hot = true;
+    plain.styling.change(base);
+    assert(plain.color == 2 && plain.size == 20);
+}
+
+unittest
+{
+    // From one style to another a property goes straight to its new value, and
+    // what only the first one had is taken back.
+    auto first = new StyleFor!Lamp;
+    first.color = 1;
+    first.power = 40;
+    auto second = new StyleFor!Lamp;
+    second.color = 2;
+    second.when(b => b.on).power = 60;
+
+    auto lamp = new Lamp;
+    lamp.styling.change(first);
+    lamp.styling.change(second);
+    assert(lamp.colors == [1, 2] && lamp.power == 0);
+
+    lamp.on = true;
+    assert(lamp.power == 60);
+    lamp.styling.change(first);
+    assert(lamp.power == 40);
+}
+
+unittest
+{
+    // A handler may take the style off again while it is being put on, and then
+    // nothing of it is left.
+    auto style = new StyleFor!Lamp;
+    style.color = 1;
+    style.power = 40;
+    style.size = 5;
+
+    auto other = new StyleFor!Lamp;
+    other.size = 3;
+
+    auto lamp = new Lamp;
+    lamp.styling.change(other);
+    lamp.onPropertyChanged ~= (CherryObject sender, immutable(Property) property,
+                               const(Value) oldValue, const(Value) newValue) {
+        if (property is Lamp.powerProperty && newValue.get!int == 40)
+            lamp.styling.change(null);
+    };
+
+    lamp.styling.change(style);
+    assert(lamp.styling.style is null);
+
+    foreach (property; [Lamp.colorProperty, Lamp.powerProperty, Lamp.sizeProperty])
+        assert(lamp.valueOrigin(property) == ValueOrigin.default_);
+}
+
+unittest
+{
+    // States that depend on what others of them set settle by themselves, and
+    // those that never would are reported.
+    auto chain = new StyleFor!Lamp;
+    chain.when(b => b.on).power = 100;
+    chain.when(b => b.power >= 100).color = 9;
+
+    auto lamp = new Lamp;
+    lamp.styling.change(chain);
+    lamp.on = true;
+    assert(lamp.power == 100 && lamp.color == 9);
+    lamp.on = false;
+    assert(lamp.power == 0 && lamp.color == 0);
+
+    auto dizzy = new StyleFor!Lamp;
+    dizzy.color = 1;
+    dizzy.when(b => b.on && b.color == 1).color = 2;
+
+    auto spinning = new Lamp;
+    spinning.styling.change(dizzy);
+    assertThrown(spinning.on = true);
+}
+
+unittest
+{
+    // What is wrong is refused where it is written.
+    auto style = new StyleFor!Lamp;
+
+    assertThrown(style.set(Lamp.colorProperty, Value("red")));
+    assertThrown(style.set(Lamp.brokenProperty, Value(true)));
+    assertThrown(style.power = -1);
+    assertThrown(new StyleFor!Lamp(new StyleFor!DeskLamp));
+    assertThrown(style.add(new StateFor!DeskLamp(b => b.on)));
+
+    // By the build, as far as it can tell.
+    static assert(!__traits(compiles, style.colour = 1));
+    static assert(!__traits(compiles, style.color = "red"));
+    static assert(!__traits(compiles, style.broken = true));
+    static assert(!__traits(compiles, style.when(b => b.plain > 0)));
+
+    // A number is kept as the property has it.
+    style.set(Lamp.sizeProperty, Value(3));
+    // Said twice, the second time counts.
+    style.color = 1;
+    style.color = 2;
+
+    auto state = style.when(b => b.on);
+
+    auto lamp = new Lamp;
+    lamp.styling.change(style);
+    assert(lamp.size == 3 && lamp.color == 2);
+
+    // In use it stays as it is, with everything that belongs to it.
+    assertThrown(style.color = 3);
+    assertThrown(style.when(b => b.hot));
+    assertThrown(state.color = 3);
+}
+
+unittest
+{
+    // Without the names: what a loader of styles would do.
+    auto style = new Style(typeid(Lamp));
+    style.set(Lamp.colorProperty, Value(1));
+    style.set(Lamp.powerProperty, (CherryObject control, ref Reads reads) {
+        reads.add(Lamp.colorProperty);
+        return control.getValue(Lamp.colorProperty);
+    });
+
+    auto state = style.when((CherryObject control, ref Reads reads) {
+        reads.add(Lamp.onProperty);
+        return control.getValue(Lamp.onProperty).get!bool;
+    });
+    state.set(Lamp.colorProperty, Value(2));
+
+    // And a property that is not one of the class by its name.
+    auto named = new StyleFor!Lamp;
+    named.when(b => b[Lamp.onProperty].get!bool).color = 2;
+
+    foreach (s; [style, named])
+    {
+        auto lamp = new Lamp;
+        lamp.styling.change(s);
+        lamp.on = true;
+        assert(lamp.color == 2);
+    }
+}
