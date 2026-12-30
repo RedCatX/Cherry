@@ -91,6 +91,16 @@ protected:
         offerValue(checkedProperty, Value(!checked));
     }
 
+   /**
+    * Called when it has gone on or off, and raises onToggle.  What else belongs to the change
+    * goes into an override, before the call of this one if whoever listens is to find it
+    * done.
+    */
+    void toggled()
+    {
+        raiseEvent(new RoutedEventArgs(toggleEvent));
+    }
+
     override void handleKeyDown(RoutedEventArgs args)
     {
         // Held down, Enter clicks a button over and over.  This one would only flicker, and
@@ -110,6 +120,25 @@ private:
     static void checkedChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
     {
         if (auto button = cast(ToggleButton) cast() obj)
-            button.raiseEvent(new RoutedEventArgs(toggleEvent));
+            button.toggled();
     }
+}
+
+/*
+ * The defaults of those with words beside something to click on: the words begin at the
+ * left, level with it, and the whole is no wider than it has to be.
+ */
+package void keepToTheLeft(T : ToggleButton)()
+{
+    PropertyMetadata placeMeta;
+    placeMeta.defaultValue = Value(HorizontalAlignment.left);
+    T.horizontalAlignmentProperty.overrideMetadata(getRtti!T(), placeMeta);
+
+    PropertyMetadata acrossMeta;
+    acrossMeta.defaultValue = Value(HorizontalAlignment.left);
+    T.horizontalContentAlignmentProperty.overrideMetadata(getRtti!T(), acrossMeta);
+
+    PropertyMetadata downMeta;
+    downMeta.defaultValue = Value(VerticalAlignment.top);
+    T.verticalContentAlignmentProperty.overrideMetadata(getRtti!T(), downMeta);
 }

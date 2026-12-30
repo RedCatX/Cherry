@@ -62,7 +62,8 @@ enum ClickMode
  * does: Space presses on the way down and clicks on the way up, so it can be
  * taken back by pressing another key or moving the focus away before letting
  * go; Enter clicks immediately, and a held Enter clicks again on every repeat,
- * exactly as a native button and WPF's both do.
+ * exactly as a native button and WPF's both do.  One that has no use for Enter
+ * says so in takesEnter, and it goes to the default button of the window.
  */
 abstract class ButtonBase : ContentControl
 {
@@ -286,14 +287,16 @@ protected:
             return;
         }
 
+        immutable isEnter = pressed.key == Key.enter && takesEnter;
+
         // Any other key takes the press back, the way dragging off does.
-        if (_heldBy == Holder.space || pressed.key == Key.enter)
+        if (_heldBy == Holder.space || isEnter)
             letGo();
 
         // Enter acts at once, and again on every repeat while it is held.  Both
         // a native button and WPF's do this, and it is what makes holding Enter
         // on a spin button work.
-        if (pressed.key == Key.enter)
+        if (isEnter)
         {
             args.handled = true;
             click();

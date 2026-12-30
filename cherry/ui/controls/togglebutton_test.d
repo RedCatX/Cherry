@@ -23,8 +23,8 @@ import cherry.ui.testing : makeWindow, TestWindow;
 
 private:
 
-/// A window that is all one element, with toggle buttons in it.
-struct Bench
+/// A window that is all one element, with something to click on in it.
+package struct Bench
 {
     TestWindow window;
 
@@ -59,6 +59,13 @@ struct Bench
     bool enter(bool isRepeat = false)
     {
         return input.onKeyDown(Key.enter, ModifierKeys.none, isRepeat);
+    }
+
+    /// Space, from the press to the release.
+    void space()
+    {
+        input.onKeyDown(Key.space, ModifierKeys.none, false);
+        input.onKeyUp(Key.space, ModifierKeys.none);
     }
 
     int _x, _y;
