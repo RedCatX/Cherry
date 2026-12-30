@@ -433,6 +433,10 @@ private:
         _layoutFormat = wanted;
         _layoutConstraint = constraint;
 
+        // Another text can take exactly the same room, and then arranging sees no
+        // reason to draw it.
+        invalidateVisual();
+
         return _layout;
     }
 
@@ -742,6 +746,13 @@ unittest
             assert(surface.repaints[0] == Rect(0, 0, 5 * 7, 16),
                    "the label's own bounds, in the surface's space");
             assert(fake.created == builtSoFar, "and nothing was laid out again");
+
+            // Another text is another picture, even where it takes the same room.
+            surface.repaints = null;
+            label.text = "jelly";
+            surface.updateLayout();
+
+            assert(surface.repaints == [Rect(0, 0, 5 * 7, 16)]);
         });
     });
 }
