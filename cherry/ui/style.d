@@ -453,14 +453,38 @@ package mixin template NamedSetters(T, Control)
     @property void opDispatch(string name)(PropertyTypeOf!(T, name) value)
     if (isSettableOf!(T, name))
     {
-        set(propertyOf!(T, name), Value(value));
+        set(propertyOf!(T, name), valueOf(value));
     }
 
     @property void opDispatch(string name)(PropertyTypeOf!(T, name) delegate(Watched!Control) expression)
     if (isSettableOf!(T, name))
     {
+        set(propertyOf!(T, name), (ref Subject subject) => valueOf(expression(Watched!Control(subject))));
+    }
+
+    /// ditto, for a property that takes anything at all
+    @property void opDispatch(string name, V)(V value)
+    if (isSettableOf!(T, name) && is(PropertyTypeOf!(T, name) == Value) && !is(V == Value)
+        && !is(V == delegate))
+    {
+        set(propertyOf!(T, name), Value(value));
+    }
+
+    /// ditto
+    @property void opDispatch(string name, V)(V delegate(Watched!Control) expression)
+    if (isSettableOf!(T, name) && is(PropertyTypeOf!(T, name) == Value) && !is(V == Value))
+    {
         set(propertyOf!(T, name), (ref Subject subject) => Value(expression(Watched!Control(subject))));
     }
+}
+
+/// A value of any type as a Value, which it may be already.
+package Value valueOf(T)(T value)
+{
+    static if (is(T == Value))
+        return value;
+    else
+        return Value(value);
 }
 
 /*

@@ -180,7 +180,8 @@ unittest
     auto w = makeWindow();
     auto panel = new StackPanel;
     auto button = new Button;
-    auto label = cast(TextBlock) button.content;
+    button.content = "Yes";
+    auto label = cast(TextBlock) button.visualChild(0);
     auto caption = new TextBlock;
 
     panel.children.add(button);
@@ -216,10 +217,10 @@ unittest
     auto w = makeWindow();
     auto panel = new StackPanel;
     auto button = new Button;
-    auto label = cast(TextBlock) button.content;
+    button.content = "Yes";
+    auto label = cast(TextBlock) button.visualChild(0);
     auto own = new TextBlock;
 
-    button.text = "Yes";
     own.text = "own";
     own.fontSize = 10;
     own.foreground = new SolidColorBrush(Color.black);
@@ -262,7 +263,7 @@ version (unittest)
                      StackPanel => panel {
                          TextBlock.fontSize: 18,
                          TextBlock => near { text: "One" }
-                         Button => button { fontSize: 22, text: "Two" }
+                         Button => button { fontSize: 22, content: "Two" }
                      }
                  }`,
                 "t.juice", __LINE__));
@@ -276,7 +277,7 @@ unittest
 
     assert(page.fontSize == 14);
     assert(page.near.fontSize == 18);
-    assert((cast(TextBlock) page.button.content).fontSize == 22);
+    assert((cast(TextBlock) page.button.visualChild(0)).fontSize == 22);
 
     page.panel.clearValue(TextBlock.fontSizeProperty);
     assert(page.near.fontSize == 14);
@@ -297,8 +298,8 @@ version (unittest)
                 `Form {
                      StackPanel => group {
                          enabled: false,
-                         Button => first { text: "One" }
-                         Button => second { text: "Two", enabled: @first.enabled }
+                         Button => first { content: "One" }
+                         Button => second { content: "Two", enabled: @first.enabled }
                      }
                  }`,
                 "t.juice", __LINE__));

@@ -19,6 +19,7 @@ public import cherry.ui.controls.border;
 public import cherry.ui.controls.button;
 public import cherry.ui.controls.buttonbase;
 public import cherry.ui.controls.content;
+public import cherry.ui.controls.contentpresenter;
 public import cherry.ui.controls.control;
 public import cherry.ui.controls.grid;
 public import cherry.ui.controls.panel;

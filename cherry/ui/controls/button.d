@@ -10,7 +10,6 @@ import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Thickness;
 import cherry.ui.controls.buttonbase;
-import cherry.ui.controls.textblock;
 import cherry.ui.element;
 import cherry.ui.event;
 import cherry.ui.input;
@@ -19,31 +18,16 @@ import cherry.ui.input;
  * The button of a form: a thing with words on it that is pressed to get
  * something done.
  *
- * How it is pressed is ButtonBase's.  What is here is the label and the part a
- * button plays in its window, where one of them answers to Enter and one to
- * Escape.
+ * How it is pressed is ButtonBase's.  What is here is the part a button plays in
+ * its window, where one of them answers to Enter and one to Escape.
  *
- * **The label is its content**, until it is given another.  Button builds a
- * TextBlock in its constructor and pushes Text into it; Control already measures
- * and arranges what is inside the padding, so nothing here overrides either.
- * Assigning `content` puts something else on the button -- a picture, a panel
- * with both -- and takes the label off; `text` keeps what it says, but nothing
- * shows it any more.  Turning a text into a label only when there is one to show
- * is what a ContentPresenter will do.
+ * **The words are its content**, `button.content = "Close"`, and so is whatever
+ * else is to be seen on it: a picture, or a panel with both.
  */
 class Button : ButtonBase
 {
     shared static this()
     {
-        // The text goes into the label, so the label's own measure is what
-        // invalidates layout -- nothing to declare here beyond the push.
-        PropertyMetadata textMeta;
-        textMeta.defaultValue = Value("");
-        textMeta.onPropertyChanged ~= &textChanged;
-
-        textProperty = Property.register("text",
-            getRtti!string(), getRtti!Button(), textMeta);
-
         // Neither changes how the button looks or how big it is.  A theme that
         // wants to mark the one Enter will press looks at isDefaulted, which
         // the window keeps, and the window has to hear of a change.
@@ -56,7 +40,7 @@ class Button : ButtonBase
         isCancelProperty = Property.register("isCancel",
             getRtti!bool(), getRtti!Button(), actionMeta);
 
-        // The room around the label.  A default and not an assignment in the
+        // The room around the content.  A default and not an assignment in the
         // constructor: an assigned value is the program's, and no style could
         // change it.
         PropertyMetadata paddingMeta;
@@ -65,7 +49,6 @@ class Button : ButtonBase
         paddingProperty.overrideMetadata(getRtti!Button(), paddingMeta);
     }
 
-    static immutable(Property) textProperty;
     static immutable(Property) isDefaultProperty;
     static immutable(Property) isCancelProperty;
 
@@ -120,24 +103,6 @@ class Button : ButtonBase
         return isCancel && clickMode != ClickMode.hover;
     }
 
-    /// The words on it, for as long as its content is the label they go into.
-    @property string text() const
-    {
-        return getValue(textProperty).get!string;
-    }
-
-    /// ditto
-    @property void text(string value)
-    {
-        setValue(textProperty, Value(value));
-    }
-
-    this()
-    {
-        _label = new TextBlock;
-        content = _label;
-    }
-
 protected:
     override void handleKeyDown(RoutedEventArgs args)
     {
@@ -163,22 +128,6 @@ private:
         if (auto button = cast(Button) cast() obj)
             button.root.settleInputAsRoot(button);
     }
-
-   /*
-    * Pushes the text into the label, the way Window pushes its title to the
-    * platform: the property is the thing that can be bound and styled, the
-    * label is where it ends up.
-    */
-    static void textChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
-    {
-        auto button = cast(Button) cast() obj;
-        if (button is null || button._label is null)
-            return;
-
-        button._label.text = newValue.get!string;
-    }
-
-    TextBlock _label;
 }
 
 version (unittest)
@@ -186,6 +135,7 @@ version (unittest)
     import cherry.platform.render : Rect, Size;
     import cherry.platform.window : PlatformWindow, PlatformWindowHost;
     import cherry.ui.controls.content : ContentControl;
+    import cherry.ui.controls.textblock : TextBlock;
     import cherry.ui.testing : makeWindow, TestWindow;
 
    /*
@@ -209,7 +159,7 @@ version (unittest)
         auto w = makeWindow();
 
         auto button = new Button;
-        button.text = "Press";
+        button.content = "Press";
         button.width = 100;
         button.height = 40;
         button.horizontalAlignment = HorizontalAlignment.left;
@@ -228,14 +178,15 @@ version (unittest)
 
 unittest
 {
-    // The text goes into the label, and the label is what the layout measures.
+    // Words are shown by a text that nobody has to add.
     auto b = bench();
 
-    auto label = cast(TextBlock) b.button.content;
-    assert(label !is null && label.text == "Press", "the label the caller did not add");
+    auto label = cast(TextBlock) b.button.visualChild(0);
+    assert(label !is null && label.text == "Press");
+    assert(b.button.childCount == 0, "it is a part of the button and not in it");
 
-    b.button.text = "Other";
-    assert(label.text == "Other", "the property pushes, the label holds");
+    b.button.content = "Other";
+    assert(label.text == "Other" && b.button.visualChild(0) is label);
 }
 
 unittest
@@ -252,9 +203,6 @@ unittest
 
     assert(b.button.childCount == 1 && picture.parent is b.button);
     assert(picture.arrangedRect == Rect(35, 10, 30, 20), "in the middle, where the label was");
-
-    b.button.text = "Unseen";
-    assert(b.button.text == "Unseen" && b.button.content is picture);
 
     int clicks;
     b.button.onClick ~= (Element sender, RoutedEventArgs args) { ++clicks; };
@@ -922,6 +870,7 @@ unittest
     auto w = makeWindow();
     auto host = new TestContainer;
     auto button = new Button;
+    button.content = "Press";
     host.children.add(button);
     w.window.styles.add(style);
     w.window.content = host;
@@ -940,7 +889,7 @@ unittest
     assert(button.background is plain);
 
     // The text in it follows, by inheritance.
-    auto label = cast(TextBlock) button.content;
+    auto label = cast(TextBlock) button.visualChild(0);
     auto usual = label.foreground;
     host.enabled = false;
     assert(label.foreground is off);

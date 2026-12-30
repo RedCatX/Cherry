@@ -120,16 +120,16 @@ class Viewport : ContentControl
 protected:
     override Size measureOverride(Size availableSize)
     {
-        if (content !is null)
-            content.measure(availableSize);
+        foreach (child; visualChildren)
+            child.measure(availableSize);
 
         return Size(0, 0);
     }
 
     override Size arrangeOverride(Size finalSize)
     {
-        if (content !is null)
-            content.arrange(Rect(0, 0, finalSize.width, finalSize.height));
+        foreach (child; visualChildren)
+            child.arrange(Rect(0, 0, finalSize.width, finalSize.height));
 
         return finalSize;
     }
@@ -294,7 +294,7 @@ void main()
     // height it needs.  Across the column it stretches, because that is what
     // an alignment nobody set means.
     auto button = new Button;
-    button.text = "Compare";
+    button.content = "Compare";
     button.margin = Thickness(0, 10, 0, 0);
 
     // Enter presses it from anywhere in the window -- unless whatever has the
@@ -315,7 +315,7 @@ void main()
     };
 
     auto close = new Button;
-    close.text = "Close";
+    close.content = "Close";
     close.margin = Thickness(0, 6, 0, 0);
     close.isCancel = true;
     stripes.children.add(close);
@@ -351,7 +351,7 @@ void main()
     // it is drawn on top and the mouse finds it first -- which is what sibling
     // order means before anybody sets a zIndex.
     auto toggle = new Button;
-    toggle.text = "Hide the stripes";
+    toggle.content = "Hide the stripes";
     toggle.horizontalAlignment = HorizontalAlignment.right;
     toggle.verticalAlignment = VerticalAlignment.top;
     toggle.margin = Thickness(0, 0, 8, 0);
@@ -366,7 +366,7 @@ void main()
     // anything.
     toggle.onClick ~= (Element sender, RoutedEventArgs args) {
         stripes.visible = !stripes.visible;
-        toggle.text = stripes.visible ? "Hide the stripes" : "Bring them back";
+        toggle.content = stripes.visible ? "Hide the stripes" : "Bring them back";
     };
 
     // Along the bottom and across both columns, in the row that is as tall as

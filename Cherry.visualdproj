@@ -815,6 +815,7 @@
      <File path="cherry\ui\controls\button.d" />
      <File path="cherry\ui\controls\buttonbase.d" />
      <File path="cherry\ui\controls\content.d" />
+     <File path="cherry\ui\controls\contentpresenter.d" />
      <File path="cherry\ui\controls\content_test.d" />
      <File path="cherry\ui\controls\control.d" />
      <File path="cherry\ui\controls\control_test.d" />

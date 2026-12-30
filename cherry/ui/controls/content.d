@@ -12,82 +12,189 @@ module cherry.ui.controls.content;
  */
 
 import cherry.core.juice.convert : juiceContent;
+import cherry.core.obj : ValueOrigin;
+import cherry.core.property;
+import cherry.core.rtti;
+import cherry.core.value;
+import cherry.ui.controls.contentpresenter;
 import cherry.ui.controls.control;
 import cherry.ui.element;
 
 /**
- * A control that holds a single element: a window, a button, and whatever else
- * is a frame around something the caller puts into it.
+ * A control that holds a single thing: a window, a button, and whatever else is
+ * a frame around something the caller puts into it.
  *
- * **One element, and that is the point.** Several children need somebody to say
+ * **One thing, and that is the point.** Several children need somebody to say
  * how they share the room, and saying it is what a Panel is for; a control with
  * content gives all of its room, less the border and the padding, to the one
  * thing in it.  To show several, make the content a panel.
  *
- * In markup it is the default property, so the element is written right into
- * the control -- as `content: StackPanel { ... }` it means the same:
+ * **It can be anything at all.** An element is shown as it is, and becomes the
+ * child of the control.  For everything else there is a text that says what it
+ * is, which for a string is the string.
+ *
+ * In markup it is the default property, so an element is written right into the
+ * control -- as `content: StackPanel { ... }` it means the same:
  * ---
  * Window {
  *     StackPanel {
- *         Button { text: "Yes" }
- *         Button { text: "No" }
+ *         Button { content: "Yes" }
+ *         Button { content: "No" }
  *     }
  * }
  * ---
  *
- * **The content is an Element, not any object at all**, which is where this
- * stops short of WPF.  Showing a string or a piece of data takes a template to
- * turn it into elements, and there are none yet.
+ * Where the content is shown is up to the template: in its ContentPresenter, and
+ * nowhere if it has none.  Without a template the control does it.
  */
 @juiceContent("content")
 class ContentControl : Control
 {
-   /**
-    * The element inside, or null for none.
-    *
-    * Assigning one replaces the one that was there, which is then free to go
-    * somewhere else; assigning null leaves the control empty.  `detach()` on the
-    * content does the same as that.
-    *
-    * Final, so that everything a control does about its content is said in one
-    * place and a derived class does not end up with a second one beside it.
-    *
-    * Throws: ElementParentException when the element already has a parent, or
-    * when it is this control or one it is inside of.  What was in the control
-    * then stays where it is.
-    */
-    final @property inout(Element) content() inout pure nothrow @safe @nogc
+    shared static this()
     {
-        return _content.element;
+        contentProperty = Property.register("content", getRtti!Value(),
+            getRtti!ContentControl(), contentMetadata(&fittingContent, &contentChanged));
+    }
+
+    static immutable(Property) contentProperty;
+
+   /**
+    * What is in the control, or an empty Value for nothing.
+    *
+    * An element that is assigned replaces the one that was there, which is then
+    * free to go somewhere else; null leaves the control empty.  `detach()` on an
+    * element in it does the same as that.
+    *
+    * Throws: ElementParentException when it is an element that already has a
+    * parent, or when it is this control or one it is inside of.  What was in the
+    * control then stays where it is.
+    */
+    final @property Value content() const
+    {
+        return getValue(contentProperty);
     }
 
     /// ditto
-    final @property void content(Element value)
+    final @property void content(T)(T value)
     {
-        replaceChild(_content, value);
+        setValue(contentProperty, contentOf(value));
     }
 
-    /// The content as the tree sees it; see Element.logicalChildren.
+    /// The content as the tree sees it, if it is an element; see
+    /// Element.logicalChildren.
     override @property ChildrenView logicalChildren()
     {
-        return _content.view;
+        return _content.has(Link.logical) ? _content.view : ChildrenView.init;
     }
 
     /// ditto
     override @property size_t childCount() const pure nothrow @nogc
     {
-        return _content.count;
+        return _content.has(Link.logical) ? 1 : 0;
+    }
+
+    /// The part at the top of the template, or without one the content or the text
+    /// that stands for it.
+    override @property ChildrenView visualChildren()
+    {
+        if (isTemplated)
+            return super.visualChildren;
+
+        return _content.has(Link.visual) ? _content.view : ChildrenView.init;
     }
 
 protected:
     override void detachChild(Element child)
     {
-        assert(child is content);
         content = null;
     }
 
+    override void onTemplateRemoved()
+    {
+        super.onTemplateRemoved();
+
+        // The content comes out before the parts around it go, and so stays in
+        // the window all the while, with the keyboard if it has it.
+        auto former = _presenter;
+        _presenter = null;
+
+        if (former !is null)
+            former.clearValue(ContentPresenter.contentProperty, ValueOrigin.template_);
+
+        keepContent(false);
+    }
+
+    override void onTemplateApplied()
+    {
+        super.onTemplateApplied();
+
+        // One that the template has given something else to show is for that.
+        _presenter = findPart((ContentPresenter p) =>
+            p.valueOrigin(ContentPresenter.contentProperty) == ValueOrigin.default_);
+
+        settleContent();
+    }
+
 private:
-    OnlyChild _content;
+    static Value fittingContent(Object obj, Value value)
+    {
+        value = checkedContent(value);
+
+        auto control = cast(ContentControl) obj;
+        auto element = elementIn(value);
+
+        if (element !is null && element !is control._content.element)
+            control.verifyAdoptable(element);
+
+        return value;
+    }
+
+    static void contentChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
+    {
+        if (auto control = cast(ContentControl) cast() obj)
+            control.settleContent();
+    }
+
+   /*
+    * Brings everybody in line with the content there is now.  It does not go by
+    * what has just changed: whoever hears of a child that comes or goes may have
+    * changed it again.
+    */
+    void settleContent()
+    {
+        // An element that is leaving is taken out of the presenter first.  It is
+        // shown there because it is in here.
+        if (_presenter !is null && _content.count && _content.element !is elementIn(content))
+            present(Value.init);
+
+        // A template that is still to be built will have somewhere to show it.
+        keepContent(!isTemplated && template_ is null);
+
+        if (_presenter !is null)
+            present(content);
+    }
+
+    /// Has the content for a child, if it is an element, and shows it as well or
+    /// leaves that to others.
+    void keepContent(bool shown)
+    {
+        auto value = content;
+
+        if (auto element = elementIn(value))
+            replaceChild(_content, element, shown ? Link.both : Link.logical);
+        else
+            replaceChild(_content, shown ? labelFor(value, _content.element, this) : null, Link.visual);
+    }
+
+    void present(Value value)
+    {
+        _presenter.setValue(ContentPresenter.contentProperty, ValueOrigin.template_, value);
+    }
+
+    // The element that is the content, or the text that stands for it.  With a
+    // template it is there only if it is an element, and somebody else shows it.
+    OnlyChild        _content;
+    ContentPresenter _presenter;
 }
 
 version (unittest)
@@ -142,11 +249,11 @@ unittest
     auto a = new Element;
     auto b = new Element;
 
-    assert(control.content is null);
+    assert(control.content.empty);
     assert(control.childCount == 0 && control.logicalChildren.empty);
 
     control.content = a;
-    assert(control.content is a);
+    assert(control.content == a);
     assert(a.parent is control && a.logicalParent is control && a.visualParent is control);
     assert(control.childCount == 1 && control.childAt(0) is a);
     assert(control.visualChildCount == 1 && control.visualChild(0) is a);
@@ -155,18 +262,18 @@ unittest
     // One at a time: the second takes the place of the first.
     auto before = control.logicalChildren;
     control.content = b;
-    assert(control.content is b && b.parent is control);
+    assert(control.content == b && b.parent is control);
     assert(a.parent is null, "and the first is free to go elsewhere");
     assert(control.childCount == 1);
     assert(before.length == 1 && before[0] is a, "a view already taken does not change");
 
     b.detach();
-    assert(control.content is null && b.parent is null);
+    assert(control.content.empty && b.parent is null);
     assert(control.childCount == 0 && control.logicalChildren.empty);
 
     control.content = a;
     control.content = null;
-    assert(control.content is null && a.parent is null);
+    assert(control.content.empty && a.parent is null);
 }
 
 unittest
@@ -184,7 +291,7 @@ unittest
     assertThrown!ElementParentException(inner.content = outer);
     assertThrown!ElementParentException(outer.content = leaf);
 
-    assert(outer.content is inner && inner.content is leaf);
+    assert(outer.content == inner && inner.content == leaf);
     assert(leaf.parent is inner && inner.parent is outer && outer.parent is null);
 
     // Nor does another kind of container on the way hide the cycle.
@@ -194,7 +301,7 @@ unittest
     between.children.add(lowest);
     assertThrown!ElementParentException(lowest.content = outer);
     assertThrown!ElementParentException(between.children.add(outer));
-    assert(lowest.content is null);
+    assert(lowest.content.empty);
 }
 
 unittest
@@ -241,7 +348,7 @@ unittest
     auto shy = new Shy;
 
     control.content = shy;
-    assert(control.content is null && shy.parent is null);
+    assert(control.content.empty && shy.parent is null);
 
     auto stubborn = new Stubborn;
     auto rival = new Told;
@@ -249,7 +356,7 @@ unittest
     control.content = stubborn;
     control.content = rival;
 
-    assert(control.content is stubborn && stubborn.parent is control);
+    assert(control.content == stubborn && stubborn.parent is control);
     assert(rival.parent is null);
     assert(rival.log == ["out"], "in and out again before anybody could say so");
 }
@@ -371,5 +478,5 @@ unittest
     box.onSizeChanged ~= (Element sender, RoutedEventArgs args) { control.content = null; };
 
     layOut(control, Size(100, 100));
-    assert(control.content is null && box.parent is null);
+    assert(control.content.empty && box.parent is null);
 }

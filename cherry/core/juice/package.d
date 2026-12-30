@@ -49,8 +49,8 @@ module cherry.core.juice;
  *     title: "Sure?",
  *     StackPanel {
  *         spacing: 5,
- *         Button { text: "Yes" }
- *         Button { text: "No" }
+ *         Button { content: "Yes" }
+ *         Button { content: "No" }
  *     }
  * }
  * ---
