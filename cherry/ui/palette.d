@@ -57,7 +57,11 @@ final class Palette : DispatcherObject
         // A button, and what it is like under the mouse, pressed and disabled.
         "buttonBackground", "buttonBackgroundHot", "buttonBackgroundPressed", "buttonBackgroundDisabled",
         "buttonBorder",     "buttonBorderHot",     "buttonBorderPressed",     "buttonBorderDisabled",
-        "buttonText",       "buttonTextHot",       "buttonTextPressed",       "buttonTextDisabled"
+        "buttonText",       "buttonTextHot",       "buttonTextPressed",       "buttonTextDisabled",
+
+        // A scroll bar, and what it is like under the mouse, the thumb in it and the
+        // arrows at its ends.
+        "scrollBarBackground", "scrollBarBackgroundHot", "scrollBarThumb", "scrollBarArrow"
     ];
 
     static foreach (i, name; names)

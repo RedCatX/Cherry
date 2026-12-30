@@ -4,16 +4,24 @@ module cherry.ui.themes.fluent_test;
 
 version (unittest):
 
+import cherry.core.threading : Dispatcher;
+import cherry.core.threading.testing : withDispatcher;
 import cherry.platform : SystemColors;
+import cherry.platform.eventloop : ManualEventLoop;
 import cherry.platform.render : Color, GradientPaint, Point, Rect, SolidPaint, Thickness;
 import cherry.ui.controls.border : Border;
 import cherry.ui.controls.button : Button;
+import cherry.ui.controls.polygon : Polygon;
 import cherry.ui.controls.repeatbutton : RepeatButton;
+import cherry.ui.controls.scrollbar : ScrollBar;
+import cherry.ui.controls.stackpanel : Orientation;
+import cherry.ui.controls.thumb : Thumb;
+import cherry.ui.controls.track : Track;
 import cherry.ui.element;
 import cherry.ui.input : Key, ModifierKeys, MouseButton;
 import cherry.ui.media.brush : Brush;
 import cherry.ui.palette : Palette;
-import cherry.ui.testing : makeWindow;
+import cherry.ui.testing : makeWindow, TestWindow;
 import cherry.ui.theme;
 import cherry.ui.themes.fluent;
 
@@ -120,4 +128,168 @@ unittest
     w.window.content = repeat;
     w.window.updateLayout();
     assert(repeat.background is palette.buttonBackground && repeat.part!Border("ring") !is null);
+}
+
+/// Runs it with a window of 200 by 100 in the Fluent theme, light and then dark.
+private void inFluent(void delegate(TestWindow) what)
+{
+    Theme.useSystem(SystemColors.init);
+    Theme.current = new FluentTheme;
+    scope (exit)
+    {
+        Theme.current = null;
+        Theme.mode = ThemeMode.system;
+        Theme.systemMayHaveChanged();
+    }
+
+    foreach (mode; [ThemeMode.light, ThemeMode.dark])
+    {
+        Theme.mode = mode;
+
+        withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+            auto w = makeWindow();
+            w.window.width = 200;
+            w.window.height = 100;
+            assert(w.window.palette.isDark == (mode == ThemeMode.dark));
+            what(w);
+        });
+    }
+}
+
+private void click(TestWindow w, int x, int y)
+{
+    w.platform.host.onMouseMove(x, y);
+    w.platform.host.onMouseDown(MouseButton.left, x, y);
+    w.platform.host.onMouseUp(MouseButton.left, x, y);
+    w.window.updateLayout();
+}
+
+unittest
+{
+    // A scroll bar is a line until the mouse is there, and takes the same room before
+    // and after.
+    static void check(TestWindow w, Orientation orientation)
+    {
+        immutable down = orientation == Orientation.vertical;
+        auto host = w.platform.host;
+        auto palette = w.window.palette;
+
+        // The same places for both, the first number being the one along the bar.
+        Rect rect(float along, float across, float length, float width)
+        {
+            return down ? Rect(across, along, width, length) : Rect(along, across, length, width);
+        }
+
+        void move(int along, int across)
+        {
+            host.onMouseMove(down ? across : along, down ? along : across);
+            w.window.updateLayout();
+        }
+
+        void press(int along) { click(w, down ? 6 : along, down ? along : 6); }
+
+        auto bar = new ScrollBar;
+        bar.orientation = orientation;
+        bar.horizontalAlignment = HorizontalAlignment.left;
+        bar.verticalAlignment = VerticalAlignment.top;
+        if (down)
+            bar.height = 100;
+        else
+            bar.width = 100;
+        bar.maximum = 100;
+        bar.viewport = 100;
+        w.window.content = bar;
+        w.window.updateLayout();
+
+        auto track = bar.part!Track("track");
+        auto thumb = track.thumb;
+        auto line = cast(Border) (cast(Border) thumb.visualChildren[0]).child;
+        auto back = bar.part!RepeatButton("back");
+        auto forward = bar.part!RepeatButton("forward");
+        auto backArrow = bar.part!Polygon("backArrow");
+        auto forwardArrow = bar.part!Polygon("forwardArrow");
+
+        void isLine()
+        {
+            assert(bar.background is palette.scrollBarBackground);
+            assert(backArrow.fill is null && forwardArrow.fill is null);
+            assert(line.arrangedRect == rect(0, 4, 36, 4));
+        }
+
+        void isWide()
+        {
+            assert(bar.background is palette.scrollBarBackgroundHot);
+            assert(backArrow.fill is palette.scrollBarArrow && forwardArrow.fill is palette.scrollBarArrow);
+            assert(line.arrangedRect == rect(0, 2, 36, 8));
+        }
+
+        assert(bar.arrangedRect == rect(0, 0, 100, 12));
+        assert(track.arrangedRect == rect(14, 0, 72, 12));
+        assert(thumb.arrangedRect == rect(0, 0, 36, 12));
+        assert(line.background is palette.scrollBarThumb);
+        isLine();
+
+        move(50, 1);
+        isWide();
+        assert(bar.arrangedRect == rect(0, 0, 100, 12));
+        assert(back.arrangedRect == rect(0, 0, 14, 12));
+        assert(forward.arrangedRect == rect(86, 0, 14, 12));
+
+        // They point away from each other, and are as large as those of Windows.
+        foreach (arrow; [backArrow, forwardArrow])
+            assert(arrow.visualParent.arrangedRect == rect(4, 2, 6, 8));
+
+        bool isWideAt(Polygon arrow, float along)
+        {
+            return arrow.containsPoint(down ? Point(1, along) : Point(along, 1));
+        }
+
+        assert(!isWideAt(backArrow, 1) && isWideAt(backArrow, 5));
+        assert(isWideAt(forwardArrow, 1) && !isWideAt(forwardArrow, 5));
+
+        // The arrows are there for a press that comes before any move, too.
+        host.onMouseLeave();
+        w.window.updateLayout();
+        isLine();
+        host.onMouseDown(MouseButton.left, down ? 6 : 95, down ? 95 : 6);
+        host.onMouseUp(MouseButton.left, down ? 6 : 95, down ? 95 : 6);
+        assert(bar.value == 16);
+        bar.value = 0;
+
+        // Everything in it can be hit, and nothing takes the keyboard.
+        press(95);
+        assert(bar.value == 16);
+        press(5);
+        assert(bar.value == 0);
+        press(80);
+        assert(bar.value == 100 && thumb.arrangedRect == rect(36, 0, 36, 12));
+        press(16);
+        assert(bar.value == 0);
+        assert(!back.isFocused && !forward.isFocused && !bar.isFocused);
+
+        // Taken hold of, it stays as it is wherever the mouse goes.
+        // The thumb is as wide as the scroll bar for that, whatever it looks like.
+        host.onMouseDown(MouseButton.left, down ? 1 : 20, down ? 20 : 1);
+        move(38, 90);
+        assert(!bar.isMouseOver && bar.isDragging && bar.value == 50);
+        isWide();
+        host.onMouseUp(MouseButton.left, down ? 90 : 38, down ? 38 : 90);
+        w.window.updateLayout();
+        isLine();
+
+        // Not too short to be taken hold of, and not there if there is no use for it.
+        bar.maximum = 1_000_000;
+        w.window.updateLayout();
+        assert(down ? thumb.actualHeight == 30 : thumb.actualWidth == 30);
+        bar.maximum = 0;
+        w.window.updateLayout();
+        assert(!thumb.visible);
+        bar.maximum = 100;
+        assert(thumb.visible);
+    }
+
+    inFluent((TestWindow w) {
+        check(w, Orientation.vertical);
+        check(w, Orientation.horizontal);
+    });
 }

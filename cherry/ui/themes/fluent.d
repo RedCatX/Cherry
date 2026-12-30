@@ -35,6 +35,13 @@ import cherry.ui.controls.border : Border;
 import cherry.ui.controls.buttonbase : ButtonBase;
 import cherry.ui.controls.contentpresenter : ContentPresenter;
 import cherry.ui.controls.grid : Grid;
+import cherry.ui.controls.polygon : Polygon;
+import cherry.ui.controls.repeatbutton : RepeatButton;
+import cherry.ui.controls.scrollbar : ScrollBar;
+import cherry.ui.controls.stackpanel : Orientation;
+import cherry.ui.controls.thumb : Thumb;
+import cherry.ui.controls.track : Track;
+import cherry.ui.element : Element;
 import cherry.ui.media.brush : LinearGradientBrush;
 import cherry.ui.palette : Palette;
 import cherry.ui.style : Style;
@@ -85,7 +92,12 @@ class FluentTheme : Theme
                 buttonText: "#e4000000",
                 buttonTextHot: "#e4000000",
                 buttonTextPressed: "#9e000000",
-                buttonTextDisabled: "#5c000000"
+                buttonTextDisabled: "#5c000000",
+
+                scrollBarBackground: "#00ffffff",
+                scrollBarBackgroundHot: "#f9f9f9",
+                scrollBarThumb: "#72000000",
+                scrollBarArrow: "#72000000"
             },
 
             dark: Palette {
@@ -113,7 +125,12 @@ class FluentTheme : Theme
                 buttonText: "#ffffff",
                 buttonTextHot: "#ffffff",
                 buttonTextPressed: "#c5ffffff",
-                buttonTextDisabled: "#5dffffff"
+                buttonTextDisabled: "#5dffffff",
+
+                scrollBarBackground: "#00ffffff",
+                scrollBarBackgroundHot: "#2c2c2c",
+                scrollBarThumb: "#8bffffff",
+                scrollBarArrow: "#8bffffff"
             },
 
             Style {
@@ -183,6 +200,130 @@ class FluentTheme : Theme
                     background: @palette.buttonBackgroundDisabled,
                     borderBrush: @palette.buttonBorderDisabled,
                     foreground: @palette.buttonTextDisabled
+                }
+            }
+
+            // A line at rest, and a scroll bar with everything that belongs to it once the
+            // mouse is there.  It takes the same room all the while: nothing moves, nobody
+            // has to aim at a line, and the arrows work where they are not seen yet.
+            Style {
+                target: ScrollBar,
+
+                background: @palette.scrollBarBackground,
+                cornerRadius: 6,
+
+                template: Template {
+                    Grid {
+                        minWidth: 12,
+                        minHeight: 12,
+
+                        Border {
+                            background: @background,
+                            borderBrush: @borderBrush,
+                            borderThickness: @borderThickness,
+                            cornerRadius: @cornerRadius
+                        }
+
+                        RepeatButton => back {
+                            minHeight: 14,
+                            verticalAlignment: "top",
+                            focusable: false,
+
+                            template: Template {
+                                ContentPresenter {
+                                    horizontalAlignment: "center",
+                                    verticalAlignment: "center"
+                                }
+                            },
+
+                            Polygon => backArrow { points: ["0,5", "3,0", "5,0", "8,5", "8,6", "0,6"] }
+                        }
+
+                        RepeatButton => forward {
+                            minHeight: 14,
+                            verticalAlignment: "bottom",
+                            focusable: false,
+
+                            template: Template {
+                                ContentPresenter {
+                                    horizontalAlignment: "center",
+                                    verticalAlignment: "center"
+                                }
+                            },
+
+                            Polygon => forwardArrow { points: ["0,0", "8,0", "8,1", "5,6", "3,6", "0,1"] }
+                        }
+
+                        Track => track {
+                            margin: "0,14",
+                            orientation: @orientation,
+                            minimum: @minimum,
+                            maximum: @maximum,
+                            value: @value,
+                            viewport: @viewport,
+
+                            before: RepeatButton => pageBack {
+                                focusable: false,
+                                template: Template { Element { } }
+                            },
+
+                            thumb: Thumb => thumb {
+                                minHeight: 30,
+                                padding: "4,0",
+
+                                template: Template {
+                                    Border {
+                                        padding: @padding,
+                                        Border { background: @palette.scrollBarThumb, cornerRadius: 4 }
+                                    }
+                                }
+                            },
+
+                            after: RepeatButton => pageForward {
+                                focusable: false,
+                                template: Template { Element { } }
+                            }
+                        }
+                    }
+
+                    State {
+                        when: @{ orientation == Orientation.horizontal },
+
+                        backArrow.points: ["5,0", "6,0", "6,8", "5,8", "0,5", "0,3"],
+                        back.minHeight: 0,
+                        back.minWidth: 14,
+                        back.horizontalAlignment: "left",
+                        back.verticalAlignment: "stretch",
+
+                        forwardArrow.points: ["1,0", "6,3", "6,5", "1,8", "0,8", "0,0"],
+                        forward.minHeight: 0,
+                        forward.minWidth: 14,
+                        forward.horizontalAlignment: "right",
+                        forward.verticalAlignment: "stretch",
+
+                        track.margin: "14,0",
+                        thumb.minHeight: 0,
+                        thumb.minWidth: 30,
+                        thumb.padding: "0,4"
+                    }
+                    State {
+                        when: @{ isMouseOver || isDragging },
+                        backArrow.fill: @palette.scrollBarArrow,
+                        forwardArrow.fill: @palette.scrollBarArrow,
+                        thumb.padding: "2,0"
+                    }
+                    State {
+                        when: @{ (isMouseOver || isDragging) && orientation == Orientation.horizontal },
+                        thumb.padding: "0,2"
+                    }
+
+                    // There is nothing to scroll.
+                    State { when: @{ !(maximum > minimum) }, thumb.visible: false }
+                }
+
+                State {
+                    when: @{ isMouseOver || isDragging },
+                    background: @palette.scrollBarBackgroundHot
                 }
             }
         }}, __FILE__, line));

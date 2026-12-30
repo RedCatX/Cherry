@@ -326,6 +326,11 @@ private:
         palette.buttonTextPressed = highlight;
         palette.buttonTextDisabled = grayText;
 
+        palette.scrollBarBackground = solid(Color.transparent);
+        palette.scrollBarBackgroundHot = window;
+        palette.scrollBarThumb = buttonText;
+        palette.scrollBarArrow = buttonText;
+
         return palette;
     }
 

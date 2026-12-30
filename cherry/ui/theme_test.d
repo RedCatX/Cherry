@@ -202,9 +202,12 @@ unittest
     system.window = hex("#2d3236");
     system.windowText = hex("#ffffff");
     system.button = hex("#010203");
+    system.buttonText = hex("#ffee32");
     Theme.useSystem(system);
     assert(w.window.background.colorOf == hex("#2d3236") && w.window.palette.isDark);
     assert(w.window.palette.buttonBackground.colorOf == hex("#010203"));
+    assert(w.window.palette.scrollBarBackgroundHot.colorOf == hex("#2d3236"));
+    assert(w.window.palette.scrollBarThumb.colorOf == hex("#ffee32"));
     assert(w.window.palette.isWhole);
 
     // Nothing has changed, so nobody hears of it.

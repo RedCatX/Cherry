@@ -28,7 +28,8 @@ import cherry.ui.event;
  * value follow by a binding.
  *
  * **What it looks like is up to its template**, and so is which of its parts there are.
- * It goes by their names and does without the ones that are missing:
+ * The theme has one, and without any there is nothing to see.  It goes by the names of
+ * the parts and does without the ones that are missing:
  *
  *   - `track`, a Track, with the thumb that is dragged;
  *   - `back` and `forward`, the arrows, which go a `step`;
