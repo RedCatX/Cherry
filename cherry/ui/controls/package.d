@@ -26,6 +26,8 @@ public import cherry.ui.controls.panel;
 public import cherry.ui.controls.rangebase;
 public import cherry.ui.controls.repeatbutton;
 public import cherry.ui.controls.scrollbar;
+public import cherry.ui.controls.scrollpresenter;
+public import cherry.ui.controls.scrollviewer;
 public import cherry.ui.controls.stackpanel;
 public import cherry.ui.controls.textblock;
 public import cherry.ui.controls.thumb;
