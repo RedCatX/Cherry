@@ -133,7 +133,7 @@ class Control : Element
 
    /**
     * What the ring showing the keyboard is drawn with, or unset for the plain
-    * one.
+    * one.  It is there while isFocusVisible is true.
     *
     * The knob a theme reaches for -- and the reason Pen is an object with
     * properties rather than only the struct the drawing model takes.  Unset is
@@ -385,7 +385,7 @@ protected:
         // scope(exit) -- every way out of the border code below is a return.
         scope (exit)
         {
-            if (isFocused)
+            if (isFocusVisible)
                 renderFocusVisual(context);
         }
 
@@ -517,26 +517,6 @@ protected:
 
         if (focusable && !isFocused)
             focus();
-    }
-
-   /**
-    * The ring appears and disappears with the keyboard.
-    *
-    * Asked for by hand because IsFocused deliberately carries no affectsRender:
-    * most elements look identical focused and not, and a control that does
-    * change says so -- which is this saying so.
-    */
-    override void handleGotFocus(RoutedEventArgs args)
-    {
-        super.handleGotFocus(args);
-        invalidateVisual();
-    }
-
-    /// ditto
-    override void handleLostFocus(RoutedEventArgs args)
-    {
-        super.handleLostFocus(args);
-        invalidateVisual();
     }
 
 private:

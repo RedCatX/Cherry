@@ -124,13 +124,22 @@ class Element : Visual
         isTabStopProperty = Property.register("isTabStop", getRtti!bool(), getRtti!Element(), tabStopMeta);
 
         // No affectsRender, exactly as IsMouseOver carries none: the element
-        // that draws a focus ring says so itself.  Every ancestor of the
+        // that looks different says so itself.  Every ancestor of the
         // focused element is not marked at all -- that is IsFocusWithin, which
         // needs the chain diff hover already has and is its own piece of work.
         PropertyMetadata focusedMeta;
         focusedMeta.defaultValue = Value(false);
 
         isFocusedKey = Property.registerReadOnly("isFocused", getRtti!bool(), getRtti!Element(), focusedMeta);
+
+        // This one is there to be drawn, and it is one element at a time, so it
+        // does ask for the repaint.
+        PropertyMetadata focusVisibleMeta;
+        focusVisibleMeta.defaultValue = Value(false);
+        focusVisibleMeta.affectsRender = true;
+
+        isFocusVisibleKey = Property.registerReadOnly("isFocusVisible",
+            getRtti!bool(), getRtti!Element(), focusVisibleMeta);
 
         // Written by the window, which is the only one that sees both the
         // keyboard and the whole tree.
@@ -332,6 +341,26 @@ class Element : Visual
     @property bool isFocused() const
     {
         return getValue(isFocusedProperty).get!bool;
+    }
+
+   /**
+    * Whether the element should show that it has the keyboard, with a ring round
+    * it or however else.
+    *
+    * Only when it was the keyboard that brought it here: somebody walking the
+    * window with Tab has to see where they are, and somebody clicking a button
+    * knows.  A focus that the program moves counts as whichever of the two was
+    * used last.  False whenever isFocused is.
+    */
+    static @property immutable(Property) isFocusVisibleProperty() pure nothrow
+    {
+        return isFocusVisibleKey.property;
+    }
+
+    /// ditto
+    @property bool isFocusVisible() const
+    {
+        return getValue(isFocusVisibleProperty).get!bool;
     }
 
    /**
@@ -1416,9 +1445,16 @@ package:
     * setMouseOver: the surface decides who has the keyboard, and possession of
     * the key is the permission to say so.
     */
-    void setFocused(bool value)
+    void setFocused(bool value, bool visible = false)
     {
+        // Visible only ever inside of focused, for a handler in between as well.
+        if (!value)
+            setValue(isFocusVisibleKey, Value(false));
+
         setValue(isFocusedKey, Value(value));
+
+        if (value)
+            setValue(isFocusVisibleKey, Value(visible));
     }
 
     /// The write side of isDefaulted, the same way.
@@ -2092,6 +2128,7 @@ private:
     static immutable(ReadOnlyPropertyKey) isFocusedKey;
     static immutable(ReadOnlyPropertyKey) isEnabledKey;
     static immutable(ReadOnlyPropertyKey) isDefaultedKey;
+    static immutable(ReadOnlyPropertyKey) isFocusVisibleKey;
 
     Element              _parent;
     HandlerEntry[][uint] _handlers;

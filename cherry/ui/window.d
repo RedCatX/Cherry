@@ -317,6 +317,7 @@ private:
 
         void onMouseDown(MouseButton button, int x, int y)
         {
+            s_keyboardLast = false;
             this.outer.raiseMouseEvent(mouseDownEvent, button, x, y);
         }
 
@@ -342,6 +343,7 @@ private:
 
         bool onKeyDown(Key key, ModifierKeys modifiers, bool isRepeat)
         {
+            s_keyboardLast = true;
             return this.outer.platformKeyDown(key, modifiers, isRepeat);
         }
 
@@ -376,11 +378,24 @@ private:
     */
     public override bool focusAsRoot(Element target)
     {
+        return giveFocus(target, s_keyboardLast);
+    }
+
+    /// The same, and whether it is to be seen on the element that it has it.
+    bool giveFocus(Element target, bool visible)
+    {
         if (!mayFocus(target))
             return false;
 
         if (currentFocus is target)
+        {
+            // Tab may come round to the one place there is, which got the
+            // keyboard by a click.
+            if (visible)
+                target.setFocused(true, true);
+
             return true;
+        }
 
         dropFocus();
 
@@ -394,7 +409,7 @@ private:
         }
 
         _focused = target;
-        target.setFocused(true);
+        target.setFocused(true, visible);
         settleDefaulted();
         target.raiseEvent(new RoutedEventArgs(gotFocusEvent));
 
@@ -596,13 +611,14 @@ private:
         if (!focused)
         {
             _focusOnReturn = currentFocus;
+            _visibleOnReturn = _focusOnReturn !is null && _focusOnReturn.isFocusVisible;
             dropFocus();
         }
         else if (_focusOnReturn !is null)
         {
             auto returning = _focusOnReturn;
             _focusOnReturn = null;
-            focusAsRoot(returning);
+            giveFocus(returning, _visibleOnReturn);
         }
 
         settleDefaulted();
@@ -1238,6 +1254,11 @@ private:
         window._platform.setClientSize(cast(int) window.width, cast(int) window.height);
     }
 
+    // Whether a key was the last thing pressed, and not a button of the mouse.
+    // For all the windows of the thread together: a dialog opened with the
+    // keyboard shows where the keyboard is from the start.
+    static bool s_keyboardLast;
+
     PlatformWindow _platform;
     WindowRenderer _renderer;
     // What the pointer was on when it was last heard from, enabled or not.
@@ -1262,6 +1283,8 @@ private:
     // Where the keyboard was when the window lost it, so that coming back from
     // another application lands where the user left off.
     Element        _focusOnReturn;
+    // And whether it was to be seen there.
+    bool           _visibleOnReturn;
     // Whether the window is the one being typed into.  Taken to be so until the
     // platform says otherwise.
     bool           _hasKeyboard = true;
@@ -2783,4 +2806,47 @@ unittest
     p.left.captureMouse();
     p.w.window.close();
     assert(!p.left.isFocused && !p.left.isMouseCaptured);
+}
+
+unittest
+{
+    // The keyboard shows where it is when it got there by itself.  A click does
+    // not have to be told where it was, and neither does a focus the program
+    // sets on account of one.
+    string[] log;
+    auto p = makePair(&log);
+
+    p.input.onKeyDown(Key.tab, ModifierKeys.none, false);
+    assert(p.left.isFocused && p.left.isFocusVisible);
+
+    p.input.onKeyDown(Key.tab, ModifierKeys.none, false);
+    assert(!p.left.isFocusVisible && p.right.isFocused && p.right.isFocusVisible, "with the focus");
+
+    p.input.onMouseDown(MouseButton.left, 50, 50);
+    p.left.focus();
+    assert(p.left.isFocused && !p.left.isFocusVisible);
+
+    // Coming back from another application changes nothing about it, although
+    // it was Alt+Tab that did it.
+    p.input.onKeyDown(Key.unknown, ModifierKeys.alt, false);
+    p.input.onFocusChanged(false);
+    assert(!p.left.isFocused);
+    p.input.onFocusChanged(true);
+    assert(p.left.isFocused && !p.left.isFocusVisible);
+
+    // A program that moves the focus on a key is followed.
+    p.input.onKeyDown(Key.f4, ModifierKeys.none, false);
+    p.right.focus();
+    assert(p.right.isFocusVisible);
+    p.input.onFocusChanged(false);
+    assert(!p.right.isFocusVisible);
+    p.input.onFocusChanged(true);
+    assert(p.right.isFocusVisible);
+
+    // Tab with nowhere else to go.
+    p.input.onMouseDown(MouseButton.left, 50, 50);
+    p.left.focus();
+    p.right.enabled = false;
+    p.input.onKeyDown(Key.tab, ModifierKeys.none, false);
+    assert(p.left.isFocused && p.left.isFocusVisible);
 }

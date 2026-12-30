@@ -22,15 +22,15 @@ import cherry.ui.controls.stackpanel;
 import cherry.ui.controls.textblock;
 import cherry.ui.element;
 import cherry.ui.event : RoutedEventArgs;
-import cherry.ui.input : MouseButton, onMouseDown;
+import cherry.ui.input : Key, ModifierKeys, MouseButton, onMouseDown;
 import cherry.ui.media.brush : SolidColorBrush;
 import cherry.ui.media.pen : Pen;
 import cherry.ui.testing : makeWindow;
 
 unittest
 {
-    // The ring is drawn only while the keyboard is here, inside the border,
-    // and with the pen the control was given.
+    // The ring is drawn only while the keyboard is here and came by itself,
+    // inside the border, and with the pen the control was given.
     auto w = makeWindow();
 
     auto control = new Control;
@@ -48,8 +48,16 @@ unittest
     control.renderSubtree(before);
     immutable unfocused = before.entries.length;
 
-    control.focus();
+    w.platform.host.onMouseDown(MouseButton.left, 50, 20);
     assert(control.isFocused);
+
+    auto clicked = new RecordingContext;
+    control.renderSubtree(clicked);
+    assert(clicked.entries.length == unfocused, "somebody who clicked knows where");
+
+    control.unfocus();
+    w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
+    assert(control.isFocused && !control.isVisualValid);
 
     auto after = new RecordingContext;
     control.renderSubtree(after);
@@ -85,7 +93,7 @@ unittest
     control.verticalAlignment = VerticalAlignment.top;
     w.window.content = control;
     w.window.updateLayout();
-    control.focus();
+    w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
 
     auto own = new Pen(new SolidColorBrush(Color.white), 3);
     control.focusPen = own;
