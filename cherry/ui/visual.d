@@ -351,17 +351,19 @@ class Visual : StyledElement
     * What it does not promise is that nothing else is repainted; the region is
     * a lower bound.  Nor does it promise anything at all about drawing outside
     * the region declared here: a visual that understated its reach pays for it
-    * in pixels that stay on the screen after they should have gone.
+    * in pixels that stay on the screen after they should have gone, or that are
+    * missing, because a frame that draws only a part of the window passes over
+    * every visual that has nothing in it.
+    *
+    * The answer may change only along with invalidateVisual().
     *
     * A clipping ancestor is the one thing that narrows the promise from the
     * other side, and narrowing it there is free: clippedToRootSpace cuts the
     * region down before it is asked for, because pixels that were never drawn
     * do not have to be drawn again.
     *
-    * Only this visual's own drawing is meant, not its children's.  A repaint
-    * redraws the whole tree and uses the region to decide which pixels reach
-    * the screen, so a child inside the region is redrawn anyway and one outside
-    * it did not change.
+    * Only this visual's own drawing is meant, not its children's: those declare
+    * their own, and what all of them cover together is worked out from that.
     *
     * Taken from the arranged rectangle and not from an element's ActualWidth
     * and ActualHeight: the two carry the same numbers by construction -- arrange
@@ -414,6 +416,39 @@ class Visual : StyledElement
         assert(context !is null);
     }
     do {
+        renderWhere(context, null);
+    }
+
+   /**
+    * ditto
+    *
+    * Only what has something in the region, which is **in the coordinate space of
+    * this visual's parent**, as the point is that hitTest takes.  What is drawn is
+    * not cut to it; whoever asks for a region holds the context to it.
+    */
+    final void renderSubtree(DrawingContext context, Rect region)
+    in {
+        assert(context !is null);
+    }
+    do {
+        if (region.empty)
+            return;
+
+        // Something has changed that no layout has seen yet, and it is about to be
+        // drawn the way it is by now.  It may look different again when the layout
+        // gets there, which would not know that this was ever on the screen.
+        if (!_isReachKnown)
+            invalidateVisual(Rect(region.x - _arrangedRect.x, region.y - _arrangedRect.y,
+                                  region.width, region.height));
+
+        renderWhere(context, &region);
+    }
+
+    private void renderWhere(DrawingContext context, scope const(Rect)* wanted)
+    {
+        if (wanted !is null && !reaches(*wanted))
+            return;
+
         // Before the push rather than after it, so that a collapsed visual
         // costs the walk one property read and nothing else -- and so that its
         // children are never reached, whatever their own answer would be.
@@ -455,6 +490,20 @@ class Visual : StyledElement
         if (clips)
             context.pushClip(region);
 
+        // The same region in this visual's own space, and no more of it than the
+        // clip lets through.
+        Rect inside;
+
+        if (wanted !is null)
+        {
+            inside = Rect(wanted.x - _arrangedRect.x, wanted.y - _arrangedRect.y,
+                          wanted.width, wanted.height);
+            if (clips)
+                inside = inside.intersect(region);
+        }
+
+        scope const within = wanted !is null ? &inside : null;
+
         // Registered after the transform's, so it runs before it: the clip
         // comes off first, in the reverse of the order they went on.
         scope (exit)
@@ -474,26 +523,30 @@ class Visual : StyledElement
             if (fades)
                 context.popOpacity();
 
-        onRender(context);
+        if (within is null || !renderBounds.intersect(*within).empty)
+            onRender(context);
 
-        auto order = drawOrder();
+        auto order = drawOrder(within);
 
         foreach (i; 0 .. visualChildCount)
-            visualChild(order.length ? order[i] : i).renderSubtree(context);
+            visualChild(order.length ? order[i] : i).renderWhere(context, within);
     }
 
    /**
-    * Asks for this visual to be drawn again, all of it -- which means the
-    * region renderBounds declares.
+    * Asks for this visual to be drawn again, all of it and everything under it:
+    * where that was the last time, and where it is now.
     *
-    * This does not travel up the tree.  Measuring travels because a parent's
-    * answer is worked out from its children's, and drawing has no such
-    * dependency.  Finding the surface to ask is the pass's job, not a mark left
-    * on the way.
+    * So one call is enough whatever has changed -- a colour, the place, the
+    * opacity, the clip, the order among the siblings, or whether it is there at
+    * all.  Nobody has to work out what was on the screen before.
+    *
+    * Finding the surface to ask is the pass's job.  What travels up the tree here
+    * is only that the ancestors no longer know how far they reach.
     */
     void invalidateVisual()
     {
         _visualDirty = true;
+        forgetReach();
         enqueueRepaint(Rect.init, false);
     }
 
@@ -702,6 +755,83 @@ package:
         _visualDirty = false;
     }
 
+   /*
+    * What this visual and everything under it covers, in its parent's space, with
+    * the clips on the way applied: the reach, as it was when it was last worked
+    * out.  That is after every layout and before every frame, so until then it is
+    * what the screen shows.
+    */
+    @property Rect lastReach() const pure nothrow @nogc
+    {
+        return _reach;
+    }
+
+   /*
+    * Works the reach out anew, where it may have changed.
+    *
+    * Only into what has been invalidated: a visual that was not has nothing under
+    * it that was.  An invisible one is the exception, and does not matter, since
+    * it reaches nowhere until it is invalidated itself.
+    */
+    Rect updateReach()
+    {
+        if (_isReachKnown)
+            return _reach;
+
+        // First, so that a renderBounds that invalidates is heard.
+        _isReachKnown = true;
+
+        if (!visible || !(opacity > 0))
+            return _reach = Rect.init;
+
+        auto all = renderBounds;
+
+        foreach (i; 0 .. visualChildCount)
+            all = all.unite(visualChild(i).updateReach());
+
+        if (clipToBounds)
+            all = all.intersect(Rect(0, 0, _arrangedRect.width, _arrangedRect.height));
+
+        Rect granted;
+        if (layoutClip(granted))
+            all = all.intersect(granted);
+
+        if (all.empty)
+            return _reach = Rect.init;
+
+        return _reach = Rect(all.x + _arrangedRect.x, all.y + _arrangedRect.y,
+                             all.width, all.height);
+    }
+
+   /*
+    * Marks the reach as out of date, here and in every ancestor.
+    *
+    * It stops at the first ancestor that is marked already, but not at this visual:
+    * it may have been marked before it came to this parent.
+    */
+    void forgetReach()
+    {
+        _isReachKnown = false;
+
+        for (auto above = visualParent; above !is null && above._isReachKnown;
+             above = above.visualParent)
+            above._isReachKnown = false;
+    }
+
+   /*
+    * Takes back what lastReach says, for a visual that leaves its parent, and
+    * returns what it was: the hole it leaves there.
+    */
+    Rect leaveReach() pure nothrow @nogc
+    {
+        immutable left = _reach;
+
+        _reach = Rect.init;
+        _isReachKnown = false;
+
+        return left;
+    }
+
 protected:
    /**
     * Draws this visual's own content, in its own coordinate space: (0, 0) is
@@ -783,8 +913,21 @@ protected:
 
 private:
    /*
+    * Whether anything of this visual or under it is in the region, which is in the
+    * space of its parent.  What has changed since the reach was worked out may be
+    * anywhere.
+    */
+    bool reaches(Rect region) const pure nothrow @nogc
+    {
+        return !_isReachKnown || !_reach.intersect(region).empty;
+    }
+
+   /*
     * The order to visit the children in, back to front, or an empty slice when
     * that is simply the order they are already in.
+    *
+    * With a region, in this visual's space, only the children that reach into it
+    * are looked at.  The others keep a place in the order, but any will do.
     *
     * The empty answer is the ordinary one and the reason for the scan: a tree
     * where nobody set a zIndex allocates nothing and compares nothing, which is
@@ -797,14 +940,16 @@ private:
     * a stale flag is a wrong z-order that nothing catches; this is the cheap
     * thing that cannot go stale.
     */
-    size_t[] drawOrder()
+    size_t[] drawOrder(scope const(Rect)* within = null)
     {
         immutable count = visualChildCount;
         bool ordered;
 
         foreach (i; 0 .. count)
         {
-            if (visualChild(i).zIndex != 0)
+            auto child = visualChild(i);
+
+            if ((within is null || child.reaches(*within)) && child.zIndex != 0)
             {
                 ordered = true;
                 break;
@@ -852,6 +997,10 @@ private:
     // An element that has never been drawn is out of date by definition, so the
     // mark starts raised and only a drain lowers it.
     bool _visualDirty = true;
+
+    // See lastReach.  Unknown until it has been worked out for the first time.
+    Rect _reach;
+    bool _isReachKnown;
 }
 
 /*

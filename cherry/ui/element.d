@@ -1184,8 +1184,11 @@ class Element : Visual
         // own bounds on purpose -- a shadow, a focus ring -- is still drawn, as
         // long as its element fitted; clipToBounds is the separate question of
         // whether a visual holds its own drawing in.
+        immutable formerClip = _layoutClip;
+
         _layoutClipped = visible
                       && (arranged.width > client.width || arranged.height > client.height);
+        _layoutClip = Rect.init;
 
         if (_layoutClipped)
             _layoutClip = Rect(finalRect.x + m.left - _arrangedRect.x,
@@ -1196,20 +1199,11 @@ class Element : Visual
         setValue(actualHeightKey, Value(arranged.height));
 
         // An element that ended up somewhere new has to be drawn there, and
-        // the place it left has to be drawn without it -- otherwise it stays
-        // on the screen twice.  Guarded on the rectangle actually changing:
-        // a pass that put it back where it was has nothing to repaint, and
-        // asking anyway would keep the queue busy every frame.
-        //
-        // The vacated region is asked of the parent, because it is expressed
-        // in the parent's coordinate space -- which is what arrangedRect is.
-        if (_arrangedRect != vacated)
-        {
+        // the place it left has to be drawn without it.  Guarded on something
+        // actually changing: a pass that put it back where it was has nothing to
+        // repaint, and asking anyway would keep the queue busy every frame.
+        if (_arrangedRect != vacated || _layoutClip != formerClip)
             invalidateVisual();
-
-            if (_visualParent !is null && !vacated.empty)
-                _visualParent.invalidateVisual(vacated);
-        }
 
         if (arranged.width != previous.width || arranged.height != previous.height)
             raiseEvent(new SizeChangedEventArgs(sizeChangedEvent, previous, arranged));
@@ -2030,16 +2024,16 @@ protected:
         if (!(link & Link.visual))
             return;
 
-        immutable vacated = child.arrangedRect;
+        immutable vacated = child.leaveReach();
 
         child._visualParent = null;
         child.markLayoutDirty();
 
         // The hole a departing child leaves is the parent's to fill: the
         // child cannot ask for it, having just lost the tree the region was
-        // expressed in.  arrangedRect is already in this element's space,
-        // which is exactly what the region form wants.
+        // expressed in.
         invalidateVisual(vacated);
+        forgetReach();
     }
 
    /**

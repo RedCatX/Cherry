@@ -26,7 +26,7 @@ module cherry.ui.layout;
  */
 
 import cherry.core.threading;
-import cherry.platform.render : Rect;
+import cherry.platform.render : Rect, Region;
 import cherry.ui.element;
 import cherry.ui.visual : Visual;
 
@@ -111,9 +111,14 @@ final class LayoutManager : DispatcherObject
         scope (exit) _inPass = false;
 
         // A layout that threw leaves its elements dirty rather than half
-        // arranged, and leaves nothing queued: the next invalidation starts
-        // over from a state the manager can describe.
-        scope (failure) discardQueues();
+        // arranged, and leaves none of them queued: the next invalidation starts
+        // over from a state the manager can describe.  What was to be repainted
+        // stays queued, because what is on the screen is still out of date.
+        scope (failure)
+        {
+            _measureQueue = null;
+            _arrangeQueue = null;
+        }
 
         int turns;
 
@@ -181,10 +186,8 @@ final class LayoutManager : DispatcherObject
         // After the loop and not inside it, and deliberately after the
         // scope(failure) above: a pass that threw leaves the tree half
         // arranged -- some elements placed, some not -- and asking a window to
-        // repaint that is asking it to show half a frame.  The elements keep
-        // their marks, because only a successful drain clears them, so the
-        // next invalidation brings them back.  What is lost is one repaint,
-        // not a window.
+        // repaint that is asking it to show half a frame.  The requests wait for
+        // the next pass instead.
         flushVisuals();
     }
 
@@ -228,7 +231,7 @@ package:
 
    /*
     * Records a visual that has to be drawn again, either all of it -- which
-    * the pass reads off its renderBounds when it gets there, so a visual may
+    * the pass works out from renderBounds when it gets there, so a visual may
     * still change its mind -- or one region of it named now.
     *
     * Typed Visual and not Element, unlike the two queues above.  Being drawn
@@ -286,7 +289,7 @@ private:
     }
 
    /*
-    * Turns the outstanding repaint requests into one ask per surface.
+    * Turns the outstanding repaint requests into a few asks per surface.
     *
     * A counted loop rather than a single sweep, because renderBounds is
     * element code and may invalidate again -- and schedulePass() will not
@@ -316,9 +319,21 @@ private:
 
             RootRegion[] roots;
 
+            // A linear scan and not an associative array: the distinct roots on
+            // one dispatcher are its windows, of which there are one or two.
+            void add(Visual root, Rect region)
+            {
+                foreach (ref entry; roots)
+                    if (entry.root is root)
+                        return entry.region.add(region);
+
+                roots ~= RootRegion(root, Region(region));
+            }
+
             foreach (request; batch)
             {
                 auto visual = request.visual;
+                auto root = visual.visualRoot;
 
                 // No skip on the mark, unlike the measure drain -- and this is
                 // the difference, not an oversight.  An element invalidated
@@ -326,44 +341,34 @@ private:
                 // have the second silently dropped, because the first entry
                 // cleared the mark.  Every entry contributes; duplicates union
                 // to the same answer, and what that costs is a rectangle.
-                immutable own = request.hasRegion ? request.region : visual.renderBounds;
-
                 visual.markVisualValid();
 
-                if (own.empty)
-                    continue;
-
-                // Cut down by every clipping ancestor on the way up, which is
-                // the first time a declared region is checked against anything
-                // rather than taken at its word.  Nothing was lying: a region
-                // outside a clip really was going to be drawn there, until an
-                // ancestor said that nothing of its children reaches outside
-                // itself.  Repainting it would be repainting the ancestor's
-                // background for no reason.
-                immutable region = visual.clippedToRootSpace(own);
-
-                if (region.empty)
-                    continue;
-
-                auto root = visual.visualRoot;
-
-                // A linear scan and not an associative array: the distinct
-                // roots on one dispatcher are its windows, of which there are
-                // one or two.
-                bool merged;
-
-                foreach (ref entry; roots)
+                // Cut down by every clipping ancestor on the way up: outside of a
+                // clip nothing was drawn, and there is nothing to draw again.
+                if (request.hasRegion)
                 {
-                    if (entry.root is root)
-                    {
-                        entry.region = entry.region.unite(region);
-                        merged = true;
-                        break;
-                    }
+                    add(root, visual.clippedToRootSpace(request.region));
+                    continue;
                 }
 
-                if (!merged)
-                    roots ~= RootRegion(root, region);
+                // Both in the parent's space as it is now.  Where the parent has
+                // changed too, what it covered before has this in it, and the
+                // same goes for a reach that was brought up to date by way of an
+                // ancestor earlier in this loop.
+                immutable before = visual.lastReach;
+                immutable now = visual.updateReach();
+
+                auto above = visual.visualParent;
+
+                Rect onRoot(Rect reach)
+                {
+                    return above is null ? reach : above.clippedToRootSpace(reach);
+                }
+
+                add(root, onRoot(before));
+
+                if (now != before)
+                    add(root, onRoot(now));
             }
 
             // A visual whose tree has no surface over it walks up to an
@@ -371,7 +376,13 @@ private:
             // evaporates, which is the same answer markLayoutDirty gives a
             // detached element for layout.
             foreach (entry; roots)
-                entry.root.repaintAsRoot(entry.region);
+            {
+                // The ancestors of what has changed.
+                entry.root.updateReach();
+
+                foreach (part; entry.region.rects)
+                    entry.root.repaintAsRoot(part);
+            }
         }
     }
 
@@ -430,7 +441,7 @@ private:
     static struct RootRegion
     {
         Visual  root;
-        Rect    region;
+        Region  region;
     }
 
     Element[]                   _measureQueue;
@@ -855,7 +866,7 @@ unittest
 
 unittest
 {
-    // Two elements out of date, one ask, and the region covers both.
+    // Two elements out of date, one pass, and what lies between them is left out.
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         auto surface = new Surface;
         auto a = new Element;
@@ -880,12 +891,17 @@ unittest
         b.invalidateVisual();
         surface.updateLayout();
 
-        assert(surface.repaints.length == 1, "two asks, one repaint");
+        // a sits at the top left and b at the bottom right.
+        assert(surface.repaints == [a.toRootSpace(a.renderBounds),
+                                    b.toRootSpace(b.renderBounds)]);
 
-        // a sits at the top left and b at the bottom right, so the region
-        // spans the pair.
-        assert(surface.repaints[0] == a.toRootSpace(a.renderBounds)
-                                       .unite(b.toRootSpace(b.renderBounds)));
+        // Asked twice, or next to each other, they are one.
+        surface.repaints = null;
+        a.invalidateVisual();
+        a.invalidateVisual();
+        a.invalidateVisual(Rect(0, 20, 40, 5));
+        surface.updateLayout();
+        assert(surface.repaints == [Rect(0, 0, 40, 25)]);
     });
 }
 
@@ -1152,8 +1168,8 @@ unittest
 
 unittest
 {
-    // A pass that threw drops the repaint and keeps the mark, so the next
-    // invalidation brings it back rather than losing it for good.
+    // A pass that threw repaints nothing, and the next one that does not makes up
+    // for it.
     withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
         static class Brittle : Element
         {
@@ -1178,7 +1194,6 @@ unittest
 
         brittle.broken = false;
         brittle.invalidateMeasure();
-        brittle.invalidateVisual();
         settle(surface);
 
         assert(surface.repaints.length == 1);
@@ -1241,9 +1256,8 @@ unittest
         surface.updateLayout();
 
         assert(child.arrangedRect == Rect(450, 0, 50, 20));
-        assert(surface.repaints.length == 1);
-        assert(surface.repaints[0] == Rect(0, 0, 500, 20),
-               "from where it was to where it went, in one region");
+        assert(surface.repaints == [Rect(0, 0, 50, 20), Rect(450, 0, 50, 20)],
+               "where it was and where it went, and nothing in between");
     });
 }
 
