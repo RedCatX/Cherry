@@ -7,7 +7,7 @@ import core.stdc.stdio : fprintf, stderr;
 import core.sys.windows.windows;
 import std.utf : toUTF16z;
 
-import cherry.platform.render : Rect;
+import cherry.platform.render : Rect, Region;
 import cherry.platform.window;
 
 pragma(lib, "user32");
@@ -450,10 +450,14 @@ private:
             case WM_PAINT:
             {
                 // BeginPaint/EndPaint validate the dirty region; Direct2D
-                // presents through its own surface.
+                // presents through its own surface.  Validated is forgotten, so
+                // the region is asked for first.
+                auto region = regionToPaint();
+
                 PAINTSTRUCT ps;
                 BeginPaint(hwnd, &ps);
-                notify({ _host.onPaintRequested(); });
+                if (!region.empty)
+                    notify({ _host.onPaintRequested(region); });
                 EndPaint(hwnd, &ps);
                 return 0;
             }
@@ -663,6 +667,53 @@ private:
 
             s_classRegistered = true;
         }
+    }
+
+   /*
+    * What of the client area is waiting to be painted.  Windows keeps it as the
+    * exact shape, cut into as many rectangles as it takes.
+    */
+    Region regionToPaint() nothrow
+    {
+        static struct Data
+        {
+            RGNDATAHEADER header;
+            RECT[64]      rects;
+        }
+
+        Region region;
+
+        auto shape = CreateRectRgn(0, 0, 0, 0);
+        if (shape is null)
+            return region;
+
+        scope (exit) DeleteObject(shape);
+
+        GetUpdateRgn(_hwnd, shape, FALSE);
+
+        void add(RECT rect)
+        {
+            region.add(Rect(rect.left, rect.top,
+                            rect.right - rect.left, rect.bottom - rect.top));
+        }
+
+        Data data;
+
+        // Nothing comes back when there is no room for all of them, and then the
+        // box around them has to do.
+        if (GetRegionData(shape, Data.sizeof, cast(RGNDATA*) &data) != 0)
+        {
+            foreach (rect; data.rects[0 .. data.header.nCount])
+                add(rect);
+        }
+        else
+        {
+            RECT box;
+            GetRgnBox(shape, &box);
+            add(box);
+        }
+
+        return region;
     }
 
     PlatformWindowHost _host;

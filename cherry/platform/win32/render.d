@@ -15,7 +15,10 @@ import cherry.platform.win32.text : DWriteTextLayout, dwriteFactory;
  * D2D1_RENDER_TARGET_TYPE_DEFAULT gives hardware rendering with an
  * automatic software fallback, so the no-GPU case needs no extra code.
  * Device loss (D2DERR_RECREATE_TARGET from EndDraw) is handled by dropping
- * the target and recreating it on the next frame.
+ * the target and asking for all of the window again.
+ *
+ * The target keeps what was drawn on it, so a frame has to draw only what has
+ * changed.  Presenting still shows the whole of it and waits for the screen.
  */
 final class D2DWindowRenderer : WindowRenderer
 {
@@ -32,39 +35,63 @@ final class D2DWindowRenderer : WindowRenderer
             throw new Exception("Failed to create the Direct2D factory.");
     }
 
-    void render(scope void delegate(DrawingContext) draw)
+    void render(Region region, scope void delegate(DrawingContext, Rect) draw)
     {
         ensureTarget();
+
+        if (!_isKept)
+        {
+            D2D1_SIZE_F size;
+            _target.GetSize(&size);
+            region = Region(Rect(0, 0, size.width, size.height));
+        }
+
+        // Until this frame is whole there is none to go on from.
+        _isKept = false;
 
         _target.BeginDraw();
         _context.beginFrame();
 
-        draw(_context);
+        {
+            // A target left in the middle of a frame refuses the next one, and a
+            // clip left on it would cut that one.
+            scope (failure)
+            {
+                _context.beginFrame();
+                _target.EndDraw(null, null);
+            }
 
-        // A plain statement rather than a scope(exit): if draw threw, the
-        // stack is legitimately unbalanced and asserting on the way out would
-        // replace the real exception with a misleading one.  beginFrame is
-        // what makes the next frame correct on that path; this only has to
-        // catch element code that returned normally holding a push.
-        assert(_context.transformDepth == 0,
-               "every pushTransform must be matched by a popTransform before "
-               ~ "the frame ends.");
+            foreach (part; region.rects)
+            {
+                _context.pushClip(part);
+                draw(_context, part);
 
-        assert(_context.pushDepth == 0,
-               "every pushClip and pushOpacity must be matched before the "
-               ~ "frame ends.");
+                assert(_context.transformDepth == 0,
+                       "every pushTransform must be matched by a popTransform before "
+                       ~ "the frame ends.");
+
+                assert(_context.pushDepth == 1,
+                       "every pushClip and pushOpacity must be matched before the "
+                       ~ "frame ends.");
+
+                _context.popClip();
+            }
+        }
 
         auto hr = _target.EndDraw(null, null);
 
         if (hr == D2DERR_RECREATE_TARGET)
         {
-            // The device was lost; recreate everything on the next frame.
+            // The device was lost, and what it had drawn with it.
             releaseTarget();
+            InvalidateRect(_hwnd, null, FALSE);
             return;
         }
 
         if (hr != S_OK)
             throw new Exception("Direct2D EndDraw failed.");
+
+        _isKept = true;
     }
 
     void resize(int width, int height)
@@ -74,6 +101,7 @@ final class D2DWindowRenderer : WindowRenderer
 
         auto size = D2D1_SIZE_U(width < 0 ? 0 : width, height < 0 ? 0 : height);
         _target.Resize(&size);
+        _isKept = false;
     }
 
     void dispose()
@@ -103,7 +131,7 @@ private:
         auto hwndProperties = D2D1_HWND_RENDER_TARGET_PROPERTIES(
             _hwnd,
             D2D1_SIZE_U(client.right, client.bottom),
-            D2D1_PRESENT_OPTIONS_NONE);
+            D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS);
 
         auto hr = _factory.CreateHwndRenderTarget(&targetProperties, &hwndProperties, &_target);
         if (hr != S_OK)
@@ -194,6 +222,8 @@ private:
             _target.Release();
             _target = null;
         }
+
+        _isKept = false;
     }
 
     HWND                   _hwnd;
@@ -203,6 +233,9 @@ private:
     IDWriteRenderingParams _displayParams;
     IDWriteRenderingParams _idealParams;
     D2DDrawingContext      _context;
+
+    // Whether the target holds a frame that the next one can go on from.
+    bool                   _isKept;
 }
 
 /**

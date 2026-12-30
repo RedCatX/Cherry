@@ -308,9 +308,9 @@ private:
             this.outer.platformResized(width, height);
         }
 
-        void onPaintRequested()
+        void onPaintRequested(Region region)
         {
-            this.outer.platformPaintRequested();
+            this.outer.platformPaintRequested(region);
         }
 
         void onActivationChanged(bool active)
@@ -1152,7 +1152,7 @@ private:
                 ~ "To take a window off the screen and bring it back, use hide().");
     }
 
-    void platformPaintRequested()
+    void platformPaintRequested(Region region)
     {
         // The renderer is created on the first real paint request: fakes
         // without a native handle (headless tests) never get here.
@@ -1164,9 +1164,9 @@ private:
             _renderer = createWindowRenderer(_platform);
         }
 
-        _renderer.render((DrawingContext context) {
+        _renderer.render(region, (DrawingContext context, Rect part) {
             context.clear(Color.white);
-            renderSubtree(context);
+            renderSubtree(context, part);
         });
     }
 
@@ -1782,7 +1782,7 @@ unittest
            "all of it, not a region: invalidate() names no rectangle");
 
     // A paint request on a handle-less fake is a no-op (no renderer).
-    platform.host.onPaintRequested();
+    platform.host.onPaintRequested(Region(Rect(0, 0, 10, 10)));
 }
 
 unittest

@@ -1654,6 +1654,12 @@ interface WindowRenderer
     * Renders one frame: prepares the target, hands a live DrawingContext to
     * the callback, then presents.
     *
+    * What was drawn stays, and only the region is drawn anew: the callback is
+    * called once for each of its rectangles, to draw everything that is to be
+    * seen in it, and nothing it draws gets out of it.  That can be more than was
+    * asked for.  After a change of size, or when the device was lost, there is no
+    * frame to go on from, and it is all of the window.
+    *
     * The context arrives with an empty transform stack at the identity, every
     * frame, whatever the frame before it left behind.  That is a promise to
     * the code that draws and a requirement on whoever implements this: the
@@ -1661,7 +1667,7 @@ interface WindowRenderer
     * of, so putting it right belongs at the start of the next frame rather
     * than at the end of that one.
     */
-    void render(scope void delegate(DrawingContext) draw);
+    void render(Region region, scope void delegate(DrawingContext, Rect) draw);
 
    /**
     * Notifies the renderer that the window's client area changed size.

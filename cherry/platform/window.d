@@ -1,6 +1,6 @@
 module cherry.platform.window;
 
-import cherry.platform.render : Rect;
+import cherry.platform.render : Rect, Region;
 
 /**
  * Why the desktop session is ending.
@@ -129,8 +129,8 @@ interface PlatformWindowHost
     /// The client area changed size.
     void onResized(int width, int height);
 
-    /// The platform asks for the window content to be redrawn.
-    void onPaintRequested();
+    /// The platform asks for a part of the window content to be redrawn.
+    void onPaintRequested(Region region);
 
    /**
     * The application this window belongs to gained or lost the foreground.
