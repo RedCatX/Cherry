@@ -26,3 +26,4 @@ public import cherry.ui.controls.panel;
 public import cherry.ui.controls.repeatbutton;
 public import cherry.ui.controls.stackpanel;
 public import cherry.ui.controls.textblock;
+public import cherry.ui.controls.thumb;
