@@ -10,6 +10,7 @@ import core.atomic : atomicLoad, atomicOp;
 alias PropertyChangedCallback = void function(const(Object), const(Value), const(Value));
 alias PropertyChangedCallbackList = Multicast!PropertyChangedCallback;
 alias CoerceValueCallback = Value function(Object, Value);
+alias CompleteValueCallback = Value function(const(Value) value, const(Value) under);
 alias ValidateValueCallback = bool function(const(Value));
 alias GetReadOnlyValueCallback = Value function(const(Object));
 
@@ -185,6 +186,29 @@ struct PropertyMetadata
         _onCoerceValue = callback;
     }
 
+   /**
+    * For a property whose values may leave something open: makes one value of the
+    * one an object was given and of what the property would be without it, which is
+    * empty when nobody has said anything.
+    *
+    * What it returns is what getValue does, so a value covers what is under it only
+    * where it has something to say.  A palette with one colour in it goes on having
+    * all the others from the window.
+    *
+    * It is asked at every reading, and has to return the same for the same two: a
+    * new object each time would pass for a change each time.
+    */
+    @property CompleteValueCallback onCompleteValue() pure const nothrow
+    {
+        return _onCompleteValue;
+    }
+
+    /// ditto
+    @property void onCompleteValue(CompleteValueCallback callback) pure nothrow
+    {
+        _onCompleteValue = callback;
+    }
+
 protected:
     @property bool defaultValueWasSet() pure const nothrow
     {
@@ -196,6 +220,7 @@ protected:
         return _flags != 0 
 			|| _onGetReadOnlyValue != null
 			|| _onCoerceValue != null
+			|| _onCompleteValue != null
 			|| !_onPropertyChanged.empty;
     }
 
@@ -268,6 +293,9 @@ private:
         if (_onCoerceValue == null)
             _onCoerceValue = baseMetadata._onCoerceValue;
 
+        if (_onCompleteValue == null)
+            _onCompleteValue = baseMetadata._onCompleteValue;
+
         _flags |= (baseMetadata._flags & Flags.userDefinedFlagsMask);
     }
 
@@ -275,6 +303,7 @@ private:
     GetReadOnlyValueCallback    _onGetReadOnlyValue;
     PropertyChangedCallbackList _onPropertyChanged;
     CoerceValueCallback         _onCoerceValue;
+    CompleteValueCallback       _onCompleteValue;
     ushort                      _flags;
 }
 

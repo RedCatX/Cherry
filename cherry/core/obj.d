@@ -126,6 +126,12 @@ class CherryObject : DispatcherObject
         if (auto readOnlyGet = metadata.onGetReadOnlyValue)
             return readOnlyGet(this);
 
+        if (auto complete = metadata.onCompleteValue)
+        {
+            auto value = completeValue(property, complete, metadata.inherits);
+            return value.empty ? Value(metadata.defaultValue) : value;
+        }
+
         ValueOrigin origin;
         if (auto own = findOwnValue(property, origin))
             return Value(*own);
@@ -304,7 +310,7 @@ class CherryObject : DispatcherObject
         immutable reachesOthers = isInherited(property);
         Former former;
         if (reachesOthers)
-            former = Former(findValueBelow(property));
+            former = handedDown(property);
 
         // Read through getValue rather than the table, so an inherited value or
         // a computed read-only one is what gets compared -- the removal only
@@ -321,7 +327,7 @@ class CherryObject : DispatcherObject
         if (oldValue != newValue)
             notifyChanged(property, *metadataFor(property, this), oldValue, newValue);
 
-        if (reachesOthers && former.differs(findValueBelow(property)))
+        if (reachesOthers && former.differs(handedDown(property)))
             tellBelow(property, former);
     }
 
@@ -494,9 +500,10 @@ protected:
     {
         foreach (property; inheritedProperties())
         {
-            auto before = Former(former is null ? null : former.findValueBelow(property));
+            auto before = former is null ? Former.init : former.handedDown(property);
+            const parent = inheritanceParent;
 
-            if (before.differs(findInheritedValue(property)))
+            if (before.differs(parent is null ? Former.init : parent.handedDown(property)))
                 inheritedValueChanged(property, before);
         }
     }
@@ -575,7 +582,7 @@ private:
         immutable reachesOthers = isInherited(property);
         Former former;
         if (reachesOthers)
-            former = Former(findValueBelow(property));
+            former = handedDown(property);
 
         Value oldValue = getValue(property);
 
@@ -597,6 +604,7 @@ private:
         // Nothing is stronger than an assigned value but what lies in the
         // layers, and few objects have any.
         Value newValue = origin == ValueOrigin.local && !_layers.length
+                         && metadata.onCompleteValue is null
             ? value
             : getValue(property);
 
@@ -605,7 +613,7 @@ private:
 
         // 5. Tell those who inherit it, whether or not anything changed here:
         //    the value may be one that this object only hands down.
-        if (reachesOthers && former.differs(findValueBelow(property)))
+        if (reachesOthers && former.differs(handedDown(property)))
             tellBelow(property, former);
     }
 
@@ -628,11 +636,17 @@ private:
     /// ditto
     void inheritedValueChanged(immutable(Property) property, ref const(Former) former)
     {
+        auto metadata = metadataFor(property, this);
+
+        if (metadata.onCompleteValue !is null && metadata.inherits)
+        {
+            completedValueChanged(property, *metadata, former);
+            return;
+        }
+
         // A value of its own covers the change, for it and for all below it.
         if (hasOwnValue(property))
             return;
-
-        auto metadata = metadataFor(property, this);
 
         if (metadata.inherits && metadata.onGetReadOnlyValue is null)
         {
@@ -648,6 +662,24 @@ private:
         }
 
         tellBelow(property, former);
+    }
+
+   /*
+    * The same for a property whose values are completed by the ones under them.  A
+    * value of its own covers no more than it says.
+    */
+    void completedValueChanged(immutable(Property) property,
+                               ref immutable(PropertyMetadata) metadata,
+                               ref const(Former) former)
+    {
+        auto own = Former(completeOver(property, metadata.onCompleteValue, Value(former.value)));
+
+        if (!own.differs(handedDown(property)))
+            return;
+
+        notifyChanged(property, metadata,
+                      own.existed ? own.value : Value(metadata.defaultValue), getValue(property));
+        tellBelow(property, own);
     }
 
    /*
@@ -731,6 +763,69 @@ private:
     }
 
    /*
+    * What an object right below this one inherits, whichever way the property
+    * works.
+    */
+    Former handedDown(immutable(Property) property) const
+    {
+        if (auto complete = metadataFor(property, this).onCompleteValue)
+            return Former(completeValue(property, complete));
+
+        return Former(findValueBelow(property));
+    }
+
+   /*
+    * The value of a property that completes them, made of all there are from here
+    * up; empty when there are none.
+    */
+    Value completeValue(immutable(Property) property, CompleteValueCallback complete,
+                        bool inherits = true) const
+    {
+        const parent = inherits ? inheritanceParent : null;
+        auto under = parent is null ? Value.init : parent.completeValue(property, complete);
+
+        return completeOver(property, complete, under);
+    }
+
+    /// ditto, of the ones this object was given and one that lies under them.
+    Value completeOver(immutable(Property) property, CompleteValueCallback complete,
+                       Value under) const
+    {
+        void put(ref const Value own)
+        {
+            under = complete(own, under);
+        }
+
+        auto assigned = property.id in _values;
+
+        if (_layers.length)
+        {
+            // Strongest first in there, and here the weakest has to come first.
+            immutable first = layersFrom(property.id, ValueOrigin.max);
+            size_t end = first;
+
+            while (end < _layers.length && _layers[end].property == property.id)
+                ++end;
+
+            foreach_reverse (ref layer; _layers[first .. end])
+            {
+                if (assigned !is null && layer.origin > ValueOrigin.local)
+                {
+                    put(*assigned);
+                    assigned = null;
+                }
+
+                put(layer.value);
+            }
+        }
+
+        if (assigned !is null)
+            put(*assigned);
+
+        return under;
+    }
+
+   /*
     * An inherited value as it was before a change, and whether there was one.
     */
     struct Former
@@ -744,9 +839,15 @@ private:
             }
         }
 
-        bool differs(const(Value)* now) const
+        this(Value value)
         {
-            return existed ? now is null || value != *now : now !is null;
+            existed = !value.empty;
+            this.value = value;
+        }
+
+        bool differs(const Former now) const
+        {
+            return existed ? !now.existed || value != now.value : now.existed;
         }
 
         bool  existed;
@@ -853,4 +954,115 @@ alias PropertyChangedHandler = void delegate(CherryObject sender,
                                              const(Value) oldValue,
                                              const(Value) newValue);
 
+unittest
+{
+    // A property whose values are completed by the ones under them: here a text of
+    // three letters, with a dot for each that is left open.
+    static Value fill(const(Value) value, const(Value) under)
+    {
+        if (under.empty)
+            return Value(value);
 
+        auto letters = value.get!string.dup;
+        foreach (i, ref letter; letters)
+            if (letter == '.')
+                letter = under.get!string[i];
+
+        return Value(letters.idup);
+    }
+
+    static class Node : CherryObject
+    {
+        Node   parent;
+        Node[] children;
+
+        Node add()
+        {
+            auto child = new Node;
+            children ~= child;
+            child.parent = this;
+            child.listen();
+            child.inheritanceParentChanged(null);
+            return child;
+        }
+
+        void listen()
+        {
+            onPropertyChanged ~= (CherryObject, immutable(Property), const(Value) was, const(Value) now) {
+                heard ~= was.get!string ~ ">" ~ now.get!string;
+            };
+        }
+
+        string[] take() { auto all = heard; heard = null; return all; }
+        string[] heard;
+
+    protected:
+        override @property const(CherryObject) inheritanceParent() const { return parent; }
+
+        override void eachInheritanceChild(scope void delegate(CherryObject) visit)
+        {
+            foreach (child; children)
+                visit(child);
+        }
+    }
+
+    PropertyMetadata meta;
+    meta.defaultValue = Value("...");
+    meta.inherits = true;
+    meta.onCompleteValue = &fill;
+    auto letters = Property.register("letters", getRtti!string(), getRtti!Node(), meta);
+
+    string of(Node node)
+    {
+        return node.getValue(letters).get!string;
+    }
+
+    auto top = new Node;
+    top.listen();
+    auto middle = top.add();
+    auto low = middle.add();
+
+    assert(of(low) == "...", "the default, as nobody has said anything");
+    assert(low.take is null);
+
+    // One value covers another only where it says something.
+    top.setValue(letters, Value("abc"));
+    middle.setValue(letters, Value(".X."));
+    assert(of(top) == "abc" && of(middle) == "aXc" && of(low) == "aXc");
+    assert(top.take == ["...>abc"]);
+    assert(middle.take == ["...>abc", "abc>aXc"] && low.take == ["...>abc", "abc>aXc"]);
+
+    // So a change above comes through, for the one with a value and for those below.
+    top.setValue(letters, Value("def"));
+    assert(of(middle) == "dXf" && of(low) == "dXf");
+    assert(middle.take == ["aXc>dXf"] && low.take == ["aXc>dXf"]);
+
+    // And one that is covered is none for them.
+    top.setValue(letters, Value("dzf"));
+    assert(top.take == ["abc>def", "def>dzf"] && middle.take is null && low.take is null);
+
+    // The same between the values that one object has from several sides, in the order
+    // of their strength and not of their coming.
+    middle.setValue(letters, ValueOrigin.animation, Value("..Z"));
+    middle.setValue(letters, ValueOrigin.theme, Value("tt."));
+    middle.setValue(letters, ValueOrigin.style, Value("s.."));
+    assert(of(middle) == "sXZ" && of(low) == "sXZ");
+    middle.clearValue(letters);
+    assert(of(middle) == "stZ");
+    assert(middle.valueOrigin(letters) == ValueOrigin.animation, "the strongest one there is");
+    middle.clearValue(letters, ValueOrigin.animation);
+    middle.clearValue(letters, ValueOrigin.style);
+    assert(of(middle) == "ttf");
+    middle.clearValue(letters, ValueOrigin.theme);
+    assert(of(middle) == "dzf" && of(low) == "dzf");
+
+    // Another place in the tree brings other values to complete them with.
+    low.setValue(letters, Value("..L"));
+    low.take();
+    low.parent = null;
+    low.inheritanceParentChanged(middle);
+    assert(of(low) == "..L" && low.take == ["dzL>..L"]);
+
+    low.clearValue(letters);
+    assert(of(low) == "...", "and the default is back when nothing is left");
+}
