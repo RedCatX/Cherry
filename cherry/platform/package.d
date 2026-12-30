@@ -19,7 +19,8 @@ version (Windows)
     import cherry.platform.win32.eventloop : Win32EventLoop;
     import cherry.platform.win32.render : D2DWindowRenderer;
     import cherry.platform.win32.text : DWriteTextService, win32SystemTextFormat = systemTextFormat;
-    import cherry.platform.win32.window : Win32Window, win32SystemKeyRepeat = systemKeyRepeat;
+    import cherry.platform.win32.window : Win32Window, win32SystemKeyRepeat = systemKeyRepeat,
+        win32SystemWheelStep = systemWheelStep;
 }
 
 /**
@@ -175,6 +176,24 @@ KeyRepeat systemKeyRepeat()
 }
 
 /**
+ * How far the user has a notch of the wheel scroll.
+ *
+ * It is asked for with every turn of the wheel, and so a change of the setting is
+ * noticed at once.
+ */
+WheelStep systemWheelStep()
+{
+    version (Windows)
+    {
+        return win32SystemWheelStep();
+    }
+    else
+    {
+        return WheelStep.init;
+    }
+}
+
+/**
  * The colours the user has chosen for the desktop.
  *
  * Read from the settings each time, so whoever needs them often keeps them until a
@@ -222,4 +241,12 @@ unittest
     immutable repeat = systemKeyRepeat();
     assert(repeat.delay >= 250 && repeat.delay <= 1000);
     assert(repeat.interval >= 33 && repeat.interval <= 400);
+}
+
+unittest
+{
+    // A hundred is as far as the settings go, but for the whole page.
+    immutable step = systemWheelStep();
+    assert(step.lines <= 100 || step.lines == WheelStep.page);
+    assert(step.chars <= 100);
 }

@@ -112,6 +112,21 @@ struct KeyRepeat
 }
 
 /**
+ * How far one notch of a mouse wheel scrolls: so many lines down, or so many
+ * characters to the side.
+ */
+struct WheelStep
+{
+    /// What stands for as much as is seen at once.
+    enum page = uint.max;
+
+    /// What Windows starts out with.
+    uint lines = 3;
+    /// ditto
+    uint chars = 3;
+}
+
+/**
  * Receives normalized notifications from a platform window.  Implemented by
  * the framework's Window; platform code is a dumb driver that only reports
  * what happened -- all policy (closing behavior, routing, hit-testing)

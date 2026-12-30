@@ -19,6 +19,8 @@ private enum LPARAM ENDSESSION_LOGOFF_ = 0x80000000;
 private extern (Windows) HRESULT DwmSetWindowAttribute(HWND hwnd, DWORD attribute,
                                                        const(void)* value, DWORD size) nothrow @nogc;
 private enum DWORD DWMWA_USE_IMMERSIVE_DARK_MODE_ = 20;
+private enum UINT SPI_GETWHEELSCROLLCHARS_ = 0x006C;
+private enum UINT WHEEL_PAGESCROLL_ = uint.max;
 
 // Bit 30 of the lParam of a key message: the key was already down, so this one
 // came from the auto-repeat rather than from the user pressing anything.
@@ -49,6 +51,28 @@ KeyRepeat systemKeyRepeat() nothrow @nogc
         repeat.interval = 33 + (31 - cast(int) speed) * (400 - 33) / 31;
 
     return repeat;
+}
+
+/**
+ * How far the user has a notch of the wheel scroll, from the settings of the mouse.
+ *
+ * Windows has the same number for the whole page as WheelStep has.
+ */
+WheelStep systemWheelStep() nothrow @nogc
+{
+    static assert(WheelStep.page == WHEEL_PAGESCROLL_);
+
+    WheelStep step;
+
+    UINT lines;
+    if (SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0))
+        step.lines = lines;
+
+    UINT chars;
+    if (SystemParametersInfoW(SPI_GETWHEELSCROLLCHARS_, 0, &chars, 0))
+        step.chars = chars;
+
+    return step;
 }
 
 /**
