@@ -211,18 +211,18 @@ class LinearGradientBrush : GradientBrush
         PropertyMetadata startMeta;
         startMeta.defaultValue = Value(Point(0, 0));
 
-        startPointProperty = Property.register("startPoint",
+        startProperty = Property.register("start",
             getRtti!Point(), getRtti!LinearGradientBrush(), startMeta);
 
         PropertyMetadata endMeta;
         endMeta.defaultValue = Value(Point(0, 1));
 
-        endPointProperty = Property.register("endPoint",
+        endProperty = Property.register("end",
             getRtti!Point(), getRtti!LinearGradientBrush(), endMeta);
     }
 
-    static immutable(Property) startPointProperty;
-    static immutable(Property) endPointProperty;
+    static immutable(Property) startProperty;
+    static immutable(Property) endProperty;
 
     this()
     {
@@ -240,25 +240,25 @@ class LinearGradientBrush : GradientBrush
     /// Where the ramp begins and ends, as fractions of what is being filled.
     @property Point start() const
     {
-        return getValue(startPointProperty).get!Point;
+        return getValue(startProperty).get!Point;
     }
 
     /// ditto
     @property void start(Point value)
     {
-        setValue(startPointProperty, Value(value));
+        setValue(startProperty, Value(value));
     }
 
     /// ditto
     @property Point end() const
     {
-        return getValue(endPointProperty).get!Point;
+        return getValue(endProperty).get!Point;
     }
 
     /// ditto
     @property void end(Point value)
     {
-        setValue(endPointProperty, Value(value));
+        setValue(endProperty, Value(value));
     }
 }
 
@@ -314,6 +314,15 @@ unittest
 
     auto bare = new LinearGradientBrush;
     assert(bare.stops.length == 0, "no colours means nothing to paint, not a guess");
+}
+
+unittest
+{
+    // Registered under the names they are read by, which markup goes by.
+    import cherry.core.property : propertyOf;
+
+    assert(propertyOf!(LinearGradientBrush, "start").name == "start");
+    assert(propertyOf!(LinearGradientBrush, "end").name == "end");
 }
 
 unittest
