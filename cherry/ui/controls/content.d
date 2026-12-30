@@ -58,65 +58,36 @@ class ContentControl : Control
     */
     final @property inout(Element) content() inout pure nothrow @safe @nogc
     {
-        return _content;
+        return _content.element;
     }
 
     /// ditto
     final @property void content(Element value)
     {
-        if (value is _content)
-            return;
-
-        // The one step that can refuse, and so the first.
-        if (value !is null)
-            adoptChild(value);
-
-        auto old = _content;
-
-        _content = value;
-
-        // A new array every time: somebody may still be walking the old one.
-        _children = value is null ? null : [value];
-
-        if (old !is null)
-        {
-            releaseChild(old);
-            invalidateMeasure();
-        }
-
-        // Telling them goes last, because it runs somebody else's code, and that
-        // may well change the content again -- in which case the element that
-        // was on its way in is already out, and has nothing to be told.
-        if (old !is null)
-            announceDetached(old);
-        if (value !is null && value is _content)
-            announceAttached(value);
+        replaceChild(_content, value);
     }
 
     /// The content as the tree sees it; see Element.logicalChildren.
     override @property ChildrenView logicalChildren()
     {
-        return ChildrenView(_children);
+        return _content.view;
     }
 
     /// ditto
     override @property size_t childCount() const pure nothrow @nogc
     {
-        return _content is null ? 0 : 1;
+        return _content.count;
     }
 
 protected:
     override void detachChild(Element child)
     {
-        assert(child is _content);
+        assert(child is content);
         content = null;
     }
 
 private:
-    Element   _content;
-    // The content again, as the array logicalChildren hands out, so that
-    // walking the tree allocates nothing.
-    Element[] _children;
+    OnlyChild _content;
 }
 
 version (unittest)

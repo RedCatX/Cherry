@@ -59,9 +59,9 @@ enum VerticalAlignment
  * is here is the three members a container answers with -- childCount,
  * logicalChildren and detachChild -- and the four it calls: adoptChild and
  * releaseChild when a child comes and goes, and announceAttached and
- * announceDetached to tell the child, once the container is done.  Everything
- * that walks the tree goes through the first three and never has to know which
- * container it is in.
+ * announceDetached to tell the child, once the container is done.  A container
+ * of one has all four in replaceChild.  Everything that walks the tree goes
+ * through the first three and never has to know which container it is in.
  *
  * Invariants, kept by adoptChild and releaseChild:
  *   - a child's parent is always the element that keeps it;
@@ -1908,6 +1908,42 @@ protected:
         child.onDetached(this);
     }
 
+   /**
+    * Puts another child, or null for none, in the place of the only one: the
+    * whole of what a container of one does about its children.  The same child
+    * again is no change.
+    *
+    * Throws: what verifyAdoptable does, except that null is fine.  The child
+    * that was there then stays.
+    */
+    final void replaceChild(ref OnlyChild place, Element value)
+    {
+        auto old = place.element;
+
+        if (value is old)
+            return;
+
+        // The one step that can refuse, and so the first.
+        if (value !is null)
+            adoptChild(value);
+
+        place = OnlyChild(value);
+
+        if (old !is null)
+        {
+            releaseChild(old);
+            invalidateMeasure();
+        }
+
+        // Telling them goes last, because it runs somebody else's code, and that
+        // may well change the child again -- in which case the element that was
+        // on its way in is already out, and has nothing to be told.
+        if (old !is null)
+            announceDetached(old);
+        if (value !is null && value is place.element)
+            announceAttached(value);
+    }
+
 private:
     static void enabledChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
     {
@@ -2881,6 +2917,53 @@ struct ChildrenView
     }
 
     size_t opDollar() const pure nothrow @nogc
+    {
+        return _items.length;
+    }
+
+    private Element[] _items;
+}
+
+/**
+ * Where a container of one keeps its child: a border, a control with content.
+ *
+ * It is written by Element.replaceChild and by nothing else, and what the
+ * container answers with is read from it:
+ * ---
+ * final @property inout(Element) child() inout { return _child.element; }
+ * final @property void child(Element value) { replaceChild(_child, value); }
+ *
+ * override @property ChildrenView logicalChildren() { return _child.view; }
+ * override @property size_t childCount() const { return _child.count; }
+ * protected override void detachChild(Element) { child = null; }
+ *
+ * private OnlyChild _child;
+ * ---
+ */
+struct OnlyChild
+{
+    private this(Element element) pure nothrow
+    {
+        // A new array every time: somebody may still be walking the old one.
+        // It is there so that walking the tree allocates nothing.
+        if (element !is null)
+            _items = [element];
+    }
+
+    /// The child, or null for none.
+    @property inout(Element) element() inout pure nothrow @safe @nogc
+    {
+        return _items.length ? _items[0] : null;
+    }
+
+    /// The child as the tree sees it; see Element.logicalChildren.
+    @property ChildrenView view() pure nothrow @nogc
+    {
+        return ChildrenView(_items);
+    }
+
+    /// One or none; see Element.childCount.
+    @property size_t count() const pure nothrow @safe @nogc
     {
         return _items.length;
     }
