@@ -157,6 +157,14 @@ interface PlatformWindowHost
     void onMouseMove(int x, int y);
 
    /**
+    * The wheel was turned, or two fingers were moved over a touchpad.
+    *
+    * How far is counted in notches of a wheel, to the right and down.  They need
+    * not be whole ones: a touchpad and a smooth wheel report many small parts.
+    */
+    void onMouseWheel(float right, float down, ModifierKeys modifiers, int x, int y);
+
+   /**
     * The window no longer has the pointer, whether it gave it up or something
     * took it.
     *

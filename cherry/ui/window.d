@@ -345,6 +345,12 @@ private:
             this.outer.platformMouseMove(x, y);
         }
 
+        void onMouseWheel(float right, float down, ModifierKeys modifiers, int x, int y)
+        {
+            if (auto target = this.outer.mouseTarget(x, y))
+                target.raiseEvent(new MouseWheelEventArgs(mouseWheelEvent, right, down, modifiers, x, y));
+        }
+
         void onMouseLeave()
         {
             this.outer.platformMouseLeave();
@@ -2972,4 +2978,80 @@ unittest
 
     w.platform.host.onKeyDown(Key.enter, ModifierKeys.none, false);
     assert(entered == 1);
+}
+
+unittest
+{
+    // The wheel goes to what is under the mouse and up from there, whoever has
+    // the keyboard, and to whoever holds the mouse if somebody does.
+    string[] log;
+
+    auto w = makeWindow();
+    auto host = new Zone("host", &log, Rect(0, 0, 200, 100));
+    auto left = new Zone("left", &log, Rect(0, 0, 100, 100));
+    auto right = new Zone("right", &log, Rect(100, 0, 100, 100));
+    host.children.add(left);
+    host.children.add(right);
+    w.window.content = host;
+    w.window.updateLayout();
+
+    Element source;
+    MouseWheelEventArgs seen;
+
+    host.onMouseWheel ~= (Element sender, RoutedEventArgs args) {
+        source = args.source;
+        seen = cast(MouseWheelEventArgs) args;
+    };
+
+    w.platform.host.onMouseWheel(0, 0.25, ModifierKeys.shift, 150, 20);
+    assert(source is right);
+    assert(seen.deltaX == 0 && seen.deltaY == 0.25f && seen.modifiers == ModifierKeys.shift);
+    assert(seen.getPosition(right) == Point(50, 20) && seen.button == MouseButton.none);
+
+    left.captureMouse();
+    w.platform.host.onMouseWheel(-1, 0, ModifierKeys.none, 150, 20);
+    assert(source is left && seen.deltaX == -1);
+    left.releaseMouseCapture();
+
+    right.enabled = false;
+    w.platform.host.onMouseWheel(0, 1, ModifierKeys.none, 150, 20);
+    assert(source is host, "a disabled one is not asked, and what it is in is");
+}
+
+version (Windows) unittest
+{
+    // What Windows says of the wheel: parts of a notch, down for towards the user,
+    // and a place on the screen that may well be left of it.
+    import core.sys.windows.windows;
+
+    auto window = new Window;
+    scope (exit) window.close();
+
+    auto handle = cast(HWND) window.platformWindow.nativeHandle;
+    SetWindowPos(handle, null, -500, -300, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+
+    MouseWheelEventArgs seen;
+    window.onMouseWheel ~= (Element sender, RoutedEventArgs args) {
+        seen = cast(MouseWheelEventArgs) args;
+    };
+
+    void turn(UINT message, short amount)
+    {
+        auto at = POINT(30, 40);
+        ClientToScreen(handle, &at);
+        assert(at.x < 0 && at.y < 0);
+
+        SendMessageW(handle, message, MAKEWPARAM(0, amount),
+                     MAKELPARAM(cast(ushort) at.x, cast(ushort) at.y));
+    }
+
+    turn(WM_MOUSEWHEEL, -30);
+    assert(seen.deltaX == 0 && seen.deltaY == 0.25f);
+    assert(seen.x == 30 && seen.y == 40);
+
+    turn(WM_MOUSEWHEEL, 240);
+    assert(seen.deltaY == -2);
+
+    turn(WM_MOUSEHWHEEL, 120);
+    assert(seen.deltaX == 1 && seen.deltaY == 0);
 }

@@ -75,6 +75,48 @@ private:
 }
 
 /**
+ * Arguments of the wheel event: how far it was turned, and what was held down.
+ *
+ * The distance is counted in notches of a wheel, and how much one of them scrolls
+ * is up to whoever scrolls.  A touchpad and a smooth wheel report parts of a
+ * notch, so a handler that waits for a whole one has to add them up.
+ */
+class MouseWheelEventArgs : MouseEventArgs
+{
+    this(immutable(RoutedEvent) routedEvent, float deltaX, float deltaY,
+         ModifierKeys modifiers, float x, float y)
+    {
+        super(routedEvent, MouseButton.none, x, y);
+        _deltaX = deltaX;
+        _deltaY = deltaY;
+        _modifiers = modifiers;
+    }
+
+    /// How far to go to the right, or to the left if it is negative.
+    @property float deltaX() pure const nothrow
+    {
+        return _deltaX;
+    }
+
+    /// How far to go down, or up if it is negative.
+    @property float deltaY() pure const nothrow
+    {
+        return _deltaY;
+    }
+
+    /// Which modifiers were held; a bit field, as with KeyEventArgs.
+    @property ModifierKeys modifiers() pure const nothrow
+    {
+        return _modifiers;
+    }
+
+private:
+    float        _deltaX;
+    float        _deltaY;
+    ModifierKeys _modifiers;
+}
+
+/**
  * Arguments of the key events: which key, what was held down with it, and
  * whether the auto-repeat produced it rather than the user.
  *
@@ -159,6 +201,8 @@ immutable RoutedEvent mouseDownEvent;
 immutable RoutedEvent mouseUpEvent;
 /// ditto
 immutable RoutedEvent mouseMoveEvent;
+/// ditto
+immutable RoutedEvent mouseWheelEvent;
 
 /**
  * The pointer arrived over an element, or left it.
@@ -224,6 +268,7 @@ shared static this()
     mouseDownEvent  = RoutedEvent.register("onMouseDown", RoutingStrategy.bubble, getRtti!Element());
     mouseUpEvent    = RoutedEvent.register("onMouseUp", RoutingStrategy.bubble, getRtti!Element());
     mouseMoveEvent  = RoutedEvent.register("onMouseMove", RoutingStrategy.bubble, getRtti!Element());
+    mouseWheelEvent = RoutedEvent.register("onMouseWheel", RoutingStrategy.bubble, getRtti!Element());
     mouseEnterEvent = RoutedEvent.register("onMouseEnter", RoutingStrategy.direct, getRtti!Element());
     mouseLeaveEvent = RoutedEvent.register("onMouseLeave", RoutingStrategy.direct, getRtti!Element());
     mouseCaptureLostEvent = RoutedEvent.register("onMouseCaptureLost",
@@ -245,6 +290,7 @@ shared static this()
     mouseDownEvent.registerClassHandler(getRtti!Element(), &Element.callHandleMouseDown);
     mouseUpEvent.registerClassHandler(getRtti!Element(), &Element.callHandleMouseUp);
     mouseMoveEvent.registerClassHandler(getRtti!Element(), &Element.callHandleMouseMove);
+    mouseWheelEvent.registerClassHandler(getRtti!Element(), &Element.callHandleMouseWheel);
     mouseEnterEvent.registerClassHandler(getRtti!Element(), &Element.callHandleMouseEnter);
     mouseLeaveEvent.registerClassHandler(getRtti!Element(), &Element.callHandleMouseLeave);
     mouseCaptureLostEvent.registerClassHandler(getRtti!Element(),
@@ -276,6 +322,12 @@ shared static this()
 @property auto onMouseMove(Element element)
 {
     return routedAccessor(element, mouseMoveEvent);
+}
+
+/// ditto
+@property auto onMouseWheel(Element element)
+{
+    return routedAccessor(element, mouseWheelEvent);
 }
 
 /// ditto
@@ -475,6 +527,12 @@ unittest
             seen ~= "move";
         }
 
+        protected override void handleMouseWheel(RoutedEventArgs args)
+        {
+            super.handleMouseWheel(args);
+            seen ~= "wheel";
+        }
+
         protected override void handleMouseEnter(RoutedEventArgs args)
         {
             super.handleMouseEnter(args);
@@ -508,12 +566,13 @@ unittest
     probe.seen = null;
     probe.raiseEvent(new MouseEventArgs(mouseUpEvent, MouseButton.left, 7, 9));
     probe.raiseEvent(new MouseEventArgs(mouseMoveEvent, MouseButton.none, 7, 9));
+    probe.raiseEvent(new MouseWheelEventArgs(mouseWheelEvent, 0, 1, ModifierKeys.none, 7, 9));
     probe.raiseEvent(new MouseEventArgs(mouseEnterEvent, MouseButton.none, 7, 9));
     probe.raiseEvent(new MouseEventArgs(mouseLeaveEvent, MouseButton.none, 7, 9));
     probe.raiseEvent(new RoutedEventArgs(mouseCaptureLostEvent));
 
-    assert(probe.seen == ["up", "move", "enter", "leave", "capture-lost"],
-           "all six wired, each to its own");
+    assert(probe.seen == ["up", "move", "wheel", "enter", "leave", "capture-lost"],
+           "all seven wired, each to its own");
 }
 
 unittest

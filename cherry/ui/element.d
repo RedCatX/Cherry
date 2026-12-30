@@ -1614,6 +1614,12 @@ package:
     }
 
     /// ditto
+    static void callHandleMouseWheel(Element sender, RoutedEventArgs args)
+    {
+        sender.handleMouseWheel(args);
+    }
+
+    /// ditto
     static void callHandleMouseEnter(Element sender, RoutedEventArgs args)
     {
         sender.handleMouseEnter(args);
@@ -1697,6 +1703,11 @@ protected:
 
     /// ditto
     void handleMouseMove(RoutedEventArgs args)
+    {
+    }
+
+    /// ditto
+    void handleMouseWheel(RoutedEventArgs args)
     {
     }
 

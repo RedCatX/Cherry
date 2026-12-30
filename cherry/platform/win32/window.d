@@ -514,6 +514,15 @@ private:
                 notify({ _host.onMouseMove(mouseX(lParam), mouseY(lParam)); });
                 return 0;
 
+            case WM_MOUSEWHEEL:
+                // Windows counts turning away from the user, which scrolls up.
+                turnWheel(0, -notches(wParam), lParam);
+                return 0;
+
+            case WM_MOUSEHWHEEL:
+                turnWheel(notches(wParam), 0, lParam);
+                return 0;
+
             case WM_CAPTURECHANGED:
                 // Sent whoever took it away, including ourselves -- which is
                 // what makes it the one place the host can trust.
@@ -634,6 +643,21 @@ private:
         tracking.hwndTrack = hwnd;
 
         _trackingLeave = TrackMouseEvent(&tracking) != FALSE;
+    }
+
+    /// Passes a turn of the wheel on.  Alone among the messages of the mouse it
+    /// says where on the screen that was, and not where in the window.
+    void turnWheel(float right, float down, LPARAM lParam) nothrow
+    {
+        auto at = POINT(mouseX(lParam), mouseY(lParam));
+        ScreenToClient(_hwnd, &at);
+
+        notify({ _host.onMouseWheel(right, down, currentModifiers(), at.x, at.y); });
+    }
+
+    static float notches(WPARAM wParam) pure nothrow @nogc
+    {
+        return cast(float) cast(short) HIWORD(cast(DWORD) wParam) / WHEEL_DELTA;
     }
 
     static int mouseX(LPARAM lParam) pure nothrow @nogc
