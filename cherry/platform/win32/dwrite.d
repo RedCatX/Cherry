@@ -84,6 +84,16 @@ struct DWRITE_TEXT_METRICS
     uint  lineCount;
 }
 
+/// How far the ink reaches out of the room of the layout on each side, and less
+/// than zero where it does not get that far.
+struct DWRITE_OVERHANG_METRICS
+{
+    float left;
+    float top;
+    float right;
+    float bottom;
+}
+
 struct DWRITE_LINE_METRICS
 {
     uint  length;
@@ -207,7 +217,7 @@ extern (Windows):
     HRESULT Draw(void* clientDrawingContext, void* renderer, float originX, float originY);
     HRESULT GetLineMetrics(DWRITE_LINE_METRICS* lineMetrics, uint maxLineCount, uint* actualLineCount);
     HRESULT GetMetrics(DWRITE_TEXT_METRICS* textMetrics);
-    HRESULT GetOverhangMetrics(void* overhangs);
+    HRESULT GetOverhangMetrics(DWRITE_OVERHANG_METRICS* overhangs);
     HRESULT GetClusterMetrics(void* clusterMetrics, uint maxClusterCount, uint* actualClusterCount);
     HRESULT DetermineMinWidth(float* minWidth);
     HRESULT HitTestPoint(float pointX, float pointY, BOOL* isTrailingHit, BOOL* isInside, void* hitTestMetrics);

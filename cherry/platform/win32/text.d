@@ -184,11 +184,25 @@ final class DWriteTextService : TextService
             throw new Exception(failed("Failed to measure the DirectWrite text layout.", hr));
         }
 
+        DWRITE_OVERHANG_METRICS overhang;
+        hr = layout.GetOverhangMetrics(&overhang);
+        if (hr != S_OK)
+        {
+            layout.Release();
+            throw new Exception(failed("Failed to measure the ink of the DirectWrite text layout.", hr));
+        }
+
+        // One pixel more on each side: the overhang is that of the outlines, and
+        // neither fitting them to the pixels nor ClearType keeps to them.
+        immutable ink = Rect(-overhang.left - 1, -overhang.top - 1,
+                             overhang.left + width + overhang.right + 2,
+                             overhang.top + height + overhang.bottom + 2);
+
         // width and not widthIncludingTrailingWhitespace: spaces typed at the
         // end of a line do not make an element wider, which is what WPF
         // measures too.
         return new DWriteTextLayout(layout, text, format,
-                                    Size(textMetrics.width, textMetrics.height));
+                                    Size(textMetrics.width, textMetrics.height), ink);
     }
 
 private:
@@ -204,6 +218,7 @@ private:
 final class DWriteTextLayout : TextLayout
 {
     @property Size size() { return _size; }
+    @property Rect ink() { return _ink; }
     @property string text() { return _text; }
     @property TextFormat format() { return _format; }
 
@@ -229,12 +244,13 @@ final class DWriteTextLayout : TextLayout
     }
 
 package:
-    this(IDWriteTextLayout native, string text, TextFormat format, Size size)
+    this(IDWriteTextLayout native, string text, TextFormat format, Size size, Rect ink)
     {
         _native = native;
         _text = text;
         _format = format;
         _size = size;
+        _ink = ink;
     }
 
     /// What Direct2D is given to draw.  Null once disposed.
@@ -245,6 +261,7 @@ private:
     string            _text;
     TextFormat        _format;
     Size              _size;
+    Rect              _ink;
 }
 
 /**

@@ -16,7 +16,7 @@ import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform : systemTextFormat, textService;
-import cherry.platform.render : Color, DrawingContext, FontStyle, FontWeight, Point,
+import cherry.platform.render : Color, DrawingContext, FontStyle, FontWeight, Point, Rect,
                                 Size, TextFormat, TextLayout, TextRendering, TextWrapping;
 import cherry.ui.element;
 import cherry.ui.media.brush : Brush, SolidColorBrush;
@@ -269,15 +269,6 @@ package(cherry.ui) abstract final class SharedTextProperties
  * drawing uses the very object that was measured, so what appears is the size
  * the element asked its parent for.  A change to anything the layout depends on
  * invalidates the measure, and the next pass builds another.
- *
- * One thing it does not do yet, named so that nobody looks for it:
- *
- * renderBounds is the element's own bounds, and text can exceed them.  Accents,
- * descenders and the side bearings of an italic all reach past the box the
- * layout reports, so the region asked for on a repaint is a little too small.
- * DirectWrite will say by how much -- GetOverhangMetrics -- and until something
- * clips, the whole cost is a dirty rectangle that understates itself on a
- * backend which presents the whole window anyway.
  */
 class TextBlock : Element
 {
@@ -354,6 +345,17 @@ class TextBlock : Element
         result.wrapping  = textWrapping;
         result.rendering = textRendering;
         return result;
+    }
+
+   /**
+    * The element's own bounds and the ink of the text, which can exceed them:
+    * accents, descenders and the lean of an italic all reach past the box that
+    * the layout reports.
+    */
+    override @property Rect renderBounds()
+    {
+        immutable own = super.renderBounds;
+        return _layout is null ? own : own.unite(_layout.ink);
     }
 
 protected:

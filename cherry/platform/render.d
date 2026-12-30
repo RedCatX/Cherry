@@ -1264,6 +1264,14 @@ interface TextLayout
     /// The room the text actually takes, in device-independent coordinates.
     @property Size size();
 
+   /**
+    * What the text covers when it is drawn at the origin.
+    *
+    * Not the same as size, and it can be more on any side: an accent, the tail of
+    * a letter or the lean of an italic may reach out of the room that is laid out.
+    */
+    @property Rect ink();
+
     /// What was laid out, and how it was asked for.
     @property string text();
 
@@ -1851,6 +1859,7 @@ version (unittest)
         }
 
         @property Size size() { return _size; }
+        @property Rect ink() { return Rect(0, 0, _size.width, _size.height); }
         @property string text() { return _text; }
         @property TextFormat format() { return _format; }
 
