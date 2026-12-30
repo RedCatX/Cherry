@@ -7,11 +7,15 @@ module cherry.ui.repaint_test;
 
 version (unittest):
 
+import cherry.core.juice.compiler : JuiceCompiler;
 import cherry.core.threading : Dispatcher;
 import cherry.core.threading.testing : withDispatcher;
 import cherry.platform.eventloop : ManualEventLoop;
 import cherry.platform.render;
+import cherry.ui.controls.scrollpresenter : ScrollPresenter;
+import cherry.ui.controls.scrollviewer : ScrollBarMode, ScrollViewer;
 import cherry.ui.element : Element, HorizontalAlignment, TestContainer, VerticalAlignment;
+import cherry.ui.templates : Template;
 
 import std.random : Mt19937, uniform;
 
@@ -340,6 +344,170 @@ unittest
                 assert(surface.isRight, text("seed ", seed, log));
             }
         }
+    });
+}
+
+/// A scroll viewer with nothing of its own to be seen.
+ScrollViewer plainViewer()
+{
+    static class Look
+    {
+        Template bare;
+
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Look { bare: Template { target: ScrollViewer, ScrollPresenter { margin: @padding } } }`,
+                "look.juice", __LINE__));
+        }
+    }
+
+    auto viewer = new ScrollViewer;
+    viewer.template_ = (new Look).bare;
+    viewer.horizontalBar = ScrollBarMode.hidden;
+    viewer.verticalBar = ScrollBarMode.hidden;
+    viewer.horizontalAlignment = HorizontalAlignment.left;
+    viewer.verticalAlignment = VerticalAlignment.top;
+    return viewer;
+}
+
+unittest
+{
+    // Scrolled, with whatever else happens meanwhile: one scroll viewer in another, and
+    // things in both that draw outside of their bounds.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        import std.conv : text;
+
+        foreach (seed; 0 .. 30)
+        {
+            auto random = Mt19937(seed);
+            int any(int from, int to) { return uniform(from, to, random); }
+
+            auto surface = new Surface;
+            uint numbers = 1;
+            Box[] boxes;
+
+            Box boxIn(TestContainer where, int width, int height, int left, int top)
+            {
+                auto box = new Box(numbers++);
+                box.width = width;
+                box.height = height;
+                box.margin = Thickness(left, top, 0, 0);
+                where.children.add(box);
+                boxes ~= box;
+                return box;
+            }
+
+            ScrollViewer[2] viewers;
+            TestContainer[2] sheets;
+
+            foreach (i; 0 .. 2)
+            {
+                viewers[i] = plainViewer();
+                viewers[i].width = i == 0 ? 70 : 30;
+                viewers[i].height = i == 0 ? 50 : 24;
+                viewers[i].margin = Thickness(any(0, 20), any(0, 20), 0, 0);
+                sheets[i] = new TestContainer;
+                viewers[i].content = sheets[i];
+
+                foreach (k; 0 .. 8)
+                    boxIn(sheets[i], any(4, 40), any(4, 30), any(-4, 120), any(-4, 160)).beyond = any(-3, 4) > 0 ? any(1, 5) : 0;
+            }
+
+            boxIn(surface, 60, 40, any(0, 30), any(0, 30));
+            surface.children.add(viewers[0]);
+            sheets[0].children.insert(viewers[1], 4);
+            boxIn(surface, 12, 12, any(0, 80), any(0, 60)).opacity = 0.5f;
+
+            string log;
+
+            foreach (step; 0 .. 50)
+            {
+                log ~= text("\n", step, ":");
+
+                foreach (k; 0 .. any(1, 4))
+                {
+                    auto viewer = viewers[any(0, 2)];
+                    auto box = boxes[any(0, cast(int) boxes.length)];
+
+                    final switch (any(0, 10))
+                    {
+                        case 0, 1, 2, 3:
+                            viewer.offset = Point(any(0, 4) == 0 ? any(0, 90) : viewer.offset.x,
+                                                  any(0, 150) + (any(0, 3) == 0 ? 0.4f : 0));
+                            log ~= text(" offset ", viewer.offset);
+                            break;
+                        case 4:
+                            viewer.padding = Thickness(any(0, 6));
+                            log ~= " padding";
+                            break;
+                        case 5:
+                            viewer.height = any(10, 60);
+                            log ~= " height";
+                            break;
+                        case 6:
+                            box.recolor(numbers++);
+                            log ~= " color";
+                            break;
+                        case 7:
+                            box.margin = Thickness(any(-4, 120), any(-4, 160), 0, 0);
+                            log ~= " move";
+                            break;
+                        case 8:
+                            box.visible = !box.visible;
+                            log ~= " visible";
+                            break;
+                        case 9:
+                            viewer.opacity = [0.5f, 1.0f][any(0, 2)];
+                            log ~= " opacity";
+                            break;
+                    }
+                }
+
+                surface.frame();
+                assert(surface.isRight, text("seed ", seed, log));
+            }
+
+            assert(viewers[0].extent.height > viewers[0].viewport.height, "there was something to scroll");
+        }
+    });
+}
+
+unittest
+{
+    // What is scrolled is drawn where the scroll viewer is, and nothing around it.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto surface = new Surface;
+        auto beside = new Box(1);
+        beside.width = 20;
+        beside.height = 20;
+        beside.margin = Thickness(60, 0, 0, 0);
+        surface.children.add(beside);
+
+        auto viewer = plainViewer();
+        viewer.width = 40;
+        viewer.height = 40;
+        surface.children.add(viewer);
+
+        auto sheet = new TestContainer;
+        viewer.content = sheet;
+        foreach (i; 0 .. 100)
+        {
+            auto row = new Box(10 + i);
+            row.width = 30;
+            row.height = 10;
+            row.margin = Thickness(0, 10 * i, 0, 0);
+            sheet.children.add(row);
+        }
+
+        surface.frame();
+        assert(surface.isRight);
+
+        surface.canvas.drawn = 0;
+        viewer.offset = Point(0, 500);
+        surface.frame();
+        assert(surface.isRight);
+        assert(surface.canvas.drawn == 4, "the rows that are seen");
     });
 }
 
