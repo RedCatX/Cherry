@@ -28,6 +28,9 @@ pragma(lib, "d2d1");
 
 enum D2D1_FACTORY_TYPE_SINGLE_THREADED = 0;
 
+enum D2D1_FIGURE_BEGIN_FILLED = 0;
+enum D2D1_FIGURE_END_CLOSED   = 1;
+
 enum D2D1_RENDER_TARGET_TYPE_DEFAULT  = 0;
 enum D2D1_RENDER_TARGET_TYPE_SOFTWARE = 1;
 enum D2D1_RENDER_TARGET_TYPE_HARDWARE = 2;
@@ -230,6 +233,63 @@ interface ID2D1StrokeStyle : ID2D1Resource
 {
 }
 
+interface ID2D1Geometry : ID2D1Resource
+{
+extern (Windows):
+    HRESULT GetBounds(const(D2D1_MATRIX_3X2_F)* worldTransform, D2D1_RECT_F* bounds);
+    HRESULT GetWidenedBounds(float strokeWidth, ID2D1StrokeStyle strokeStyle,
+                             const(D2D1_MATRIX_3X2_F)* worldTransform,
+                             float flatteningTolerance, D2D1_RECT_F* bounds);
+    HRESULT StrokeContainsPoint(D2D1_POINT_2F point, float strokeWidth, ID2D1StrokeStyle strokeStyle,
+                                const(D2D1_MATRIX_3X2_F)* worldTransform,
+                                float flatteningTolerance, BOOL* contains);
+    HRESULT FillContainsPoint(D2D1_POINT_2F point, const(D2D1_MATRIX_3X2_F)* worldTransform,
+                              float flatteningTolerance, BOOL* contains);
+    HRESULT CompareWithGeometry(ID2D1Geometry inputGeometry,
+                                const(D2D1_MATRIX_3X2_F)* inputGeometryTransform,
+                                float flatteningTolerance, int* relation);
+    HRESULT Simplify(int simplificationOption, const(D2D1_MATRIX_3X2_F)* worldTransform,
+                     float flatteningTolerance, ID2D1SimplifiedGeometrySink geometrySink);
+    HRESULT Tessellate(const(D2D1_MATRIX_3X2_F)* worldTransform, float flatteningTolerance,
+                       void* tessellationSink);
+    HRESULT CombineWithGeometry(ID2D1Geometry inputGeometry, int combineMode,
+                                const(D2D1_MATRIX_3X2_F)* inputGeometryTransform,
+                                float flatteningTolerance, ID2D1SimplifiedGeometrySink geometrySink);
+    HRESULT Outline(const(D2D1_MATRIX_3X2_F)* worldTransform, float flatteningTolerance,
+                    ID2D1SimplifiedGeometrySink geometrySink);
+    HRESULT ComputeArea(const(D2D1_MATRIX_3X2_F)* worldTransform, float flatteningTolerance, float* area);
+    HRESULT ComputeLength(const(D2D1_MATRIX_3X2_F)* worldTransform, float flatteningTolerance, float* length);
+    HRESULT ComputePointAtLength(float length, const(D2D1_MATRIX_3X2_F)* worldTransform,
+                                 float flatteningTolerance, D2D1_POINT_2F* point,
+                                 D2D1_POINT_2F* unitTangentVector);
+    HRESULT Widen(float strokeWidth, ID2D1StrokeStyle strokeStyle,
+                  const(D2D1_MATRIX_3X2_F)* worldTransform, float flatteningTolerance,
+                  ID2D1SimplifiedGeometrySink geometrySink);
+}
+
+/// What the outline of a path is told to.  The one that Open gives has arcs as well,
+/// which come after these.
+interface ID2D1SimplifiedGeometrySink : IUnknown
+{
+extern (Windows):
+    void SetFillMode(int fillMode);
+    void SetSegmentFlags(int vertexFlags);
+    void BeginFigure(D2D1_POINT_2F startPoint, int figureBegin);
+    void AddLines(const(D2D1_POINT_2F)* points, uint pointsCount);
+    void AddBeziers(const(void)* beziers, uint beziersCount);
+    void EndFigure(int figureEnd);
+    HRESULT Close();
+}
+
+interface ID2D1PathGeometry : ID2D1Geometry
+{
+extern (Windows):
+    HRESULT Open(ID2D1SimplifiedGeometrySink* geometrySink);
+    HRESULT Stream(ID2D1SimplifiedGeometrySink geometrySink);
+    HRESULT GetSegmentCount(uint* count);
+    HRESULT GetFigureCount(uint* count);
+}
+
 interface ID2D1Brush : ID2D1Resource
 {
 extern (Windows):
@@ -316,7 +376,7 @@ extern (Windows):
                      float strokeWidth, ID2D1StrokeStyle strokeStyle);
     void FillEllipse(const(D2D1_ELLIPSE)* ellipse, ID2D1Brush brush);
     void DrawGeometry(void* geometry, ID2D1Brush brush, float strokeWidth, ID2D1StrokeStyle strokeStyle);
-    void FillGeometry(void* geometry, ID2D1Brush brush, ID2D1Brush opacityBrush);
+    void FillGeometry(ID2D1Geometry geometry, ID2D1Brush brush, ID2D1Brush opacityBrush);
     void FillMesh(void* mesh, ID2D1Brush brush);
     void FillOpacityMask(void* opacityMask, ID2D1Brush brush, int content,
                          const(D2D1_RECT_F)* destinationRectangle,
@@ -377,7 +437,7 @@ extern (Windows):
     HRESULT CreateEllipseGeometry(const(D2D1_ELLIPSE)* ellipse, void** ellipseGeometry);
     HRESULT CreateGeometryGroup(int fillMode, void** geometries, uint geometriesCount, void** geometryGroup);
     HRESULT CreateTransformedGeometry(void* sourceGeometry, const(D2D1_MATRIX_3X2_F)* transform, void** transformedGeometry);
-    HRESULT CreatePathGeometry(void** pathGeometry);
+    HRESULT CreatePathGeometry(ID2D1PathGeometry* pathGeometry);
     HRESULT CreateStrokeStyle(const(D2D1_STROKE_STYLE_PROPERTIES)* strokeStyleProperties,
                               const(float)* dashes, uint dashesCount,
                               ID2D1StrokeStyle* strokeStyle);

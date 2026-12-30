@@ -376,6 +376,35 @@ struct Rect
 
         return Rect(left, top, right_ - left, bottom_ - top);
     }
+
+    /// The smallest one with all the points in it or on its edge, and `Rect.init` for
+    /// none.  Unlike `unite` it counts what covers nothing, a line for one.
+    static Rect around(const(Point)[] points) pure nothrow @nogc
+    {
+        if (points.length == 0)
+            return Rect.init;
+
+        float left = points[0].x, right = left;
+        float top = points[0].y, bottom = top;
+
+        foreach (point; points[1 .. $])
+        {
+            if (point.x < left)   left = point.x;
+            if (point.x > right)  right = point.x;
+            if (point.y < top)    top = point.y;
+            if (point.y > bottom) bottom = point.y;
+        }
+
+        return Rect(left, top, right - left, bottom - top);
+    }
+}
+
+unittest
+{
+    assert(Rect.around(null) == Rect.init);
+    assert(Rect.around([Point(3, 4)]) == Rect(3, 4, 0, 0));
+    assert(Rect.around([Point(3, 4), Point(-1, 9), Point(5, 6)]) == Rect(-1, 4, 6, 5));
+    assert(Rect.around([Point(3, 4), Point(8, 1)]) == Rect(3, 1, 5, 3));
 }
 
 unittest
@@ -1549,6 +1578,15 @@ interface DrawingContext
     void drawLine(Point from, Point to, Stroke stroke);
 
    /**
+    * Fills the shape with these corners, going from each to the next and from the last
+    * back to the first.  Fewer than three have nothing between them.
+    *
+    * Where the outline crosses itself, what it goes round an even number of times is
+    * outside.  A gradient spans the box around the corners.
+    */
+    void fillPolygon(const(Point)[] points, Paint paint);
+
+   /**
     * Draws a laid-out run of text, its top left corner at the origin.
     *
     * The top left of the box and not the baseline, so that text can be placed
@@ -1715,7 +1753,8 @@ version (unittest)
     class RecordingContext : DrawingContext
     {
         enum Kind { clear, fillRectangle, drawRectangle, fillRoundedRectangle,
-                    drawRoundedRectangle, fillEllipse, drawEllipse, line, text }
+                    drawRoundedRectangle, fillEllipse, drawEllipse, line, text,
+                    fillPolygon }
 
        /**
         * One recorded primitive.  rect carries the transformed bounds of the
@@ -1770,6 +1809,9 @@ version (unittest)
             float  radiusX = 0;
             /// ditto
             float  radiusY = 0;
+
+            /// The corners of a polygon, transformed like everything else.
+            Point[] points;
         }
 
         Entry[] entries;
@@ -1817,6 +1859,14 @@ version (unittest)
                              _transforms.current.transform(to),
                              resolveColor(stroke.paint), stroke, _transforms.current,
                              null, stroke.paint);
+        }
+
+        void fillPolygon(const(Point)[] points, Paint paint)
+        {
+            record(Kind.fillPolygon, Rect.around(points), paint, Stroke.init);
+
+            foreach (point; points)
+                entries[$ - 1].points ~= _transforms.current.transform(point);
         }
 
        /*

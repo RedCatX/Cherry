@@ -247,8 +247,8 @@ private final class D2DDrawingContext : DrawingContext
     this(ID2D1Factory factory, ID2D1RenderTarget target, ID2D1SolidColorBrush brush,
          IDWriteRenderingParams displayParams, IDWriteRenderingParams idealParams)
     {
-        // The factory is here for the stroke styles and nothing else: they are
-        // the one thing this draws with that a target does not make.
+        // The factory is here for the stroke styles and the polygons: they are
+        // what this draws with that a target does not make.
         _factory = factory;
         _target = target;
         _brush = brush;
@@ -337,6 +337,45 @@ private final class D2DDrawingContext : DrawingContext
         if (auto brush = deviceBrush(stroke.paint, span))
             _target.DrawLine(D2D1_POINT_2F(from.x, from.y), D2D1_POINT_2F(to.x, to.y),
                              brush, stroke.thickness, deviceStrokeStyle(stroke));
+    }
+
+   /**
+    * Direct2D has polygons only as paths, which are objects.  One is made for each
+    * drawing and given up again: that takes some microseconds, and what is drawn like
+    * this is small and seldom.
+    */
+    void fillPolygon(const(Point)[] points, Paint paint)
+    {
+        static assert(Point.sizeof == D2D1_POINT_2F.sizeof && Point.x.offsetof == 0);
+
+        if (points.length < 3)
+            return;
+
+        auto brush = deviceBrush(paint, Rect.around(points));
+        if (brush is null)
+            return;
+
+        ID2D1PathGeometry shape;
+        if (_factory.CreatePathGeometry(&shape) != S_OK)
+            return;
+
+        scope (exit) shape.Release();
+
+        ID2D1SimplifiedGeometrySink outline;
+        if (shape.Open(&outline) != S_OK)
+            return;
+
+        // What it crosses twice is outside unless something else is said.
+        auto corners = cast(const(D2D1_POINT_2F)*) points.ptr;
+        outline.BeginFigure(corners[0], D2D1_FIGURE_BEGIN_FILLED);
+        outline.AddLines(corners + 1, cast(uint) points.length - 1);
+        outline.EndFigure(D2D1_FIGURE_END_CLOSED);
+
+        immutable hr = outline.Close();
+        outline.Release();
+
+        if (hr == S_OK)
+            _target.FillGeometry(shape, brush, null);
     }
 
    /**

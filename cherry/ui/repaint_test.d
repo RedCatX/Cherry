@@ -77,6 +77,7 @@ final class Canvas : DrawingContext
     void fillRoundedRectangle(Rect rect, float x, float y, Paint paint) { assert(false); }
     void drawRoundedRectangle(Rect rect, float x, float y, Stroke stroke) { assert(false); }
     void fillEllipse(Rect bounds, Paint paint) { assert(false); }
+    void fillPolygon(const(Point)[] points, Paint paint) { assert(false); }
     void drawEllipse(Rect bounds, Stroke stroke) { assert(false); }
     void drawLine(Point from, Point to, Stroke stroke) { assert(false); }
     void drawText(TextLayout layout, Point origin, Paint paint) { assert(false); }
