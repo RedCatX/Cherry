@@ -361,6 +361,10 @@ private:
         {
             this.outer.platformFocusChanged(focused);
         }
+
+        void onSystemColorsChanged()
+        {
+        }
     }
 
    /**

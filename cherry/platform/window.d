@@ -221,6 +221,15 @@ interface PlatformWindowHost
     * keys has nothing focused in any sense the user can act on.
     */
     void onFocusChanged(bool focused);
+
+   /**
+    * The user may have changed the colours of the system: see systemColors, which
+    * has the new ones by now.
+    *
+    * May have, because a platform need not know what a change of the settings was
+    * about.  Every window is told, and a host compares.
+    */
+    void onSystemColorsChanged();
 }
 
 /**
@@ -243,6 +252,13 @@ interface PlatformWindow
 
     /// Requests a client-area size.
     void setClientSize(int width, int height);
+
+   /**
+    * Whether what the platform draws of the window itself, which is its title bar
+    * and what is seen before the first frame, is to go with dark contents.  Not so
+    * until it is asked for.
+    */
+    void setDark(bool dark);
 
    /**
     * Asks the platform to schedule a repaint of the whole client area

@@ -54,6 +54,11 @@ final class TestPlatformWindow : PlatformWindow
 
     void setTitle(string value) { title = value; }
 
+    /// Whether the title bar has been asked to be dark.
+    bool dark;
+
+    void setDark(bool value) { dark = value; }
+
    /**
     * Every repaint asked for, in order.  A request that named no region
     * records an empty rectangle rather than the client area, so that a

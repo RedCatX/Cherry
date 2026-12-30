@@ -1,5 +1,6 @@
 module cherry.platform;
 
+public import cherry.platform.colors;
 public import cherry.platform.dialog;
 public import cherry.platform.entrypoint;
 public import cherry.platform.eventloop;
@@ -14,6 +15,7 @@ public import cherry.platform.window;
 // time with unresolved externals.
 version (Windows)
 {
+    import cherry.platform.win32.colors : win32SystemColors = systemColors;
     import cherry.platform.win32.eventloop : Win32EventLoop;
     import cherry.platform.win32.render : D2DWindowRenderer;
     import cherry.platform.win32.text : DWriteTextService, win32SystemTextFormat = systemTextFormat;
@@ -169,6 +171,24 @@ KeyRepeat systemKeyRepeat()
     else
     {
         return KeyRepeat.init;
+    }
+}
+
+/**
+ * The colours the user has chosen for the desktop.
+ *
+ * Read from the settings each time, so whoever needs them often keeps them until a
+ * window hears that they have changed.
+ */
+SystemColors systemColors()
+{
+    version (Windows)
+    {
+        return win32SystemColors();
+    }
+    else
+    {
+        return SystemColors.init;
     }
 }
 

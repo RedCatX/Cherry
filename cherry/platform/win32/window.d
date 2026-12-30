@@ -10,9 +10,14 @@ import cherry.platform.render : Rect;
 import cherry.platform.window;
 
 pragma(lib, "user32");
+pragma(lib, "gdi32");
+pragma(lib, "dwmapi");
 
 // Not in druntime's headers.
 private enum LPARAM ENDSESSION_LOGOFF_ = 0x80000000;
+private extern (Windows) HRESULT DwmSetWindowAttribute(HWND hwnd, DWORD attribute,
+                                                       const(void)* value, DWORD size) nothrow @nogc;
+private enum DWORD DWMWA_USE_IMMERSIVE_DARK_MODE_ = 20;
 
 // Bit 30 of the lParam of a key message: the key was already down, so this one
 // came from the auto-repeat rather than from the user pressing anything.
@@ -379,6 +384,15 @@ final class Win32Window : PlatformWindow
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
+    void setDark(bool dark)
+    {
+        _isDark = dark;
+
+        // Before Windows 11 the title bar may not know of this, and stays light.
+        immutable BOOL value = dark;
+        DwmSetWindowAttribute(_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_, &value, value.sizeof);
+    }
+
     @property int clientWidth()
     {
         RECT rect;
@@ -442,6 +456,29 @@ private:
                 EndPaint(hwnd, &ps);
                 return 0;
             }
+
+            case WM_ERASEBKGND:
+            {
+                // What the class would do, which is white, flashes in a dark window
+                // each time it is opened or made bigger.
+                if (!_isDark)
+                    return DefWindowProcW(hwnd, message, wParam, lParam);
+
+                auto context = cast(HDC) wParam;
+                RECT client;
+                GetClientRect(hwnd, &client);
+                SetDCBrushColor(context, RGB(32, 32, 32));
+                FillRect(context, &client, cast(HBRUSH) GetStockObject(DC_BRUSH));
+                return 1;
+            }
+
+            case WM_SETTINGCHANGE:
+            case WM_SYSCOLORCHANGE:
+            case WM_THEMECHANGED:
+                // Between them they tell of every way to change a colour, and of a
+                // good many other things.
+                notify({ _host.onSystemColorsChanged(); });
+                return DefWindowProcW(hwnd, message, wParam, lParam);
 
             case WM_LBUTTONDOWN:
                 notify({ _host.onMouseDown(MouseButton.left, mouseX(lParam), mouseY(lParam)); });
@@ -632,6 +669,7 @@ private:
     // Whether a WM_MOUSELEAVE is still owed to us.  TME_LEAVE is a one-shot
     // subscription, so this is what says whether one is outstanding.
     bool               _trackingLeave;
+    bool               _isDark;
     // Puts the WM_CHAR stream back together into whole characters.
     TextAssembler      _text;
 }
