@@ -408,3 +408,43 @@ unittest
     model.left = 3;
     assert(view.getValue(Panel.slotProperty).get!int == 3);
 }
+
+unittest
+{
+    // What a binding brings is made into what the property holds, by the rule for
+    // everything else in markup.
+    static class View : Panel
+    {
+        Model person;
+        Panel other;
+        long  far;
+
+        this(Model model)
+        {
+            person = model;
+            mixin(JuiceCompiler.loadFromText(
+                `View {
+                     title: @{ person.left > 1 ? "many" : "few" },
+                     size: @{ person.left + far },
+                     Panel.slot: @{ person.left * 0.5 }
+                 }`, "t.juice", __LINE__));
+        }
+
+        void wrong()()
+        {
+            mixin(JuiceCompiler.loadFromText(`{ size: @person.caption }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto model = new Model;
+    model.left = 8;
+    auto view = new View(model);
+
+    assert(view.title == "many" && view.size == 8);
+    assert(view.getValue(Panel.slotProperty).get!int == 4);
+
+    model.left = 1;
+    assert(view.title == "few" && view.size == 1);
+
+    static assert(!__traits(compiles, view.wrong()));
+}

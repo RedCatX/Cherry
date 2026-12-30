@@ -27,6 +27,7 @@ import cherry.core.binding;
 import cherry.core.juice.syntax : JUICEException;
 import cherry.core.obj : CherryObject;
 import cherry.core.property : Property, PropertyRegistry;
+public import cherry.core.property : isPropertyOf;
 import cherry.core.rtti : Rtti, RttiClassType;
 import cherry.core.value : Value;
 
@@ -455,6 +456,52 @@ void juiceFill(T, R)(T container, R items)
     container = items;
 }
 
+/**
+ * What a binding has read, as the type the property wants.
+ *
+ * The rule is the one for everything else in the markup, with one addition: a
+ * whole number may go to a narrower type.  A literal is checked for that by the
+ * compiler, and this can only be when the value is there.
+ */
+T juiceBound(T, R)(R value)
+{
+    static if (juiceConversion!(T, R) == JuiceConversion.none && __traits(isIntegral, T)
+               && __traits(isIntegral, R) && !is(T == bool) && !is(T == enum))
+    {
+        import std.conv : to;
+        return to!T(value);
+    }
+    else
+        return juiceValue!T(value);
+}
+
+/**
+ * What a name in the markup stands for, which has to be there by now.
+ *
+ * `style: quiet` is read once, when it is written, so `quiet` has to be made
+ * before that.  Said here, because a null would be taken for no style at all.
+ */
+R juiceThere(R)(R value, string file, uint line, string name)
+{
+    static if (is(R == class) || is(R == interface))
+    {
+        if (value is null)
+            throw new JUICEException(file, line, "Juice Error: `" ~ name ~ "` is not there yet;"
+                                     ~ " what a name stands for is made before it is used");
+    }
+
+    return value;
+}
+
+/// What a binding has read, as a Value
+Value juiceBoxed(T, R)(R value)
+{
+    static if (is(T == Value))
+        return juiceBound!T(value);
+    else
+        return Value(juiceBound!T(value));
+}
+
 /// The ways a value of one type becomes a value of another.
 enum JuiceConversion
 {
@@ -568,14 +615,7 @@ void setJuiceProperty(V)(CherryObject target,
 {
     auto property = juiceProperty(owner, name, file, line);
 
-    static if (__traits(isArithmetic, V) && !is(V == bool))
-    {
-        target.setValue(property, numericValue(property.type, value, file, line));
-    }
-    else
-    {
-        target.setValue(property, Value(value));
-    }
+    target.setValue(property, juiceBoxed(property, value, file, line));
 }
 
 /// The attached property itself, for a binding of it.
@@ -589,6 +629,16 @@ immutable(Property) juiceProperty(immutable(RttiClassType) owner, string name,
             owner.name ~ " has no property named '" ~ name ~ "'");
 
     return property;
+}
+
+/// A value for a property whose type shows only at run time, as it is with an
+/// attached one.
+Value juiceBoxed(V)(immutable(Property) property, V value, string file, uint line)
+{
+    static if (__traits(isArithmetic, V) && !is(V == bool) && !is(V == enum))
+        return numericValue(property.type, value, file, line);
+    else
+        return juiceBoxed!Value(value);
 }
 
 /*

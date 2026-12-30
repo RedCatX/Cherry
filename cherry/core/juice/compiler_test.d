@@ -448,6 +448,59 @@ unittest
 
 unittest
 {
+    // A name for a value is what it stands for where the markup is: a field, a
+    // constant, an object from further up, with or without something around it.
+    static class Named : Board
+    {
+        enum narrow = 40;
+
+        Board model;
+        Twig  twig;
+        Leaf  last;
+
+        this()
+        {
+            model = new Board;
+            model.title = "given";
+
+            mixin(JuiceCompiler.loadFromText(
+                `Named {
+                     leaf: Twig => twig { n: narrow },
+                     title: model.title,
+                     width: narrow * 2 + twig.n,
+                     leaves: [ twig, Leaf => last { n: 1 }, last ]
+                 }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto named = new Named;
+
+    assert(named.title == "given" && named.width == 120 && named.twig.n == 40);
+    assert(named.leaves.length == 3 && named.leaves[0] is named.twig && named.leaves[2] is named.last);
+
+    // It is read when it is written, so it has to be there by then.
+    static class Early : Board
+    {
+        Leaf late;
+
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Early {
+                     leaf: late,
+                     leaves: [ Leaf => late { n: 1 } ]
+                 }`, "t.juice", 7));
+        }
+    }
+
+    import std.exception : collectExceptionMsg;
+    assert(collectExceptionMsg(new Early) == "t.juice(8): Juice Error: `late` is not there yet;"
+                                             ~ " what a name stands for is made before it is used");
+}
+
+unittest
+{
     // What the parser refuses is said like everything else that is wrong: by the
     // build, with the line of the markup.
     import std.algorithm.searching : canFind, startsWith;

@@ -63,6 +63,11 @@ module cherry.core.juice;
  * Members are separated by commas.  After a closing brace the comma may be left
  * out; after any other value, and in an array, it may not.
  *
+ * **A name for a value is what it stands for.** `style: quiet` gives the property
+ * what `quiet` is in the class the markup lands in, once, when the generated code
+ * gets there; so an object is named after it has been written, not before.  With
+ * `@` in front it is a binding: the property follows the source from then on.
+ *
  * **A dotted name is an attached property**, and it is written through the
  * property registry into `setValue` -- `Grid.row: 1` finds what Grid registered
  * under `row` and sets it.  Not through Grid's own `setRow`: that helper is a

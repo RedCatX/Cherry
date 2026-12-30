@@ -1651,10 +1651,7 @@ private:
             else
             {
                 _evt = ParserEvent.value;
-                _exprText = "";
-                doExpression();
-                if (_value.type == ValueToken.Type.expression)
-                    _value.text = _exprText;
+                doPlainExpression();
             }
         }
         else if (peekToken().type == Token.Type.leftBrace)
@@ -1669,10 +1666,21 @@ private:
         else
         {
             _evt = ParserEvent.value;
-            _exprText = "";
-            doExpression();
-            if (_value.type == ValueToken.Type.expression)
-                _value.text = _exprText;
+            doPlainExpression();
+        }
+    }
+
+    /// An expression that is not a binding.
+    void doPlainExpression()
+    {
+        _exprText = "";
+        _exprNames = null;
+        doExpression();
+
+        if (_value.type == ValueToken.Type.expression)
+        {
+            _value.text = _exprText;
+            _value.names = _exprNames;
         }
     }
 

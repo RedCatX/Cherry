@@ -102,6 +102,7 @@ struct JuiceCompiler
         _output ~= "import cherry.core.juice.convert;";
         _output ~= "import cherry.core.rtti : getRtti;";
         _output ~= "import cherry.core.binding;";
+        _output ~= "import cherry.core.value : Value;";
         _output ~= "enum __fn = " ~ dStringLiteral(_parser.file) ~ ";";
         _output ~= "static assert(is(typeof(this)), juiceError(__fn, 1, " ~
                    dStringLiteral("juice must be compiled inside a class member; put "
@@ -374,8 +375,10 @@ private:
         // lexeme either way.
         if (_stack[$-1].entity == Entity.array)
         {
-            _stack[$-1].elements ~= "juiceLiteral!(" ~ _stack[$-1].type
-                                  ~ ", " ~ dStringLiteral(_parser.value.text) ~ ")";
+            if (_parser.value.names.length)
+                _output ~= verifyNames(_parser.value, _parser.line);
+
+            _stack[$-1].elements ~= valueAs(_stack[$-1].type, _parser.line);
             return;
         }
 
@@ -385,14 +388,10 @@ private:
         auto property = _stack[$-1];
         immutable object = _stack[$-2].name;
 
-        _output ~= lineAt(property.line);
-
         if (isBinding(_parser.value.type))
             _output ~= assignBinding(object, property.owner, property.name, property.line);
-        else if (property.owner.empty)
-            _output ~= assignLiteral(object, property.name, _parser.value.text);
         else
-            _output ~= assignAttached(object, property.owner, property.name, _parser.value.text, property.line);
+            assignValue(object, property.owner, property.name, property.line);
 
         // The property is done with -- endValue pops the ones it fills, and
         // without this the next property in the object finds one still open.
@@ -404,6 +403,60 @@ private:
         return type == ValueToken.Type.binding
             || type == ValueToken.Type.doubleBinding
             || type == ValueToken.Type.expressionBinding;
+    }
+
+   /*
+    * A value that is given once: a literal, or what a name stands for.
+    *
+    * The two take different ways.  A literal goes by its spelling, so that the
+    * build can tell a wrong one; a name means something only here, where the code
+    * lands, and is a value when the property gets it.
+    */
+    void assignValue(string obj, string owner, string prop, uint line)
+    {
+        const value = _parser.value;
+        immutable isNamed = value.names.length != 0;
+
+        if (isNamed)
+            _output ~= verifyNames(value, line);
+
+        _output ~= lineAt(line);
+
+        if (owner.length)
+            _output ~= assignAttached(obj, owner, prop, isNamed ? named(value, line) : value.text, line);
+        else
+            _output ~= obj ~ "." ~ prop ~ " = " ~ valueAs("typeof(" ~ obj ~ "." ~ prop ~ ")", line) ~ ";";
+    }
+
+    /// The value the parser is at, converted to a type.
+    string valueAs(string type, uint line)
+    {
+        return _parser.value.names.length
+            ? "juiceBound!(" ~ type ~ ")(" ~ named(_parser.value, line) ~ ")"
+            : "juiceLiteral!(" ~ type ~ ", " ~ dStringLiteral(_parser.value.text) ~ ")";
+    }
+
+    /// What a value with names in it stands for.
+    static string named(const ValueToken value, uint line)
+    {
+        return "juiceThere(" ~ value.text ~ ", __fn, "
+             ~ text(line, ", ", dStringLiteral(value.text)) ~ ")";
+    }
+
+    /// Has every name in it checked.
+    static string verifyNames(const ValueToken value, uint line)
+    {
+        string result;
+
+        foreach (name; value.names)
+        {
+            immutable path = value.text[name.start .. name.start + name.length];
+
+            result ~= "static assert(is(typeof(" ~ path ~ ")), juiceNoPath(__fn, "
+                    ~ text(line, ", ", dStringLiteral(path)) ~ "));";
+        }
+
+        return result;
     }
 
     void verifyObjectType(string type)
@@ -484,14 +537,6 @@ private:
     }
 
    /*
-    * A property assigned from something the markup spelled out.
-    *
-    * The lexeme travels as a template argument and is restored inside
-    * juiceLiteral, which is what keeps the conversion at compile time -- and
-    * what limits this to values that stand on their own.  Anything naming
-    * something built here goes through assignBuilt instead.
-    */
-   /*
     * A property put under a binding.
     *
     * What is emitted is a call to bindTo with three parts worked out here: the
@@ -507,16 +552,23 @@ private:
         // an identifier, so the parser has already refused one.
         immutable twoWay = value.type == ValueToken.Type.doubleBinding;
 
-        string result;
+        string result = lineAt(line) ~ "\n";
         string target;
+
+        // What makes a value for it out of what was read.  For an attached property
+        // that shows at run time only.
+        string convert = "juiceBoxed(__p, ";
+        string place = ", __fn, " ~ text(line);
 
         if (owner.length)
             target = "juiceProperty(getRtti!(" ~ owner ~ ")(), " ~ dStringLiteral(prop)
                    ~ ", __fn, " ~ text(line) ~ ")";
         else
         {
+            convert = "juiceBoxed!(typeof(" ~ obj ~ "." ~ prop ~ "))(";
+            place = null;
             target = "typeof(" ~ obj ~ ")." ~ prop ~ "Property";
-            result = "static assert(__traits(hasMember, typeof(" ~ obj ~ "), "
+            result ~= "static assert(__traits(hasMember, typeof(" ~ obj ~ "), "
                    ~ dStringLiteral(prop ~ "Property") ~ "), juiceNotBindableTarget(__fn, "
                    ~ text(line, ", typeof(", obj, ").stringof, ", dStringLiteral(prop)) ~ "));\n";
         }
@@ -549,10 +601,10 @@ private:
             : "null";
 
         return result
-             ~ "bindTo(" ~ obj ~ ", " ~ target
-             ~ ", " ~ (twoWay ? "BindingMode.twoWay" : "BindingMode.oneWay")
-             ~ ", (ref Trail __trail) => Value(" ~ withPaths(value, path => readPath(path))
-             ~ "), " ~ write ~ ");";
+             ~ "{ auto __p = " ~ target ~ "; bindTo(" ~ obj ~ ", __p, "
+             ~ (twoWay ? "BindingMode.twoWay" : "BindingMode.oneWay")
+             ~ ", (ref Trail __trail) => " ~ convert ~ withPaths(value, path => readPath(path))
+             ~ place ~ "), " ~ write ~ "); }";
     }
 
     /// The text of a binding with something else in place of every name in it.
@@ -646,12 +698,6 @@ private:
         }
 
         return result;
-    }
-
-    string assignLiteral(string obj, string prop, string lexeme)
-    {
-        return obj ~ "." ~ prop ~ " = juiceLiteral!(typeof(" ~ obj ~ "." ~ prop
-             ~ "), " ~ dStringLiteral(lexeme) ~ ");";
     }
 
    /*
