@@ -559,13 +559,13 @@ private template noConversion(T, R)
  * with the file and line of the markup that wrote it -- the same coordinates
  * `#line` gives the compiler for everything else.
  *
- * A number is converted to the property's own numeric type first.  It has to
- * be: Value carries the D type it was built from, an int Value against a float
- * property passes the assignability check, and the bits are then read back as
- * a float -- 12 arrives as 1.7e-44.  What is done here is what the compiler
- * would have done in `spacing = 12`, and nothing more; a conversion needing a
- * converter -- a string into a Thickness -- is not attempted, and waits for
- * the runtime converter registry that a runtime markup loader will need.
+ * A number is converted to the property's own numeric type first.  A property
+ * takes a number of another type only where nothing can be lost, and an int
+ * written in markup may well be meant for a ubyte.  What is done here is what
+ * the compiler would have done in `spacing = 12`, and nothing more; a conversion
+ * needing a converter -- a string into a Thickness -- is not attempted, and
+ * waits for the runtime converter registry that a runtime markup loader will
+ * need.
  */
 void setJuiceProperty(V)(CherryObject target,
                          immutable(RttiClassType) owner,
