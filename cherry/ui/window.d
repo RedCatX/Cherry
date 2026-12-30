@@ -383,6 +383,10 @@ private:
 
         dropFocus();
 
+        // Whoever lost it may have used the moment to ask for it back.
+        if (_focused !is null)
+            return currentFocus is target;
+
         _focused = target;
         target.setFocused(true);
         target.raiseEvent(new RoutedEventArgs(gotFocusEvent));
@@ -2260,4 +2264,26 @@ unittest
     w.window.clearFocusAsRoot(second);
     w.platform.host.onKeyDown(Key.enter, ModifierKeys.none, false);
     assert(first.entered == 1, "and back in its turn");
+}
+
+unittest
+{
+    // An element may ask for the keyboard back as it loses it, and then it
+    // keeps it: the one that was about to get it is refused.
+    auto w = makeWindow();
+    auto host = new TestContainer;
+    auto first = new Element;
+    auto second = new Element;
+    first.focusable = true;
+    second.focusable = true;
+    host.children.add(first);
+    host.children.add(second);
+    w.window.content = host;
+
+    first.focus();
+    first.onLostFocus ~= (Element sender, RoutedEventArgs args) { first.focus(); };
+
+    assert(!second.focus());
+    assert(first.isFocused && !second.isFocused, "one element at a time");
+    assert(w.window.focusedElement is first);
 }
