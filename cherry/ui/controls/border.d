@@ -12,7 +12,7 @@ module cherry.ui.controls.border;
 
 import cherry.core.juice.convert : juiceContent;
 import cherry.core.value;
-import cherry.platform.render : DrawingContext, Rect, Size, Stroke, Thickness;
+import cherry.platform.render : DrawingContext, Rect, Size, SolidPaint, Stroke, Thickness;
 import cherry.ui.element;
 import cherry.ui.media.brush : Brush;
 
@@ -319,6 +319,10 @@ private:
  * A border of one thickness is a stroke, pulled in by half its width so that it
  * lands inside the surface.  The radius follows it in, and the fill further in
  * still, since the radius given is the one of the outer edge.
+ *
+ * Where both are of one colour they are one shape.  Apart, each of them covers the
+ * pixels between them in part only, and along a round corner what is behind would be
+ * seen there as a fine line.
  */
 package void paintBorder(DrawingContext context, Size size, Brush background,
                          Brush borderBrush, Thickness border, float radius)
@@ -339,6 +343,13 @@ package void paintBorder(DrawingContext context, Size size, Brush background,
         immutable inside = Rect(border.left, border.top, size.width - border.horizontal,
                                 size.height - border.vertical);
         immutable corner = even ? atLeastZero(radius - border.left) : 0;
+
+        if (corner > 0 && !inside.empty && isOneColor(background, borderBrush))
+        {
+            context.fillRoundedRectangle(Rect(0, 0, size.width, size.height),
+                                         radius, radius, background);
+            return;
+        }
 
         if (!inside.empty)
         {
@@ -387,6 +398,12 @@ package void paintBorder(DrawingContext context, Size size, Brush background,
                                    border.right, middle), borderBrush);
 }
 
+private bool isOneColor(Brush one, Brush other)
+{
+    auto a = cast(SolidPaint) one, b = cast(SolidPaint) other;
+    return a !is null && b !is null && a.color == b.color;
+}
+
 /*
  * A radius is a length: zero is square, and neither a negative, an infinity nor
  * a NaN is a corner.  Refused at the assignment so that the fault names itself
@@ -412,7 +429,7 @@ version (unittest)
 {
     import cherry.core.juice.compiler : JuiceCompiler;
     import cherry.platform.render : Color, Point, RecordingContext;
-    import cherry.ui.media.brush : SolidColorBrush;
+    import cherry.ui.media.brush : LinearGradientBrush, SolidColorBrush;
 
     import std.exception : assertThrown;
 
@@ -495,6 +512,34 @@ unittest
     auto narrow = new RecordingContext;
     paintBorder(narrow, Size(4, 50), border.borderBrush, border.borderBrush, Thickness(4), 0);
     assert(narrow.entries.length == 0);
+}
+
+unittest
+{
+    // A border in the colour of the fill is no border to be seen, and nothing is to be seen
+    // between the two either.
+    auto border = new Border;
+    border.background = new SolidColorBrush(Color.rgb(0, 0, 1));
+    border.borderBrush = new SolidColorBrush(Color.rgb(0, 0, 1));
+    border.borderThickness = Thickness(1);
+    border.cornerRadius = 10;
+
+    auto round = paint(border, 20, 20);
+    assert(round.entries.length == 1 && round.entries[0].kind == Kind.fillRoundedRectangle);
+    assert(round.entries[0].rect == Rect(0, 0, 20, 20) && round.entries[0].radiusX == 10);
+
+    // Without round corners the two meet at whole pixels, and with two colours or a ramp
+    // there are two things to be seen.
+    border.cornerRadius = 0;
+    assert(paint(border, 20, 20).entries.length == 2);
+    border.cornerRadius = 10;
+    border.borderBrush = new SolidColorBrush(Color.black);
+    assert(paint(border, 20, 20).entries.length == 2);
+
+    auto ramp = new LinearGradientBrush(Color.white, Color.black);
+    border.background = ramp;
+    border.borderBrush = ramp;
+    assert(paint(border, 20, 20).entries.length == 2);
 }
 
 unittest
