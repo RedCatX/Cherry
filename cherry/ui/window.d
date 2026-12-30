@@ -12,6 +12,7 @@ module cherry.ui.window;
 
 import cherry.ui.application : UIApplication;
 import cherry.core.multicast;
+import cherry.core.obj : ValueOrigin;
 import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
@@ -20,6 +21,8 @@ import cherry.ui.controls.content : ContentControl;
 import cherry.ui.element;
 import cherry.ui.event;
 import cherry.ui.input;
+import cherry.ui.palette : Palette;
+import cherry.ui.theme : Theme;
 import cherry.ui.visual : Visual;
 
 
@@ -50,6 +53,9 @@ alias WindowClosingHandler = void delegate(Window window, ref bool cancel);
  * less the border and the padding when there are any.  A window with several
  * things in it has a panel for its content, which is what decides who goes
  * where.
+ *
+ * **It has the theme of all windows**, Theme.current, and changes along with that,
+ * unless it is given one of its own.
  */
 class Window : ContentControl
 {
@@ -83,6 +89,11 @@ class Window : ContentControl
         PropertyMetadata focusableMeta;
         focusableMeta.defaultValue = Value(false);
         focusableProperty.overrideMetadata(getRtti!Window(), focusableMeta);
+
+        // The title bar goes with the rest.
+        PropertyMetadata paletteMeta;
+        paletteMeta.onPropertyChanged ~= &paletteChanged;
+        paletteProperty.overrideMetadata(getRtti!Window(), paletteMeta);
     }
 
     static immutable(Property) titleProperty;
@@ -147,6 +158,9 @@ class Window : ContentControl
         // Push the effective (default or preset) values to the platform.
         _platform.setTitle(getValue(titleProperty).get!string);
         _platform.setClientSize(cast(int) width, cast(int) height);
+
+        settleWindowTheme();
+        Theme.follow(&settleWindowTheme);
 
         // Lay the tree out once here, so an element added to a brand new
         // window can be asked for its actualWidth without first waiting for
@@ -364,6 +378,7 @@ private:
 
         void onSystemColorsChanged()
         {
+            Theme.systemMayHaveChanged();
         }
     }
 
@@ -1098,9 +1113,20 @@ private:
         return this;
     }
 
+   /*
+    * Has the window look the way the theme in force is now.  Called at the start,
+    * and whenever that or its colours change.
+    */
+    void settleWindowTheme()
+    {
+        setValue(themeProperty, ValueOrigin.theme, Value(Theme.current));
+        settlePalettes();
+    }
+
     void platformDestroyed()
     {
         _destroyed = true;
+        Theme.unfollow(&settleWindowTheme);
         endCapture();
         dropFocus();
         settleDefaulted();
@@ -1255,6 +1281,16 @@ private:
             return;
 
         window._platform.setTitle(newValue.get!string);
+    }
+
+    static void paletteChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
+    {
+        auto window = cast(Window) cast() obj;
+        if (window is null || window._platform is null || window._destroyed)
+            return;
+
+        auto palette = window.palette;
+        window._platform.setDark(palette !is null && palette.isDark);
     }
 
     static void sizeChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)

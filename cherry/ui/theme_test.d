@@ -1,0 +1,411 @@
+module cherry.ui.theme_test;
+
+/*
+ * The tests of themes, which need a window, some controls and markup: modules that
+ * theme.d must not import.
+ */
+
+version (unittest):
+
+import cherry.core.juice.compiler : JuiceCompiler;
+import cherry.core.obj : ValueOrigin;
+import cherry.platform : SystemColors;
+import cherry.platform.render : Color, SolidPaint, Thickness;
+import cherry.ui.controls.border : Border;
+import cherry.ui.controls.button : Button;
+import cherry.ui.controls.buttonbase : ButtonBase;
+import cherry.ui.controls.contentpresenter : ContentPresenter;
+import cherry.ui.controls.control : Control;
+import cherry.ui.controls.stackpanel : StackPanel;
+import cherry.ui.controls.textblock : TextBlock;
+import cherry.ui.element : Element;
+import cherry.ui.media.brush : Brush, SolidColorBrush;
+import cherry.ui.palette : Palette;
+import cherry.ui.style : Style, StyleFor;
+import cherry.ui.templates : Template;
+import cherry.ui.testing : makeWindow;
+import cherry.ui.theme;
+import cherry.ui.window : Window;
+
+private:
+
+/// Light grey or dark grey, with green letters.
+class PlainTheme : Theme
+{
+    this()
+    {
+        mixin(JuiceCompiler.loadFromText(`PlainTheme {
+            light: { window: "#ffffff", buttonBackground: "#eeeeee", buttonBackgroundHot: "#dddddd" },
+            dark: { window: "#000000", buttonBackground: "#333333", buttonBackgroundHot: "#444444" },
+
+            Style { target: Window, background: @palette.window }
+            Style {
+                target: ButtonBase,
+                background: @palette.buttonBackground,
+                foreground: "#00ff00",
+                padding: 3,
+                template: Template {
+                    Border { background: @background, ContentPresenter { margin: @padding } }
+                }
+                State { when: @isMouseOver, background: @palette.buttonBackgroundHot }
+            }
+        }`, "theme.juice", __LINE__));
+    }
+}
+
+Color colorOf(Brush brush)
+{
+    return (cast(SolidPaint) brush).color;
+}
+
+Color hex(string color)
+{
+    return Color.fromJuice(color);
+}
+
+/// Puts everything that belongs to the thread back when a test is over.
+struct Settings
+{
+    @disable this(this);
+
+    static Settings of(SystemColors system, Theme theme = null)
+    {
+        Theme.useSystem(system);
+        Theme.current = theme;
+        return Settings(true);
+    }
+
+    ~this()
+    {
+        if (!_isSet)
+            return;
+
+        Theme.current = null;
+        Theme.mode = ThemeMode.system;
+        Theme.systemMayHaveChanged();
+    }
+
+    private bool _isSet;
+}
+
+unittest
+{
+    // The weakest there is but the defaults: whatever anybody says goes first, and
+    // where that is taken back the theme is there again.
+    auto settings = Settings.of(SystemColors.init, new PlainTheme);
+    auto w = makeWindow();
+    auto button = new Button;
+    auto plain = button.background;
+    w.window.content = button;
+    w.window.updateLayout();
+
+    assert(plain is null, "outside of a window there is no theme");
+    assert(w.window.theme is Theme.current && button.theme is Theme.current);
+    assert(w.window.background.colorOf == Color.white);
+    assert(button.background.colorOf == hex("#eeeeee") && button.padding == Thickness(3));
+    assert(button.valueOrigin(Control.backgroundProperty) == ValueOrigin.theme);
+    assert(button.visualChildCount == 1 && cast(Border) button.visualChild(0) !is null);
+
+    auto style = new StyleFor!Button;
+    style.padding = Thickness(5);
+    w.window.styles.add(style);
+    assert(button.padding == Thickness(5) && button.background.colorOf == hex("#eeeeee"));
+
+    button.padding = Thickness(7);
+    assert(button.padding == Thickness(7));
+    button.clearValue(Control.paddingProperty);
+    w.window.styles.clear();
+    assert(button.padding == Thickness(3));
+
+    // A state of the theme is no stronger than the theme.
+    w.platform.host.onMouseMove(5, 5);
+    assert(button.isMouseOver && button.background.colorOf == hex("#dddddd"));
+    auto own = new SolidColorBrush(Color.rgb(1, 0, 0));
+    button.background = own;
+    assert(button.background is own);
+    button.clearValue(Control.backgroundProperty);
+    assert(button.background.colorOf == hex("#dddddd"));
+
+    // And it stays behind in the window.
+    button.detach();
+    assert(button.theme is null && button.background is null && button.padding == Thickness(12, 5));
+}
+
+unittest
+{
+    // The look for all windows at once, while they are there.
+    auto theme = new PlainTheme;
+    auto settings = Settings.of(SystemColors.init, theme);
+    auto one = makeWindow(), two = makeWindow();
+    auto button = new Button;
+    one.window.content = button;
+    one.window.updateLayout();
+
+    auto top = button.visualChild(0);
+    assert(!one.platform.dark && !two.platform.dark);
+
+    // Another mode is another palette and nothing else.
+    Theme.mode = ThemeMode.dark;
+    assert(one.window.background.colorOf == Color.black && two.window.background.colorOf == Color.black);
+    assert(button.background.colorOf == hex("#333333"));
+    assert(one.platform.dark && two.platform.dark, "the title bars as well");
+    one.window.updateLayout();
+    assert(button.visualChild(0) is top);
+
+    // The palettes are the same ones every time.
+    auto dark = button.palette;
+    Theme.mode = ThemeMode.light;
+    auto light = button.palette;
+    Theme.mode = ThemeMode.dark;
+    assert(button.palette is dark && dark !is light && dark is theme.palette);
+
+    // Another theme, which here has nothing to say.
+    Theme.current = new Theme;
+    assert(button.background is null && button.palette is null);
+    assert(!one.platform.dark);
+    one.window.updateLayout();
+    assert(button.visualChildCount == 0, "it draws itself");
+
+    Theme.current = theme;
+    assert(button.background.colorOf == hex("#333333"));
+
+    // A window that is gone has no part in it any more.
+    two.window.close();
+    Theme.mode = ThemeMode.light;
+    assert(two.platform.dark && !one.platform.dark);
+}
+
+unittest
+{
+    // What the user sets in the system is followed, unless the program has its own
+    // idea of light and dark.
+    SystemColors system;
+    system.accentOnLight = hex("#112233");
+    system.accentOnDark = hex("#ddeeff");
+    auto settings = Settings.of(system, new PlainTheme);
+    auto w = makeWindow();
+
+    assert(!w.window.palette.isDark);
+    assert(w.window.palette.accent.colorOf == hex("#112233"));
+    assert(w.window.palette.accentText.colorOf == Color.white);
+
+    system.isDark = true;
+    Theme.useSystem(system);
+    assert(w.window.palette.isDark && w.window.palette.accent.colorOf == hex("#ddeeff"));
+    assert(w.window.palette.accentText.colorOf == Color.black);
+
+    Theme.mode = ThemeMode.light;
+    assert(!w.window.palette.isDark && w.window.palette.accent.colorOf == hex("#112233"));
+
+    // A contrast theme is there because somebody needs it, whatever the program thinks.
+    system.isContrast = true;
+    system.window = hex("#2d3236");
+    system.windowText = hex("#ffffff");
+    system.button = hex("#010203");
+    Theme.useSystem(system);
+    assert(w.window.background.colorOf == hex("#2d3236") && w.window.palette.isDark);
+    assert(w.window.palette.buttonBackground.colorOf == hex("#010203"));
+    assert(w.window.palette.isWhole);
+
+    // Nothing has changed, so nobody hears of it.
+    auto palette = w.window.palette;
+    Theme.useSystem(system);
+    assert(w.window.palette is palette);
+
+    // One palette serves both modes when there is no other.
+    auto single = new Theme;
+    single.light = Brush.fromJuice("#abcdef").painted;
+    system.isContrast = false;
+    Theme.useSystem(system);
+    Theme.mode = ThemeMode.dark;
+    w.window.theme = single;
+    assert(w.window.palette.window.colorOf == hex("#abcdef"));
+}
+
+Palette painted(Brush window)
+{
+    auto palette = new Palette;
+    palette.window = window;
+    return palette;
+}
+
+/// Whether the buttons in this place have the colours of the theme.
+bool isColoredBy(Element element, Theme theme)
+{
+    return element.palette.buttonBackground is theme.palette.buttonBackground;
+}
+
+unittest
+{
+    // A theme for a part of a window, and none for another.
+    auto outer = new PlainTheme, inner = new PlainTheme;
+    auto settings = Settings.of(SystemColors.init, outer);
+    auto w = makeWindow();
+
+    auto all = new StackPanel, corner = new StackPanel, bare = new StackPanel;
+    auto first = new Button, second = new Button, third = new Button;
+    all.children.add(first);
+    all.children.add(corner);
+    all.children.add(bare);
+    corner.children.add(second);
+    bare.children.add(third);
+
+    corner.theme = inner;
+    bare.theme = null;
+    w.window.content = all;
+    w.window.updateLayout();
+
+    assert(second.isColoredBy(inner) && first.isColoredBy(outer));
+    assert(third.background is null && third.visualChildCount == 0);
+    assert(third.isColoredBy(outer), "without a theme there still are the colours");
+
+    // Both go along with the mode.
+    Theme.mode = ThemeMode.dark;
+    assert(first.isColoredBy(outer) && second.isColoredBy(inner));
+    assert(second.background.colorOf == hex("#333333"));
+
+    // The one with a theme of its own does not care for another one of the window.
+    Theme.current = new Theme;
+    assert(first.background is null && second.background.colorOf == hex("#333333"));
+    corner.clearValue(Element.themeProperty);
+    assert(second.background is null && second.palette is null);
+
+    // A dark corner is a theme with dark colours only.
+    Theme.current = outer;
+    Theme.mode = ThemeMode.light;
+    auto night = new PlainTheme;
+    night.light = null;
+    corner.theme = night;
+    assert(second.background.colorOf == hex("#333333") && first.background.colorOf == hex("#eeeeee"));
+    assert(!w.platform.dark);
+
+    // The same theme as the one around it, and then the window gets another.
+    corner.theme = outer;
+    Theme.current = inner;
+    assert(second.isColoredBy(outer) && second.theme is outer);
+    Theme.current = outer;
+
+    // And the other way about, taking it back while nothing else changes.
+    corner.clearValue(Element.themeProperty);
+    Theme.current = inner;
+    assert(second.isColoredBy(inner) && second.theme is inner);
+
+    // Somebody who was not there when the mode changed.
+    corner.theme = outer;
+    corner.detach();
+    Theme.mode = ThemeMode.dark;
+    assert(second.background.colorOf == hex("#eeeeee"));
+    all.children.add(corner);
+    assert(second.background.colorOf == hex("#333333"));
+}
+
+unittest
+{
+    // A few colours of its own lie over those of the theme, in either mode.
+    auto theme = new PlainTheme;
+    auto settings = Settings.of(SystemColors.init, theme);
+    auto w = makeWindow();
+    auto button = new Button;
+    auto red = new Palette;
+    red.buttonBackgroundHot = Brush.fromJuice("#ff0000");
+    button.palette = red;
+    w.window.content = button;
+    w.window.updateLayout();
+
+    assert(button.background.colorOf == hex("#eeeeee"));
+    Theme.mode = ThemeMode.dark;
+    assert(button.background.colorOf == hex("#333333"));
+    w.platform.host.onMouseMove(5, 5);
+    assert(button.background.colorOf == hex("#ff0000"));
+
+    button.palette = null;
+    assert(button.background.colorOf == hex("#444444") && button.palette is theme.palette);
+}
+
+unittest
+{
+    // The parts of a template have the look of the control and not one of their own,
+    // apart from those that are controls.
+    auto theme = new Theme;
+    auto texts = new StyleFor!TextBlock;
+    texts.fontSize = 30;
+    auto buttons = new StyleFor!Button;
+    buttons.padding = Thickness(9);
+    theme.styles.add(texts);
+    theme.styles.add(buttons);
+
+    auto settings = Settings.of(SystemColors.init, theme);
+    auto w = makeWindow();
+    auto text = new TextBlock, caption = new Button;
+    caption.content = "Text";
+    auto panel = new StackPanel;
+    panel.children.add(text);
+    panel.children.add(caption);
+    w.window.content = panel;
+    w.window.updateLayout();
+
+    assert(text.fontSize == 30);
+    auto inside = cast(TextBlock) caption.visualChild(0);
+    assert(inside !is null && inside.fontSize != 30);
+    assert(caption.padding == Thickness(9));
+}
+
+unittest
+{
+    // It is filled in and then used, and not the other way about.
+    import std.exception : assertThrown;
+
+    auto theme = new PlainTheme;
+    auto more = new StyleFor!Window;
+    theme.styles.add(more);
+    theme.styles.remove(theme.styles.length - 1);
+
+    auto settings = Settings.of(SystemColors.init, theme);
+    auto w = makeWindow();
+    immutable count = theme.styles.length;
+
+    assertThrown(theme.styles.add(more));
+    assertThrown(theme.styles.remove(0));
+    assertThrown(theme.styles.clear());
+    assertThrown(theme.styles[0] = more);
+    assertThrown(theme.light = new Palette);
+    assertThrown(theme.dark = null);
+    assert(theme.styles.length == count && theme.light !is null);
+}
+
+unittest
+{
+    // Nobody keeps an element alive that was in a window with a theme.
+    import core.memory : GC;
+
+    static size_t s_gone;
+    static class Passing : Button
+    {
+        ~this() { ++s_gone; }
+    }
+
+    static void pass(Window window)
+    {
+        auto panel = new StackPanel;
+        foreach (i; 0 .. 50)
+            panel.children.add(new Passing);
+
+        window.content = panel;
+        window.updateLayout();
+        Theme.mode = ThemeMode.dark;
+        Theme.mode = ThemeMode.light;
+        window.content = null;
+        window.updateLayout();
+    }
+
+    auto settings = Settings.of(SystemColors.init, new PlainTheme);
+    auto w = makeWindow();
+
+    foreach (i; 0 .. 4)
+        pass(w.window);
+
+    // A pointer left behind on the stack can still hold one panel with all that is in
+    // it, but not all four.
+    GC.collect();
+    assert(s_gone >= 100);
+}

@@ -1043,8 +1043,9 @@ private:
 }
 
 /**
- * The styles an element has for everything inside of it, each for the controls
- * of its class and of the classes derived from that.
+ * The styles an element has for everything inside of it, or a theme for whatever
+ * goes by it, each for the controls of its class and of the classes derived from
+ * that.
  *
  * A control takes the one for its own class if there is one, and otherwise the
  * nearest class above.  Of two for the same class the later one counts.
@@ -1053,10 +1054,17 @@ private:
  */
 final class Styles : Collection!Style
 {
-    /// Made by the element it belongs to, which wants to hear of every change.
-    package this(void delegate() changed)
+   /*
+    * Made by the element or the theme it belongs to.
+    *
+    * Params:
+    *   changed = called after every change, unless it is null
+    *   changing = called before one, and throws if there is to be none
+    */
+    package this(void delegate() changed, void delegate() changing = null)
     {
         _changed = changed;
+        _changing = changing;
     }
 
     /// The style for a control of this class, or null.
@@ -1077,11 +1085,17 @@ protected:
 
         if (v.get!Style is null)
             throw new Exception("A null style cannot be added");
+
+        if (_changing !is null)
+            _changing();
     }
 
     override void notify(OperationKind kind, size_t index, size_t newIndex, size_t count,
                          Value oldValue = Value.init, Value[] removedItems = null)
     {
+        if (kind == OperationKind.beforeRemove && _changing !is null)
+            _changing();
+
         // Asked by every control that comes into the window, so kept ready.
         if (kind != OperationKind.beforeRemove)
         {
@@ -1092,12 +1106,12 @@ protected:
 
         super.notify(kind, index, newIndex, count, oldValue, removedItems);
 
-        if (kind != OperationKind.beforeRemove)
+        if (kind != OperationKind.beforeRemove && _changed !is null)
             _changed();
     }
 
 private:
-    void delegate() _changed;
+    void delegate() _changed, _changing;
     Style[]         _list;
 }
 

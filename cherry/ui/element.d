@@ -10,6 +10,8 @@ import cherry.platform.render : DrawingContext, Matrix, Rect, Size, Thickness;
 import cherry.ui.event;
 import cherry.ui.layout : LayoutManager;
 import cherry.ui.palette : Palette;
+import cherry.ui.style : Styling;
+import cherry.ui.theme : Theme;
 import cherry.ui.styledelement;
 import cherry.ui.visual;
 
@@ -108,6 +110,16 @@ class Element : Visual
         paletteMeta.onCompleteValue = &completePalette;
 
         paletteProperty = Property.register("palette", getRtti!Palette(), getRtti!Element(), paletteMeta);
+
+        // After the palette: an element that comes into a window hears of its
+        // inherited values in this order, and has the colours by the time it gets
+        // a style that names them.
+        PropertyMetadata themeMeta;
+        themeMeta.defaultValue = Value(cast(Theme) null);
+        themeMeta.inherits = true;
+        themeMeta.onCoerceValue = &usedTheme;
+
+        themeProperty = Property.register("theme", getRtti!Theme(), getRtti!Element(), themeMeta);
 
         // Unset by default.  A size an element was never given is not zero and
         // not any other number: it is a question the layout answers, and only
@@ -267,6 +279,7 @@ class Element : Visual
     }
 
     static immutable(Property) paletteProperty;
+    static immutable(Property) themeProperty;
     static immutable(Property) widthProperty;
     static immutable(Property) heightProperty;
     static immutable(Property) marginProperty;
@@ -337,6 +350,25 @@ class Element : Visual
     @property void palette(Palette value)
     {
         setValue(paletteProperty, Value(value));
+    }
+
+   /**
+    * What this element and everything inside of it look like as long as nobody says
+    * otherwise: the theme it was given or the one from above, which for a window is
+    * Theme.current.
+    *
+    * With a theme come its colours, so a dark corner in a light window is a panel
+    * with a theme of its own.  Null is none: whatever is in there draws itself.
+    */
+    @property Theme theme() const
+    {
+        return getValue(themeProperty).get!Theme;
+    }
+
+    /// ditto
+    @property void theme(Theme value)
+    {
+        setValue(themeProperty, Value(value));
     }
 
    /**
@@ -1833,6 +1865,20 @@ protected:
     {
         super.propertyChangedInternal(property, metadata, oldValue, newValue);
 
+        if (property is themeProperty)
+        {
+            settlePalette();
+            settleTheme();
+        }
+        else
+        {
+            if (_themeStyling !is null)
+                _themeStyling.propertyChanged(property);
+
+            if (property is paletteProperty)
+                settlePalette();
+        }
+
         // Measure subsumes arrange, so the cheaper request is only worth
         // making when the dearer one was not.
         if (metadata.affectsMeasure)
@@ -2017,6 +2063,10 @@ protected:
         {
             child.placeChanged(former);
             child.enabledMayHaveChanged();
+
+            // Outside of a window nobody has told it of another mode.
+            if (s_hasInnerThemes)
+                child.settlePalettes();
         }
 
         // A handler of one of those changes may have taken it out again, and
@@ -2129,7 +2179,77 @@ package(cherry.ui):
         return isShown || (_parent !is null && !_parent.isBuilt);
     }
 
+package(cherry.ui):
+   /*
+    * Has every theme that was given to this element or to one below look again which
+    * of its palettes it is to use.  For the window, which hears when that changes.
+    */
+    final void settlePalettes()
+    {
+        settlePalette();
+
+        eachInheritanceChild((CherryObject child) {
+            if (auto element = cast(Element) child)
+                element.settlePalettes();
+        });
+    }
+
 private:
+   /*
+    * A theme that was given to this very element brings its palette with it, which
+    * is weaker than one the element was given as well.
+    */
+    void settlePalette()
+    {
+        immutable origin = valueOrigin(themeProperty);
+        auto own = origin == ValueOrigin.default_ || origin == ValueOrigin.inherited ? null : theme;
+        auto brought = own is null ? null : own.palette;
+
+        if (brought is null)
+        {
+            clearValue(paletteProperty, ValueOrigin.theme);
+            return;
+        }
+
+        // Only a window has it on behalf of the theme, and that one is told.
+        if (origin != ValueOrigin.theme)
+            s_hasInnerThemes = true;
+
+        setValue(paletteProperty, ValueOrigin.theme, Value(brought));
+    }
+
+    /// Puts the style to work that the theme has for this element.
+    void settleTheme()
+    {
+        // As with the styles from above, the parts of a template follow the control
+        // they are in, unless they are controls themselves.
+        auto from = templateOwner is null || isOpenToStyles ? theme : null;
+        auto wanted = from is null ? null : from.styles.find(typeid(this));
+
+        if (_themeStyling is null)
+        {
+            if (wanted is null)
+                return;
+
+            _themeStyling = new Styling(this, ValueOrigin.theme);
+        }
+
+        if (_themeStyling.style !is wanted)
+            _themeStyling.change(wanted);
+    }
+
+    /// From now on the theme is seen here, and has to stay as it is.
+    static Value usedTheme(Object, Value value)
+    {
+        if (value.empty)
+            return Value(cast(Theme) null);
+
+        if (auto theme = value.get!Theme)
+            theme.use();
+
+        return value;
+    }
+
     /// From now on the palette is seen here, and has to stay as it is.
     static Value usedPalette(Object, Value value)
     {
@@ -2378,6 +2498,12 @@ private:
     static immutable(ReadOnlyPropertyKey) isFocusVisibleKey;
 
     // Where it is and who shows it: see the top of the class.
+    // Whether any element of this thread but a window has been given a theme.
+    static bool          s_hasInnerThemes;
+
+    // The style of the theme at work here, and null until there has been one.
+    Styling              _themeStyling;
+
     Element              _parent;
     Element              _visualParent;
     HandlerEntry[][uint] _handlers;

@@ -844,6 +844,8 @@
     <File path="cherry\ui\style_test.d" />
     <File path="cherry\ui\styledelement.d" />
     <File path="cherry\ui\templates.d" />
+    <File path="cherry\ui\theme.d" />
+    <File path="cherry\ui\theme_test.d" />
     <File path="cherry\ui\visual.d" />
     <File path="cherry\ui\window.d" />
    </Folder>
