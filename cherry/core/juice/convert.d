@@ -746,7 +746,7 @@ template juiceConversion(T, R)
         enum juiceConversion = JuiceConversion.identity;
     else static if (is(T == enum) && is(R == string))
         enum juiceConversion = JuiceConversion.enumName;
-    else static if (is(typeof(T.fromJuice(R.init)) == T))
+    else static if (is(typeof(T.fromJuice(R.init)) : T))
         enum juiceConversion = JuiceConversion.fromJuice;
     else static if (!is(R == string) && __traits(hasMember, T, "__ctor")
                     && is(typeof(T(R.init)) == T))
@@ -1004,6 +1004,9 @@ unittest
     // and so is the garbage case being a compile error rather than a throw.
     static assert(juiceLiteral!(Span, `"2.5"`).amount == 2.5f);
     static assert(!__traits(compiles, juiceLiteral!(Span, `"banana"`)));
+
+    // One that cannot be changed any more is made in the same way.
+    static assert(juiceLiteral!(immutable(Span), `"2.5"`).amount == 2.5f);
 
     // A number reaches the declared constructor.
     static assert(juiceLiteral!(Span, `7`).amount == 7);
