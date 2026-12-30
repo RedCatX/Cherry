@@ -833,6 +833,10 @@
      <File path="cherry\ui\media\package.d" />
      <File path="cherry\ui\media\pen.d" />
     </Folder>
+    <Folder name="themes">
+     <File path="cherry\ui\themes\fluent.d" />
+     <File path="cherry\ui\themes\fluent_test.d" />
+    </Folder>
     <File path="cherry\ui\application.d" />
     <File path="cherry\ui\element.d" />
     <File path="cherry\ui\event.d" />

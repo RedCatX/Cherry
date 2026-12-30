@@ -11,5 +11,6 @@ public import cherry.ui.style;
 public import cherry.ui.styledelement;
 public import cherry.ui.templates;
 public import cherry.ui.theme;
+public import cherry.ui.themes.fluent;
 public import cherry.ui.visual;
 public import cherry.ui.window;
