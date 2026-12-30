@@ -637,3 +637,26 @@ unittest
     top.setValue(Leaf.toneProperty, Value(4));
     assert(second.tone == 0 && second.heard[$ - 1][1] == 0);
 }
+
+unittest
+{
+    // A read-only property cannot be taken back from outside either: clearing
+    // it would be a way to write its default over what the owner has said.
+    static class Gauge : CherryObject
+    {
+        static immutable(ReadOnlyPropertyKey) levelKey;
+
+        shared static this()
+        {
+            PropertyMetadata meta;
+            meta.defaultValue = Value(0);
+            levelKey = Property.registerReadOnly("level", getRtti!int(), getRtti!Gauge(), meta);
+        }
+    }
+
+    auto gauge = new Gauge;
+    gauge.setValue(Gauge.levelKey, Value(7));
+
+    assertThrown!Exception(gauge.clearValue(Gauge.levelKey.property));
+    assert(gauge.getValue(Gauge.levelKey.property) == Value(7));
+}

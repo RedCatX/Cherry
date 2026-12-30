@@ -276,6 +276,11 @@ class CherryObject : DispatcherObject
     do {
         verifyAccess();
 
+        // Taking a value away changes the property as surely as giving it one.
+        if (property.isReadOnly)
+            throw new Exception("Property '" ~ property.name
+                ~ "' is read-only and cannot be cleared directly.");
+
         // The connection goes with the value: clearing a bound property is how
         // you take the binding off.
         releaseBinding(property, origin);
