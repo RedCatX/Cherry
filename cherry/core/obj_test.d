@@ -353,3 +353,141 @@ unittest
     box.setValue(Box.countProperty, Value(3));
     assert(box.getValue(Box.countProperty).get!int == 3);
 }
+
+/**
+ * An object with somebody to inherit from, which plain CherryObjects have not.
+ */
+final class Leaf : CherryObject
+{
+    shared static this()
+    {
+        PropertyMetadata toneMeta;
+        toneMeta.defaultValue = Value(0);
+        toneMeta.inherits = true;
+        toneProperty = Property.register("tone", getRtti!int(), getRtti!Leaf(), toneMeta);
+    }
+
+    static immutable(Property) toneProperty;
+
+    this(CherryObject above = null)
+    {
+        _above = above;
+    }
+
+    @property int tone() const
+    {
+        return getValue(toneProperty).get!int;
+    }
+
+protected:
+    override @property const(CherryObject) inheritanceParent() const
+    {
+        return _above;
+    }
+
+private:
+    CherryObject _above;
+}
+
+unittest
+{
+    // The strongest origin is in effect, whatever order they arrive in, and
+    // taking one away uncovers the next.
+    auto w = new Widget;
+    auto width = Widget.widthProperty;
+
+    int effective() { return w.getValue(width).get!int; }
+
+    assert(effective == 100 && w.valueOrigin(width) == ValueOrigin.default_);
+
+    w.setValue(width, ValueOrigin.style, Value(2));
+    w.setValue(width, ValueOrigin.animation, Value(5));
+    w.setValue(width, ValueOrigin.theme, Value(1));
+    w.setValue(width, ValueOrigin.local, Value(4));
+    w.setValue(width, ValueOrigin.template_, Value(3));
+
+    foreach_reverse (expected; 1 .. 6)
+    {
+        immutable origin = cast(ValueOrigin)(ValueOrigin.theme + expected - 1);
+
+        assert(effective == expected && w.valueOrigin(width) == origin);
+        w.clearValue(width, origin);
+    }
+
+    assert(effective == 100 && w.valueOrigin(width) == ValueOrigin.default_);
+
+    // Other properties of the same object have layers of their own.
+    auto even = Widget.evenProperty;
+    w.setValue(even, ValueOrigin.style, Value(8));
+    w.setValue(width, ValueOrigin.style, Value(9));
+    w.clearValue(width, ValueOrigin.style);
+    assert(w.getValue(even).get!int == 8 && effective == 100);
+}
+
+unittest
+{
+    // A style does not touch what the program assigned, and is there again when
+    // the program takes its value back.
+    auto w = new Widget;
+    auto width = Widget.widthProperty;
+
+    w.setValue(width, ValueOrigin.style, Value(20));
+    assert(!w.hasLocalValue(width), "nobody assigned anything");
+
+    w.setValue(width, Value(30));
+    assert(w.hasLocalValue(width));
+
+    // Covered, so nobody hears about it -- until it is uncovered.
+    widthChangedCount = 0;
+    w.setValue(width, ValueOrigin.style, Value(21));
+    assert(widthChangedCount == 0 && w.getValue(width).get!int == 30);
+
+    w.clearValue(width);
+    assert(widthChangedCount == 1);
+    assert(lastOldWidth.get!int == 30 && lastNewWidth.get!int == 21);
+
+    // In effect, so a change to it is a change of the property.
+    w.setValue(width, ValueOrigin.style, Value(22));
+    assert(widthChangedCount == 2 && lastNewWidth.get!int == 22);
+
+    w.clearValue(width, ValueOrigin.style);
+    assert(widthChangedCount == 3 && lastNewWidth.get!int == 100);
+
+    // There is nothing left to take away.
+    w.clearValue(width, ValueOrigin.style);
+    assert(widthChangedCount == 3);
+}
+
+unittest
+{
+    // Every origin is held to the rules an assignment is held to.
+    auto w = new Widget;
+
+    assertThrown(w.setValue(Widget.titleProperty, ValueOrigin.style, Value(42)));
+    assertThrown(w.setValue(Widget.evenProperty, ValueOrigin.style, Value(3)));
+    assert(w.valueOrigin(Widget.titleProperty) == ValueOrigin.default_, "and nothing was stored");
+    assert(w.valueOrigin(Widget.evenProperty) == ValueOrigin.default_);
+
+    w.setValue(Widget.widthProperty, ValueOrigin.style, Value(-5));
+    assert(w.getValue(Widget.widthProperty).get!int == 0, "coerced");
+}
+
+unittest
+{
+    // What a style gives an ancestor is inherited like what is assigned to it.
+    auto top = new Leaf;
+    auto middle = new Leaf(top);
+    auto bottom = new Leaf(middle);
+
+    assert(bottom.tone == 0 && bottom.valueOrigin(Leaf.toneProperty) == ValueOrigin.default_);
+
+    top.setValue(Leaf.toneProperty, ValueOrigin.theme, Value(1));
+    assert(bottom.tone == 1 && bottom.valueOrigin(Leaf.toneProperty) == ValueOrigin.inherited);
+
+    // The nearest one, and any value of one's own is nearer than that.
+    middle.setValue(Leaf.toneProperty, Value(2));
+    assert(bottom.tone == 2);
+
+    bottom.setValue(Leaf.toneProperty, ValueOrigin.theme, Value(3));
+    assert(bottom.tone == 3 && bottom.valueOrigin(Leaf.toneProperty) == ValueOrigin.theme);
+}

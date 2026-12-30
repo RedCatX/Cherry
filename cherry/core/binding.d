@@ -79,13 +79,16 @@ final class Binding : PropertyBinding
     *   read = pulls the current value out of the source
     *   write = pushes a value back; null for a one-way binding
     *   sources = everything whose change means the value must be read again
+    *   origin = on whose behalf it writes; the program's own, unless it comes
+    *            with a style or a template
     */
     this(CherryObject target,
          immutable(Property) property,
          BindingMode mode,
          Value delegate() read,
          void delegate(Value) write,
-         SourceWatch[] sources)
+         SourceWatch[] sources,
+         ValueOrigin origin = ValueOrigin.local)
     in {
         assert(target !is null);
         assert(property !is null);
@@ -103,6 +106,7 @@ final class Binding : PropertyBinding
         _read = read;
         _write = write;
         _sources = sources;
+        _origin = origin;
 
         _handler = &sourceChanged;
 
@@ -121,6 +125,9 @@ final class Binding : PropertyBinding
 
     /// ditto
     @property bool twoWay() { return _mode == BindingMode.twoWay; }
+
+    /// ditto
+    @property ValueOrigin origin() { return _origin; }
 
     /// The source's value right now -- what a read of the target resolves to.
     Value read()
@@ -168,7 +175,7 @@ private:
         _settling = true;
         scope (exit) _settling = false;
 
-        _target.applyBoundValue(_property, _read());
+        _target.applyBoundValue(_property, _origin, _read());
     }
 
     CherryObject                   _target;
@@ -177,6 +184,7 @@ private:
     Value delegate()               _read;
     void delegate(Value)           _write;
     SourceWatch[]                  _sources;
+    ValueOrigin                    _origin;
     void delegate()                _handler;
     bool                           _settling;
 }
@@ -646,4 +654,105 @@ unittest
     static class Plain { int value; }
 
     static assert(!__traits(compiles, watchMember!"value"(new Plain)));
+}
+
+version (unittest)
+{
+    /// A binding as a style or a template will put it in place.
+    private Binding bindTitleFrom(ValueOrigin origin, Probe target, Model source,
+                                  BindingMode mode = BindingMode.oneWay)
+    {
+        auto binding = new Binding(target, Probe.textProperty, mode,
+                                   () => Value(source.title),
+                                   (Value v) { source.title = v.get!string; },
+                                   [watchMember!"title"(source)], origin);
+
+        target.setBinding(Probe.textProperty, binding);
+        return binding;
+    }
+}
+
+unittest
+{
+    // A style's binding is covered by an assignment, not taken off by it: the
+    // program sets its own text, clears it, and the style's is there again,
+    // up to date.
+    auto model = new Model;
+    model.title = "from the style";
+
+    auto probe = new Probe;
+    bindTitleFrom(ValueOrigin.style, probe, model);
+    assert(probe.text == "from the style" && probe.hasBinding(Probe.textProperty));
+
+    probe.text = "assigned";
+    assert(probe.text == "assigned" && !probe.hasBinding(Probe.textProperty));
+
+    model.title = "moved on";
+    assert(probe.text == "assigned");
+
+    probe.clearValue(Probe.textProperty);
+    assert(probe.text == "moved on" && probe.hasBinding(Probe.textProperty));
+
+    model.title = "and on";
+    assert(probe.text == "and on");
+
+    // Taking the style off takes its binding with it.
+    probe.clearValue(Probe.textProperty, ValueOrigin.style);
+    model.title = "nobody is listening";
+    assert(probe.text == "" && !probe.hasBinding(Probe.textProperty));
+}
+
+unittest
+{
+    // The program's binding and a style's live side by side, each writing its
+    // own value.
+    auto mine = new Model;
+    auto styled = new Model;
+    mine.title = "mine";
+    styled.title = "styled";
+
+    auto probe = new Probe;
+    bindTitle(probe, mine);
+    bindTitleFrom(ValueOrigin.style, probe, styled);
+    assert(probe.text == "mine");
+
+    styled.title = "styled again";
+    assert(probe.text == "mine");
+
+    probe.clearValue(Probe.textProperty);
+    assert(probe.text == "styled again");
+}
+
+unittest
+{
+    // A two-way binding inside a template takes assignments to its source, the
+    // way the program's own does.
+    auto model = new Model;
+    model.title = "start";
+
+    auto probe = new Probe;
+    bindTitleFrom(ValueOrigin.template_, probe, model, BindingMode.twoWay);
+
+    probe.text = "typed in";
+    assert(model.title == "typed in" && probe.text == "typed in");
+    assert(!probe.hasLocalValue(Probe.textProperty));
+}
+
+unittest
+{
+    // An assignment replaces the program's binding even while an animation
+    // covers them both.
+    auto model = new Model;
+    model.title = "bound";
+
+    auto probe = new Probe;
+    bindTitle(probe, model);
+    probe.setValue(Probe.textProperty, ValueOrigin.animation, Value("moving"));
+
+    probe.text = "assigned";
+    model.title = "nobody is listening";
+    assert(probe.text == "moving");
+
+    probe.clearValue(Probe.textProperty, ValueOrigin.animation);
+    assert(probe.text == "assigned");
 }

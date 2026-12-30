@@ -7,17 +7,40 @@ import cherry.core.threading;
 import cherry.core.multicast;
 
 /**
- * Base class for every object that participates in the Cherry property system.
+ * Where the value of a property comes from, weakest first.
  *
- * Property values live in a sparse per-instance store keyed by property id, so
- * an object only pays for the properties it actually sets; everything else
- * resolves to the (optionally per-type overridden) default carried by the
- * property's metadata.
+ * A property can be given a value by several of these at once, and the
+ * strongest one is in effect.  The others keep theirs: a theme never overwrites
+ * what the program assigned, and once the program clears its value the theme's
+ * is simply there again.  Nothing is saved and put back.
  *
- * Deriving from DispatcherObject binds every instance to the dispatcher of
- * the thread that created it, which is what makes the affinity checks below
- * meaningful.
+ * The first two are answers rather than places a value can be put.  The names
+ * ending in an underscore are keywords in D without it.
  */
+enum ValueOrigin : ubyte
+{
+    /// The default in the property's metadata.
+    default_,
+
+    /// Taken from an ancestor, for a property that inherits.
+    inherited,
+
+    /// The style a theme has for the control's class.
+    theme,
+
+    /// The style given to the control.
+    style,
+
+    /// The template the element is a part of.
+    template_,
+
+    /// Assigned by the program or in markup.
+    local,
+
+    /// An animation running on the property.
+    animation
+}
+
 /**
  * What a bound property needs from whatever is driving it.
  *
@@ -34,6 +57,10 @@ interface PropertyBinding
     /// Whether writes to the target travel back to the source.
     @property bool twoWay();
 
+    /// On whose behalf it writes: a binding in a style stands where the style's
+    /// plain value would.
+    @property ValueOrigin origin();
+
     /// Sends a value to the source.  Only ever called on a two-way binding.
     void writeBack(Value value);
 
@@ -41,6 +68,20 @@ interface PropertyBinding
     void release();
 }
 
+/**
+ * Base class for every object that participates in the Cherry property system.
+ *
+ * Property values live in a sparse per-instance store keyed by property id, so
+ * an object only pays for the properties it actually sets; everything else
+ * resolves to the (optionally per-type overridden) default carried by the
+ * property's metadata.  What a style, a template or an animation supplies lies
+ * beside the assigned values, in a table only the objects that have any of
+ * those pay for.  See ValueOrigin for which of them wins.
+ *
+ * Deriving from DispatcherObject binds every instance to the dispatcher of
+ * the thread that created it, which is what makes the affinity checks below
+ * meaningful.
+ */
 class CherryObject : DispatcherObject
 {
    /**
@@ -65,11 +106,11 @@ class CherryObject : DispatcherObject
     }
 
    /**
-    * Returns the effective value of a property: the locally set value if one
-    * exists; otherwise, for properties whose metadata sets `inherits`, the
-    * nearest inherited value down the inheritance chain; otherwise the
-    * metadata default.  Read-only properties compute their value through
-    * the metadata callback.
+    * Returns the effective value of a property: the strongest one the object
+    * was given, whoever gave it; otherwise, for properties whose metadata sets
+    * `inherits`, the nearest inherited value down the inheritance chain;
+    * otherwise the metadata default.  Read-only properties compute their value
+    * through the metadata callback.
     */
     Value getValue(immutable(Property) property) const
     in {
@@ -83,18 +124,44 @@ class CherryObject : DispatcherObject
         if (auto readOnlyGet = metadata.onGetReadOnlyValue)
             return readOnlyGet(this);
 
-        if (auto stored = property.id in _values)
-            return Value(*stored);
+        ValueOrigin origin;
+        if (auto own = findOwnValue(property, origin))
+            return Value(*own);
 
         if (metadata.inherits)
         {
-            Value inherited;
-            auto ancestor = inheritanceParent;
-            if (ancestor !is null && ancestor.findInheritedValue(property, inherited))
-                return inherited;
+            if (auto inherited = findInheritedValue(property))
+                return Value(*inherited);
         }
 
         return Value(metadata.defaultValue);
+    }
+
+   /**
+    * Where the value getValue returns comes from.
+    *
+    * For a property that computes its value there is nothing to name, and the
+    * answer is ValueOrigin.default_.
+    */
+    ValueOrigin valueOrigin(immutable(Property) property) const
+    in {
+        assert(property !is null);
+    }
+    do {
+        verifyAccess();
+
+        auto metadata = metadataFor(property, this);
+
+        if (metadata.onGetReadOnlyValue !is null)
+            return ValueOrigin.default_;
+
+        ValueOrigin origin;
+        if (findOwnValue(property, origin) !is null)
+            return origin;
+
+        return metadata.inherits && findInheritedValue(property) !is null
+            ? ValueOrigin.inherited
+            : ValueOrigin.default_;
     }
 
    /**
@@ -119,26 +186,50 @@ class CherryObject : DispatcherObject
         // one-way one is simply replaced -- writing to it is how you say you
         // want the value and not the connection.  WPF draws the same line.
         //
-        // Guarded on the table being non-empty, so an object with no bindings
-        // pays one length read on the way past.
-        if (_bindings.length)
+        // Only a binding of the program's own is replaced.  A one-way binding
+        // that came with a style or a template stays where it is, covered by
+        // the value for as long as there is one.  An animation is above all of
+        // this: what is assigned while it runs shows once it is over.
+        auto binding = bindingInEffect(property, ValueOrigin.local);
+
+        if (binding !is null && binding.twoWay)
         {
-            if (auto bound = property.id in _bindings)
-            {
-                auto binding = *bound;
-
-                if (binding.twoWay)
-                {
-                    binding.writeBack(value);
-                    setValueCore(property, binding.read());
-                    return;
-                }
-
-                releaseBinding(property);
-            }
+            binding.writeBack(value);
+            store(property, binding.origin, binding.read());
+            return;
         }
 
-        setValueCore(property, value);
+        releaseBinding(property);
+        store(property, ValueOrigin.local, value);
+    }
+
+   /**
+    * Gives the property a value on behalf of a style, a template or an
+    * animation.
+    *
+    * The value goes through the same checks as an assignment.  It is seen, and
+    * reported as a change, only while nothing stronger covers it.
+    */
+    package(cherry) void setValue(immutable(Property) property, ValueOrigin origin, Value value)
+    in {
+        assert(property !is null);
+        assert(origin > ValueOrigin.inherited, "nothing can be put there");
+    }
+    do {
+        if (origin == ValueOrigin.local)
+        {
+            setValue(property, value);
+            return;
+        }
+
+        verifyAccess();
+
+        if (property.isReadOnly)
+            throw new Exception("Property '" ~ property.name
+                ~ "' is read-only and cannot be set directly.");
+
+        releaseBinding(property, origin);
+        store(property, origin, value);
     }
 
    /**
@@ -154,12 +245,13 @@ class CherryObject : DispatcherObject
     do {
         verifyAccess();
 
-        setValueCore(key.property, value);
+        store(key.property, ValueOrigin.local, value);
     }
 
    /**
-    * Removes any locally set value, reverting the property to its default --
-    * or, for a property that inherits, to whatever the chain supplies.
+    * Removes any locally set value, reverting the property to what it would
+    * have been without it: the value of a template or a style, whatever the
+    * chain supplies for a property that inherits, or the default.
     *
     * Reported like any other change, because it is one: the effective value is
     * read before and after, and the handlers run when the two differ.  Nothing
@@ -172,30 +264,50 @@ class CherryObject : DispatcherObject
         assert(property !is null);
     }
     do {
+        clearValue(property, ValueOrigin.local);
+    }
+
+    /// Takes back what one origin gave, and leaves the others alone.
+    package(cherry) void clearValue(immutable(Property) property, ValueOrigin origin)
+    in {
+        assert(property !is null);
+        assert(origin > ValueOrigin.inherited, "nothing can be put there");
+    }
+    do {
         verifyAccess();
 
         // The connection goes with the value: clearing a bound property is how
         // you take the binding off.
-        releaseBinding(property);
+        releaseBinding(property, origin);
 
-        if ((property.id in _values) is null)
+        size_t index;
+        immutable isLocal = origin == ValueOrigin.local;
+
+        if (isLocal ? (property.id in _values) is null
+                    : !findLayer(property.id, origin, index))
+        {
             return;
-
-        auto metadata = metadataFor(property, this);
+        }
 
         // Read through getValue rather than the table, so an inherited value or
         // a computed read-only one is what gets compared -- the removal only
         // uncovers whatever was underneath.
         Value oldValue = getValue(property);
-        _values.remove(property.id);
+
+        if (isLocal)
+            _values.remove(property.id);
+        else
+            _layers = _layers[0 .. index] ~ _layers[index + 1 .. $];
+
         Value newValue = getValue(property);
 
         if (oldValue != newValue)
-            notifyChanged(property, *metadata,  oldValue, newValue);
+            notifyChanged(property, *metadataFor(property, this), oldValue, newValue);
     }
 
    /**
-    * Whether a local (non-default) value is currently set for the property.
+    * Whether the program has given the property a value of its own.  What a
+    * style or a template supplies does not count; valueOrigin tells them apart.
     */
     bool hasLocalValue(immutable(Property) property) const
     {
@@ -224,11 +336,12 @@ class CherryObject : DispatcherObject
     * Puts a property under a binding, and reads the source once so the target
     * starts in step.
     *
-    * Any binding already on the property is released first: a property follows
-    * one source at a time.  The value the binding brings is stored the way an
-    * assignment would store it, so validation, coercion and the change
-    * notifications all apply -- a bound value is an ordinary value that
-    * something else keeps writing.
+    * Any binding of the same origin is released first: a property follows one
+    * source at a time.  One that came with a style stays under a binding of the
+    * program's own, the way a plain value would.  The value the binding brings
+    * is stored the way an assignment would store it, so validation, coercion and
+    * the change notifications all apply -- a bound value is an ordinary value
+    * that something else keeps writing.
     */
     void setBinding(immutable(Property) property, PropertyBinding binding)
     in {
@@ -242,14 +355,15 @@ class CherryObject : DispatcherObject
             throw new Exception("Property '" ~ property.name
                 ~ "' is read-only and cannot be bound.");
 
-        releaseBinding(property);
+        releaseBinding(property, binding.origin);
 
-        _bindings[property.id] = binding;
-        setValueCore(property, binding.read());
+        _bindings[bindingKey(property, binding.origin)] = binding;
+        store(property, binding.origin, binding.read());
     }
 
    /**
-    * Takes the binding off a property, leaving whatever value it last wrote.
+    * Takes the program's binding off a property, leaving whatever value it last
+    * wrote.
     *
     * Does nothing if the property was not bound.
     */
@@ -258,32 +372,42 @@ class CherryObject : DispatcherObject
         assert(property !is null);
     }
     do {
+        releaseBinding(property, ValueOrigin.local);
+    }
+
+    /// ditto, for a binding that came with a style or a template.
+    package(cherry) void releaseBinding(immutable(Property) property, ValueOrigin origin)
+    {
         if (!_bindings.length)
             return;
 
-        if (auto bound = property.id in _bindings)
+        immutable key = bindingKey(property, origin);
+
+        if (auto bound = key in _bindings)
         {
-            bound.release();
-            _bindings.remove(property.id);
+            auto binding = *bound;
+
+            _bindings.remove(key);
+            binding.release();
         }
     }
 
-    /// Whether a binding is currently driving the property.
+    /// Whether a binding is currently driving the property, whoever put it there.
     bool hasBinding(immutable(Property) property) const
     {
-        return _bindings.length != 0 && (property.id in _bindings) !is null;
+        return bindingInEffect(property) !is null;
     }
 
    /*
     * The way a binding writes the value it just pulled from its source.
     *
-    * Straight to setValueCore, bypassing the redirection in setValue: this
-    * *is* the binding writing, so sending it back round would be the loop the
+    * Straight to the store, bypassing the redirection in setValue: this *is*
+    * the binding writing, so sending it back round would be the loop the
     * binding guards against.
     */
-    package void applyBoundValue(immutable(Property) property, Value value)
+    package void applyBoundValue(immutable(Property) property, ValueOrigin origin, Value value)
     {
-        setValueCore(property, value);
+        store(property, origin, value);
     }
 
 protected:
@@ -292,12 +416,12 @@ protected:
     * object has no inheritance context.  A layer with a tree overrides this to
     * return the node above; plain property-bearing objects do not inherit.
     *
-    * `const` and not `inout`: the only two readers are getValue and
-    * findInheritedValue, both `const` and neither writing through the result,
-    * so a mutable answer would be a qualifier every override has to carry for
-    * nobody's benefit.  Unattributed for the same reason -- a layer answering
-    * this from a lookup rather than from a field cannot honour `pure nothrow
-    * @nogc`, and neither reader needs it.
+    * `const` and not `inout`: the only reader is findInheritedValue, which is
+    * `const` and does not write through the result, so a mutable answer would
+    * be a qualifier every override has to carry for nobody's benefit.
+    * Unattributed for the same reason -- a layer answering this from a lookup
+    * rather than from a field cannot honour `pure nothrow @nogc`, and the
+    * reader does not need it.
     */
     @property const(CherryObject) inheritanceParent() const
     {
@@ -336,7 +460,7 @@ private:
     * notify.  Bypasses the read-only guard; external code reaches it only
     * through the ReadOnlyPropertyKey overload of setValue.
     */
-    void setValueCore(immutable(Property) property, Value value)
+    void store(immutable(Property) property, ValueOrigin origin, Value value)
     {
         auto metadata = metadataFor(property, this);
 
@@ -376,10 +500,30 @@ private:
 
         // 4. Store, and notify only when the effective value actually changed.
         Value oldValue = getValue(property);
-        _values[property.id] = value;
 
-        if (oldValue != value)
-            notifyChanged(property, *metadata,  oldValue, value);
+        if (origin == ValueOrigin.local)
+        {
+            _values[property.id] = value;
+        }
+        else
+        {
+            size_t index;
+
+            if (findLayer(property.id, origin, index))
+                _layers[index].value = value;
+            else
+                _layers = _layers[0 .. index] ~ Layer(property.id, origin, value)
+                        ~ _layers[index .. $];
+        }
+
+        // Nothing is stronger than an assigned value but what lies in the
+        // layers, and few objects have any.
+        Value newValue = origin == ValueOrigin.local && !_layers.length
+            ? value
+            : getValue(property);
+
+        if (oldValue != newValue)
+            notifyChanged(property, *metadata, oldValue, newValue);
     }
 
    /*
@@ -403,30 +547,141 @@ private:
 
 private:
    /*
-    * Walks the inheritance chain starting at this object, looking for the
-    * nearest locally set value of the property.  The caller has already
-    * checked its own local store, so this is invoked on the parent.
-    * Recursive because a const class reference cannot be rebound in a loop.
+    * The value in effect among those the object was given itself, and where it
+    * comes from.  Null when nobody gave it one.  Whatever is stronger than the
+    * limit is passed over; the limit is never below an assigned value.
     */
-    bool findInheritedValue(immutable(Property) property, out Value result) const
+    const(Value)* findOwnValue(immutable(Property) property, out ValueOrigin origin,
+                               ValueOrigin limit = ValueOrigin.max) const
     {
-        if (auto stored = property.id in _values)
+        auto assigned = property.id in _values;
+
+        if (_layers.length)
         {
-            result = Value(*stored);
-            return true;
+            // Strongest first, so where the property's layers begin is the one.
+            immutable first = layersFrom(property.id, limit);
+
+            if (first < _layers.length && _layers[first].property == property.id
+                && (assigned is null || _layers[first].origin > ValueOrigin.local))
+            {
+                origin = _layers[first].origin;
+                return &_layers[first].value;
+            }
         }
 
-        auto ancestor = inheritanceParent;
-        return ancestor !is null && ancestor.findInheritedValue(property, result);
+        if (assigned !is null)
+            origin = ValueOrigin.local;
+
+        return assigned;
     }
 
+   /*
+    * The value of the nearest ancestor that was given one, by whichever origin:
+    * a colour a style puts on a window reaches the text in it the same way an
+    * assigned one does.
+    */
+    const(Value)* findInheritedValue(immutable(Property) property) const
+    {
+        ValueOrigin origin;
+
+        // Recursive because a const class reference cannot be rebound in a loop.
+        auto ancestor = inheritanceParent;
+        if (ancestor is null)
+            return null;
+
+        if (auto own = ancestor.findOwnValue(property, origin))
+            return own;
+
+        return ancestor.findInheritedValue(property);
+    }
+
+   /*
+    * What a style, a template or an animation gave one property.
+    */
+    struct Layer
+    {
+        uint        property;
+        ValueOrigin origin;
+        Value       value;
+    }
+
+   /*
+    * The place in _layers where a property's values from an origin and the
+    * weaker ones begin -- which is also where a missing one belongs.
+    */
+    size_t layersFrom(uint property, ValueOrigin origin) const pure nothrow @nogc
+    {
+        size_t low = 0, high = _layers.length;
+
+        while (low < high)
+        {
+            immutable middle = (low + high) / 2;
+            const layer = &_layers[middle];
+
+            immutable before = layer.property != property
+                ? layer.property < property
+                : layer.origin > origin;
+
+            if (before)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+
+        return low;
+    }
+
+    /// Whether there is one from exactly this origin; index is its place either way.
+    bool findLayer(uint property, ValueOrigin origin, out size_t index) const pure nothrow @nogc
+    {
+        index = layersFrom(property, origin);
+
+        return index < _layers.length
+            && _layers[index].property == property
+            && _layers[index].origin == origin;
+    }
+
+   /*
+    * The binding that wrote the value in effect, or null when nothing did or the
+    * value is a plain one.
+    *
+    * Guarded on the table being non-empty, so an object with no bindings pays
+    * one length read on the way past.
+    */
+    inout(PropertyBinding) bindingInEffect(immutable(Property) property,
+                                           ValueOrigin limit = ValueOrigin.max) inout
+    {
+        if (!_bindings.length)
+            return null;
+
+        ValueOrigin origin;
+        if (findOwnValue(property, origin, limit) is null)
+            return null;
+
+        auto bound = bindingKey(property, origin) in _bindings;
+        return bound is null ? null : *bound;
+    }
+
+    static uint bindingKey(immutable(Property) property, ValueOrigin origin) pure nothrow
+    {
+        static assert(ValueOrigin.max < 8);
+        return property.id << 3 | origin;
+    }
+
+    // What the program assigned, by property id.
     Value[uint] _values;
+
+    // What came from anywhere else, by property and then strongest first.  An
+    // array and not a table: only an object with a style or a template has any,
+    // it has about a dozen, and it reads them far more often than it writes.
+    Layer[] _layers;
 
     Multicast!PropertyChangedHandler _propertyChanged;
 
     // Beside the values rather than inside them: a bound property still stores
     // an ordinary value, and this only records who keeps writing it.  That is
     // what leaves getValue -- the hottest path in the framework -- untouched.
+    // Keyed by property and origin together; see bindingKey.
     PropertyBinding[uint] _bindings;
 }
 
