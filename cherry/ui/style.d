@@ -15,40 +15,70 @@ import cherry.core.threading : DispatcherObject;
 import cherry.core.value;
 
 /**
- * The properties of a control that a condition or a value was worked out from.
+ * What a condition or a value is worked out from: a control, and in a template
+ * the parts it was built of as well.
  *
- * Filled in by the working out itself, every time: whatever a control was asked
- * for is what has to be watched.  One list serves all the controls of a style,
- * so what one of them was asked for the others are watched for too, which costs
- * them a second look now and then and never an answer.
+ * Whatever is read through it is noted down, because that is what has to be
+ * watched.  One list serves all the controls of a style, so what one of them was
+ * asked for the others are watched for too, which costs them a second look now
+ * and then and never an answer.
  */
-struct Reads
+struct Subject
 {
-    /// Notes that the property has been read.
-    void add(immutable(Property) property)
+    /// Reads a property of the control, or of the part with this number.
+    Value get(immutable(Property) property, size_t part = 0)
     {
-        if (!has(property.id))
-            _ids ~= property.id;
+        note(property, part);
+        return _styling.objectAt(part).getValue(property);
     }
 
 private:
-    bool has(uint id) const pure nothrow @nogc
+    void note(immutable(Property) property, size_t part)
     {
-        foreach (known; _ids)
-            if (known == id)
+        _own.add(part, property.id);
+        _all.add(part, property.id);
+    }
+
+    Styling _styling;
+
+    // Of the one condition or value, and of everything in the style.
+    Reads*  _own;
+    Reads*  _all;
+}
+
+/// Whether a state is on.
+alias Condition = bool delegate(ref Subject subject);
+
+/// Works out a value.
+alias Expression = Value delegate(ref Subject subject);
+
+/// The properties something was worked out from, and whose they are.
+private struct Reads
+{
+    void add(size_t part, uint property)
+    {
+        if (!has(part, property))
+            _entries ~= Entry(cast(uint) part, property);
+    }
+
+    bool has(size_t part, uint property) const pure nothrow @nogc
+    {
+        foreach (ref known; _entries)
+            if (known.property == property && known.part == part)
                 return true;
 
         return false;
     }
 
-    uint[] _ids;
+private:
+    static struct Entry
+    {
+        uint part;
+        uint property;
+    }
+
+    Entry[] _entries;
 }
-
-/// Whether a state is on for a control.  What it reads it notes down.
-alias Condition = bool delegate(CherryObject control, ref Reads reads);
-
-/// Works a value out from a control.  What it reads it notes down.
-alias Expression = Value delegate(CherryObject control, ref Reads reads);
 
 /**
  * A control as the conditions and values of a style see it.
@@ -67,20 +97,28 @@ struct Watched(T)
     @property auto opDispatch(string name)()
     if (isPropertyOf!(T, name))
     {
-        _reads.add(propertyOf!(T, name));
-        return __traits(getMember, _control, name);
+        _subject.note(propertyOf!(T, name), _part);
+        return __traits(getMember, _object, name);
     }
 
     /// Reads any property, for those attached to the control by others.
     Value opIndex(immutable(Property) property)
     {
-        _reads.add(property);
-        return _control.getValue(property);
+        return _subject.get(property, _part);
+    }
+
+package:
+    this(ref Subject subject, size_t part = 0)
+    {
+        _object = cast(T) subject._styling.objectAt(part);
+        _part = part;
+        _subject = &subject;
     }
 
 private:
-    T      _control;
-    Reads* _reads;
+    T        _object;
+    size_t   _part;
+    Subject* _subject;
 }
 
 /**
@@ -150,6 +188,16 @@ protected:
         _target = target;
     }
 
+   /**
+    * Whether what this is for can be given a style here.  Not when this is part
+    * of a style itself: it would be asked to take itself off in the middle of
+    * being put on.
+    */
+    @property bool maySetStyle() const
+    {
+        return false;
+    }
+
     final void verifyOpen()
     {
         verifyAccess();
@@ -167,8 +215,7 @@ private:
             throw new Exception("Property '" ~ property.name
                 ~ "' is read-only and cannot be set by a style.");
 
-        // It would be asked to take itself off in the middle of being put on.
-        if (property.type.isSameUnqualifiedType(getRtti!Style()))
+        if (!maySetStyle && property.type.isSameUnqualifiedType(getRtti!Style()))
             throw new Exception("A style cannot set the style of a control.");
     }
 
@@ -187,8 +234,10 @@ private:
     }
 
     TypeInfo_Class _target;
-    Setter[]       _setters;
-    bool           _inUse;
+
+package:
+    Setter[] _setters;
+    bool     _inUse;
 }
 
 /**
@@ -219,17 +268,11 @@ class State : SetterList
     }
     do {
         super(target);
-        _condition = condition;
+        _switch = new Switch(condition);
     }
 
 private:
-    bool holdsFor(CherryObject control)
-    {
-        return _condition(control, _reads);
-    }
-
-    Condition _condition;
-    Reads     _reads;
+    Switch _switch;
 }
 
 /**
@@ -321,15 +364,16 @@ private:
         if (_rules !is null)
             return _rules;
 
-        auto rules = new Rules(_basedOn is null ? null : _basedOn.rules);
+        auto rules = new Rules(this, "style for " ~ target.name,
+                               _basedOn is null ? null : _basedOn.rules);
 
         foreach (setter; _setters)
-            rules.replace(setter);
+            rules.replace(0, setter);
 
         foreach (state; _states)
         {
             foreach (setter; state._setters)
-                rules.add(setter, state);
+                rules.add(0, setter, state._switch);
 
             state._inUse = true;
         }
@@ -368,8 +412,6 @@ class StyleFor(T : CherryObject) : Style
         super(typeid(T), basedOn);
     }
 
-    alias when = Style.when;
-
     /// Adds a state and returns it to be filled in.
     final StateFor!T when(bool delegate(Watched!T) condition)
     {
@@ -378,7 +420,7 @@ class StyleFor(T : CherryObject) : Style
         return state;
     }
 
-    mixin NamedSetters!T;
+    mixin NamedSetters!(T, T);
 }
 
 /// ditto
@@ -389,15 +431,17 @@ class StateFor(T : CherryObject) : State
         assert(condition !is null);
     }
     do {
-        super(typeid(T), (CherryObject control, ref Reads reads) =>
-            condition(Watched!T(cast(T) control, &reads)));
+        super(typeid(T), (ref Subject subject) => condition(Watched!T(subject)));
     }
 
-    mixin NamedSetters!T;
+    mixin NamedSetters!(T, T);
 }
 
-/// The assignments StyleFor and StateFor have in place of properties.
-private mixin template NamedSetters(T)
+/*
+ * The assignments StyleFor and StateFor have in place of properties: those of a
+ * T, with values that may be worked out from a control.
+ */
+package mixin template NamedSetters(T, Control)
 {
     @property void opDispatch(string name)(PropertyTypeOf!(T, name) value)
     if (isSettableOf!(T, name))
@@ -405,11 +449,10 @@ private mixin template NamedSetters(T)
         set(propertyOf!(T, name), Value(value));
     }
 
-    @property void opDispatch(string name)(PropertyTypeOf!(T, name) delegate(Watched!T) expression)
+    @property void opDispatch(string name)(PropertyTypeOf!(T, name) delegate(Watched!Control) expression)
     if (isSettableOf!(T, name))
     {
-        set(propertyOf!(T, name), (CherryObject control, ref Reads reads) =>
-            Value(expression(Watched!T(cast(T) control, &reads))));
+        set(propertyOf!(T, name), (ref Subject subject) => Value(expression(Watched!Control(subject))));
     }
 }
 
@@ -417,11 +460,11 @@ private mixin template NamedSetters(T)
  * A property as the names in a class show it: `width` is one when there is a
  * `widthProperty` beside it.
  */
-private enum isPropertyOf(T, string name) =
+package enum isPropertyOf(T, string name) =
     __traits(compiles, { immutable(Property) p = __traits(getMember, T, name ~ "Property"); });
 
 /// ditto
-private template propertyOf(T, string name)
+package template propertyOf(T, string name)
 {
     @property immutable(Property) propertyOf()
     {
@@ -430,16 +473,16 @@ private template propertyOf(T, string name)
 }
 
 /// ditto
-private alias PropertyTypeOf(T, string name) = typeof(__traits(getMember, T.init, name));
+package alias PropertyTypeOf(T, string name) = typeof(__traits(getMember, T.init, name));
 
 /// ditto
-private enum isSettableOf(T, string name) = isPropertyOf!(T, name)
+package enum isSettableOf(T, string name) = isPropertyOf!(T, name)
     && __traits(compiles, (T control, PropertyTypeOf!(T, name) value) {
         __traits(getMember, control, name) = value;
     });
 
 /// One property and what it is to be: a value, or how to work one out.
-private final class Setter
+package final class Setter
 {
     this(immutable(Property) property, Value value, Expression expression)
     {
@@ -448,38 +491,59 @@ private final class Setter
         this.expression = expression;
     }
 
-    Value valueFor(CherryObject control)
-    {
-        return expression is null ? Value(value) : expression(control, reads);
-    }
-
     immutable(Property) property;
     Value               value;
     Expression          expression;
     Reads               reads;
 }
 
+/// The condition of a state, and what it has read.
+package final class Switch
+{
+    this(Condition condition)
+    {
+        this.condition = condition;
+    }
+
+    Condition condition;
+
+private:
+    Reads reads;
+}
+
 /*
  * A style turned round: for each property everything that may give it a value,
  * weakest first.  At most the first of them comes without a state.
+ *
+ * The properties are those of several objects.  Number 0 is the control, and a
+ * style has no more than that; in a template the parts are numbered from 1.
  */
-private final class Rules
+package final class Rules
 {
-    this(Rules base)
+   /*
+    * Params:
+    *   source = whose rules they are
+    *   name = the same in words, for messages
+    *   base = other rules to start out from, or null
+    */
+    this(DispatcherObject source, string name, Rules base = null)
     {
+        this.source = source;
+        this.name = name;
+
         if (base !is null)
             foreach (track; base.tracks)
-                tracks ~= new Track(track.property, track.choices.dup);
+                tracks ~= new Track(track.part, track.property, track.choices.dup);
     }
 
-    void replace(Setter setter)
+    void replace(size_t part, Setter setter)
     {
-        trackOf(setter.property).choices = [Choice(setter)];
+        trackOf(part, setter.property).choices = [Choice(setter)];
     }
 
-    void add(Setter setter, State state)
+    void add(size_t part, Setter setter, Switch state)
     {
-        trackOf(setter.property).choices ~= Choice(setter, state);
+        trackOf(part, setter.property).choices ~= Choice(setter, state);
     }
 
     /// Gathers the states that are still needed, and numbers them.
@@ -491,8 +555,6 @@ private final class Rules
         {
             foreach (ref choice; track.choices)
             {
-                watching = watching || choice.state !is null || choice.setter.expression !is null;
-
                 if (choice.state is null)
                     continue;
 
@@ -506,33 +568,38 @@ private final class Rules
         }
     }
 
-    Track[] tracks;
-    State[] states;
-
-    /// Whether anything in here depends on the control.
-    bool watching;
+    DispatcherObject source;
+    string           name;
 
 private:
-    Track trackOf(immutable(Property) property)
+    Track trackOf(size_t part, immutable(Property) property)
     {
         foreach (track; tracks)
-            if (track.property is property)
+            if (track.property is property && track.part == part)
                 return track;
 
-        tracks ~= new Track(property, null);
+        tracks ~= new Track(part, property, null);
         return tracks[$ - 1];
     }
+
+    Track[]  tracks;
+    Switch[] states;
+
+    /// Everything that any of the conditions and values has read.
+    Reads    reads;
 }
 
 /// ditto
 private final class Track
 {
-    this(immutable(Property) property, Choice[] choices)
+    this(size_t part, immutable(Property) property, Choice[] choices)
     {
+        this.part = part;
         this.property = property;
         this.choices = choices;
     }
 
+    size_t              part;
     immutable(Property) property;
     Choice[]            choices;
 }
@@ -541,15 +608,16 @@ private final class Track
 private struct Choice
 {
     Setter setter;
-    State  state;
+    Switch state;
 
     /// The place of the state in Rules.states.
     size_t number;
 }
 
 /**
- * A style at work on one control: which of its states are on, and which of its
- * values the control has because of that.
+ * A style at work on one control, or a template on one control and its parts:
+ * which of the states are on, and which of the values are in effect because of
+ * that.
  *
  * All there is per control.  It is the control that keeps it and calls it, and
  * nothing is subscribed to anything, so a control that is dropped is gone.
@@ -558,19 +626,27 @@ package final class Styling
 {
    /**
     * Params:
-    *   control = whose properties it sets
-    *   origin = on whose behalf, which nothing else on this control may use
+    *   control = whose properties it looks at, and in a style sets
+    *   origin = on whose behalf, which nothing else on the same object may use
+    *   parts = what a template has built, whose properties it sets
     */
-    this(CherryObject control, ValueOrigin origin)
+    this(CherryObject control, ValueOrigin origin, CherryObject[] parts = null)
     {
         _control = control;
         _origin = origin;
+        _parts = parts;
+    }
+
+    /// The control, or a part by its number, the first being 1.
+    CherryObject objectAt(size_t part) pure nothrow @nogc
+    {
+        return part == 0 ? _control : _parts[part - 1];
     }
 
     /// The style at work, or null.
-    @property Style style() pure nothrow @nogc
+    @property Style style()
     {
-        return _style;
+        return _rules is null ? null : cast(Style) _rules.source;
     }
 
    /**
@@ -581,17 +657,21 @@ package final class Styling
     */
     void change(Style style)
     {
-        auto rules = style is null ? null : style.rules;
+        apply(style is null ? null : style.rules);
+    }
+
+    /// The same with the rules of whatever it is, or with none.
+    void apply(Rules rules)
+    {
         auto on = new bool[](rules is null ? 0 : rules.states.length);
 
         foreach (i, ref isOn; on)
-            isOn = rules.states[i].holdsFor(_control);
+            isOn = isTrue(rules, rules.states[i]);
 
         // Nothing has been touched up to here.
         auto former = _rules;
         auto held = _chosen;
 
-        _style = style;
         _rules = rules;
         _on = on;
         _chosen = new int[](rules is null ? 0 : rules.tracks.length);
@@ -605,23 +685,23 @@ package final class Styling
         // before it had.
         if (former !is null)
             foreach (i, track; former.tracks)
-                if (held[i] != nothing && !gives(track.property))
-                    _control.clearValue(track.property, _origin);
+                if (held[i] != nothing && !gives(track))
+                    objectAt(track.part).clearValue(track.property, _origin);
     }
 
    /**
-    * To be called when a property of the control has changed, before anybody
-    * else hears of it.
+    * To be called when a property of the control has changed, or one of the part
+    * with this number, before anybody else hears of it.
     */
-    void propertyChanged(immutable(Property) property)
+    void propertyChanged(immutable(Property) property, size_t part = 0)
     {
-        if (_rules is null || !_rules.watching)
+        if (_rules is null || !_rules.reads.has(part, property.id))
             return;
 
         // States can switch each other on and off for ever: wide makes narrow,
         // and narrow makes wide.
         if (_depth == deepest)
-            throw new Exception("The states of the style for " ~ _style.target.name
+            throw new Exception("The states of the " ~ _rules.name
                 ~ " keep changing each other, by way of property '" ~ property.name ~ "'.");
 
         ++_depth;
@@ -630,10 +710,10 @@ package final class Styling
         auto rules = _rules;
 
         foreach (i, state; rules.states)
-            if (state._reads.has(property.id))
-                _on[i] = state.holdsFor(_control);
+            if (state.reads.has(part, property.id))
+                _on[i] = isTrue(rules, state);
 
-        settle(rules, (Setter setter) => setter.reads.has(property.id));
+        settle(rules, (Setter setter) => setter.reads.has(part, property.id));
     }
 
 private:
@@ -642,6 +722,21 @@ private:
 
     /// More changes inside of one another than any sensible style comes to.
     enum deepest = 50;
+
+    bool isTrue(Rules rules, Switch state)
+    {
+        auto subject = Subject(this, &state.reads, &rules.reads);
+        return state.condition(subject);
+    }
+
+    Value valueOf(Rules rules, Setter setter)
+    {
+        if (setter.expression is null)
+            return Value(setter.value);
+
+        auto subject = Subject(this, &setter.reads, &rules.reads);
+        return setter.expression(subject);
+    }
 
    /*
     * Gives every property the value it has now that the states are what they
@@ -664,7 +759,7 @@ private:
                     continue;
 
                 _chosen[i] = nothing;
-                _control.clearValue(track.property, _origin);
+                objectAt(track.part).clearValue(track.property, _origin);
             }
             else
             {
@@ -673,10 +768,10 @@ private:
                 if (choice == _chosen[i] && !outdated(setter))
                     continue;
 
-                auto value = setter.valueFor(_control);
+                auto value = valueOf(rules, setter);
 
                 _chosen[i] = choice;
-                _control.setValue(track.property, _origin, value);
+                objectAt(track.part).setValue(track.property, _origin, value);
             }
 
             // Somebody has changed the style on that occasion.
@@ -696,20 +791,20 @@ private:
     }
 
     /// Whether the property has a value from the style at work.
-    bool gives(immutable(Property) property)
+    bool gives(Track wanted)
     {
         if (_rules !is null)
             foreach (i, track; _rules.tracks)
-                if (track.property is property)
+                if (track.property is wanted.property && track.part == wanted.part)
                     return _chosen[i] != nothing;
 
         return false;
     }
 
-    CherryObject _control;
-    ValueOrigin  _origin;
-    Style        _style;
-    Rules        _rules;
+    CherryObject   _control;
+    CherryObject[] _parts;
+    ValueOrigin    _origin;
+    Rules          _rules;
 
     // Which states are on, and by which of its choices every property has its
     // value.
@@ -1117,15 +1212,9 @@ unittest
     // Without the names: what a loader of styles would do.
     auto style = new Style(typeid(Lamp));
     style.set(Lamp.colorProperty, Value(1));
-    style.set(Lamp.powerProperty, (CherryObject control, ref Reads reads) {
-        reads.add(Lamp.colorProperty);
-        return control.getValue(Lamp.colorProperty);
-    });
+    style.set(Lamp.powerProperty, (ref Subject subject) => subject.get(Lamp.colorProperty));
 
-    auto state = style.when((CherryObject control, ref Reads reads) {
-        reads.add(Lamp.onProperty);
-        return control.getValue(Lamp.onProperty).get!bool;
-    });
+    auto state = style.when((ref Subject subject) => subject.get(Lamp.onProperty).get!bool);
     state.set(Lamp.colorProperty, Value(2));
 
     // And a property that is not one of the class by its name.
@@ -1139,4 +1228,50 @@ unittest
         lamp.on = true;
         assert(lamp.color == 2);
     }
+}
+
+unittest
+{
+    // What a template needs: rules for several objects at once, with conditions
+    // that look at any of them.  The lamp is number 0, and what belongs to it
+    // comes after.
+    auto setter(immutable(Property) property, int value)
+    {
+        return new Setter(property, Value(value), null);
+    }
+
+    auto rules = new Rules(null, "test");
+
+    rules.replace(1, new Setter(Lamp.colorProperty, Value.init,
+                                (ref Subject s) => s.get(Lamp.colorProperty)));
+    rules.replace(2, setter(Lamp.colorProperty, 5));
+    rules.add(2, setter(Lamp.colorProperty, 6),
+              new Switch((ref Subject s) => s.get(Lamp.onProperty, 1).get!bool));
+    rules.finish();
+
+    auto lamp = new Lamp;
+    auto shade = new Lamp;
+    auto bulb = new Lamp;
+    auto styling = new Styling(lamp, ValueOrigin.template_, [shade, bulb]);
+
+    lamp.color = 3;
+    styling.apply(rules);
+    assert(shade.color == 3 && bulb.color == 5);
+    assert(shade.valueOrigin(Lamp.colorProperty) == ValueOrigin.template_);
+    assert(lamp.valueOrigin(Lamp.colorProperty) == ValueOrigin.local);
+
+    lamp.color = 4;
+    styling.propertyChanged(Lamp.colorProperty);
+    assert(shade.color == 4 && bulb.color == 5);
+
+    // The same property of another one is not what the condition has read.
+    bulb.on = true;
+    styling.propertyChanged(Lamp.onProperty, 2);
+    assert(bulb.color == 5);
+    shade.on = true;
+    styling.propertyChanged(Lamp.onProperty, 1);
+    assert(bulb.color == 6);
+
+    styling.apply(null);
+    assert(shade.color == 0 && bulb.color == 0 && lamp.color == 4);
 }
