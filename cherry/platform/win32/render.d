@@ -246,7 +246,7 @@ private final class D2DDrawingContext : DrawingContext
 
     void drawRectangle(Rect rect, Stroke stroke)
     {
-        if (auto brush = deviceBrush(stroke.paint, rect))
+        if (auto brush = deviceBrush(stroke.paint, outside(rect, stroke)))
         {
             auto area = toRectF(rect);
             _target.DrawRectangle(&area, brush, stroke.thickness, deviceStrokeStyle(stroke));
@@ -264,7 +264,7 @@ private final class D2DDrawingContext : DrawingContext
 
     void drawRoundedRectangle(Rect rect, float radiusX, float radiusY, Stroke stroke)
     {
-        if (auto brush = deviceBrush(stroke.paint, rect))
+        if (auto brush = deviceBrush(stroke.paint, outside(rect, stroke)))
         {
             auto rounded = toRoundedRect(rect, radiusX, radiusY);
             _target.DrawRoundedRectangle(&rounded, brush, stroke.thickness,
@@ -283,7 +283,7 @@ private final class D2DDrawingContext : DrawingContext
 
     void drawEllipse(Rect bounds, Stroke stroke)
     {
-        if (auto brush = deviceBrush(stroke.paint, bounds))
+        if (auto brush = deviceBrush(stroke.paint, outside(bounds, stroke)))
         {
             auto ellipse = toEllipse(bounds);
             _target.DrawEllipse(&ellipse, brush, stroke.thickness, deviceStrokeStyle(stroke));
@@ -511,6 +511,18 @@ private:
     }
 
    /*
+    * What a stroke covers, for a paint that asks: half of its width lies outside
+    * of the line it is drawn along.
+    */
+    static Rect outside(Rect line, ref const Stroke stroke)
+    {
+        immutable half = stroke.thickness / 2;
+
+        return Rect(line.x - half, line.y - half,
+                    line.width + stroke.thickness, line.height + stroke.thickness);
+    }
+
+   /*
     * The Direct2D brush for a paint, ready to fill the given geometry.
     *
     * A solid paint gets no cache at all -- the one shared brush is recoloured,
@@ -681,10 +693,9 @@ private:
             cached = key in _gradients;
         }
 
-        cached.brush.SetStartPoint(D2D1_POINT_2F(bounds.x + paint.start.x * bounds.width,
-                                                 bounds.y + paint.start.y * bounds.height));
-        cached.brush.SetEndPoint(D2D1_POINT_2F(bounds.x + paint.end.x * bounds.width,
-                                               bounds.y + paint.end.y * bounds.height));
+        immutable ramp = rampOf(paint, bounds);
+        cached.brush.SetStartPoint(D2D1_POINT_2F(ramp[0].x, ramp[0].y));
+        cached.brush.SetEndPoint(D2D1_POINT_2F(ramp[1].x, ramp[1].y));
 
         return cached.brush;
     }

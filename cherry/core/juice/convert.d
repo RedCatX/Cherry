@@ -44,6 +44,9 @@ import cherry.core.value : Value;
  * Single, not counting `c[]` and `c[a .. b]`: D spells those as overloads of
  * `opIndex` too, and neither of them is a way to one item.
  *
+ * What is const in an array is only so for whoever reads it, and an item is still
+ * to be made: `const(E)[]` has items that are E.
+ *
  * `void` rather than a compile error, so the caller can turn the miss into a
  * message that names the property; see juiceNotContainer.
  */
@@ -60,6 +63,8 @@ template JuiceElementType(T)
     // Associative array first: it also matches the slice test below.
     static if (is(T == V[K], V, K))
         alias JuiceElementType = V;
+    else static if (is(T == const(C)[], C))
+        alias JuiceElementType = C;
     else static if (is(T : E[], E))
         alias JuiceElementType = E;
     else static if (__traits(hasMember, T, "opIndex"))
@@ -79,6 +84,7 @@ unittest
 {
     static assert(is(JuiceElementType!(int[]) == int));
     static assert(is(JuiceElementType!(int[3]) == int));
+    static assert(is(JuiceElementType!(const(int)[]) == int));
     static assert(is(JuiceElementType!(string[int]) == string), "the value type, not the key");
 
     static struct Box { int opIndex(size_t i) { return 0; } }

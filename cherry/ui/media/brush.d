@@ -178,9 +178,10 @@ abstract class GradientBrush : Brush, GradientPaint
     }
 
     /// ditto
-    @property void stops(GradientStop[] value)
+    @property void stops(const(GradientStop)[] value)
     {
-        setValue(stopsProperty, Value(value));
+        // A copy, so that nothing done to the array later changes the ramp unseen.
+        setValue(stopsProperty, Value(value.dup));
     }
 
     /// What the gradient does outside the span between its ends.
@@ -203,6 +204,16 @@ abstract class GradientBrush : Brush, GradientPaint
  * to (0, 1) -- mean top to bottom at any size.  That is the direction almost
  * every button, header and panel is shaded in, and it is the one a control can
  * ask for without knowing how big the layout will make it.
+ *
+ * With a `length` the ramp is that long at any size, and begins at `start` just the
+ * same.  The border of a button in Windows 11 is made that way: a shadow along its
+ * lower edge that is as deep on a tall button as on a flat one.
+ * ---
+ * LinearGradientBrush {
+ *     start: "0,1", end: "0,0", length: 3,
+ *     stops: ["#29000000 0.33", "#0f000000 1"]
+ * }
+ * ---
  */
 class LinearGradientBrush : GradientBrush
 {
@@ -219,10 +230,19 @@ class LinearGradientBrush : GradientBrush
 
         endProperty = Property.register("end",
             getRtti!Point(), getRtti!LinearGradientBrush(), endMeta);
+
+        // NaN is what the drawing model takes for "not said", and unlike an empty
+        // Value it can be compared with a number and bound to one.
+        PropertyMetadata lengthMeta;
+        lengthMeta.defaultValue = Value(float.nan);
+
+        lengthProperty = Property.register("length",
+            getRtti!float(), getRtti!LinearGradientBrush(), lengthMeta, &isUsableLength);
     }
 
     static immutable(Property) startProperty;
     static immutable(Property) endProperty;
+    static immutable(Property) lengthProperty;
 
     this()
     {
@@ -259,6 +279,31 @@ class LinearGradientBrush : GradientBrush
     @property void end(Point value)
     {
         setValue(endProperty, Value(value));
+    }
+
+   /**
+    * How long the ramp is, in device-independent units, starting out from `start` in
+    * the direction of `end`.  NaN, which is what it is to begin with, takes it all
+    * the way to `end`.
+    */
+    @property float length() const
+    {
+        return getValue(lengthProperty).get!float;
+    }
+
+    /// ditto
+    @property void length(float value)
+    {
+        setValue(lengthProperty, Value(value));
+    }
+
+private:
+    static bool isUsableLength(const(Value) value)
+    {
+        import std.math : isNaN;
+
+        immutable length = value.get!float;
+        return isNaN(length) || (length > 0 && length < float.infinity);
     }
 }
 
@@ -318,9 +363,26 @@ unittest
 
 unittest
 {
-    // Registered under the names they are read by, which markup goes by.
+    import std.exception : assertThrown;
+    import std.math : isNaN;
     import cherry.core.property : propertyOf;
 
+    // A ramp of a set length says so, and one that was not told has none.
+    auto brush = new LinearGradientBrush(Color.black, Color.white);
+    assert(isNaN(brush.length));
+
+    immutable was = brush.revision;
+    brush.length = 3;
+    assert(brush.length == 3 && brush.revision > was);
+
+    // It is a length: there is no ramp of nothing, or one that never ends.
+    foreach (wrong; [0, -3, float.infinity])
+        assertThrown(brush.length = wrong);
+
+    brush.length = float.nan;
+    assert(isNaN(brush.length), "and it can be taken back");
+
+    // Registered under the names they are read by, which markup goes by.
     assert(propertyOf!(LinearGradientBrush, "start").name == "start");
     assert(propertyOf!(LinearGradientBrush, "end").name == "end");
 }

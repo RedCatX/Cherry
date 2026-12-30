@@ -107,6 +107,34 @@ struct Point
 {
     float x = 0;
     float y = 0;
+
+   /**
+    * The markup spelling: across and then down, `"0,1"`, with room around the
+    * numbers allowed.  Anything else throws; see Thickness.fromJuice.
+    */
+    static Point fromJuice(string s) pure
+    {
+        import std.conv : to;
+        import std.string : indexOf, strip;
+
+        immutable comma = s.indexOf(',');
+
+        if (comma < 0)
+            throw new Exception("A point is two numbers, \"0,1\", and not " ~ s);
+
+        return Point(to!float(s[0 .. comma].strip), to!float(s[comma + 1 .. $].strip));
+    }
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+
+    static assert(Point.fromJuice("0,1") == Point(0, 1));
+    static assert(Point.fromJuice(" 2.5 , -4 ") == Point(2.5, -4));
+
+    foreach (wrong; ["", "1", "1,", "1,2,3", "left,top"])
+        assertThrown(Point.fromJuice(wrong), wrong);
 }
 
 /// A size in device-independent coordinates.
@@ -761,6 +789,26 @@ struct GradientStop
 {
     float offset = 0;
     Color color;
+
+   /**
+    * The markup spelling: the colour and then how far along, `"#29000000 0.33"`,
+    * the way CSS has it.  Anything else throws, and that is a build error on the
+    * line of the markup.
+    */
+    static GradientStop fromJuice(string s) pure
+    {
+        import std.conv : to;
+        import std.string : indexOf, strip;
+
+        immutable text = s.strip;
+        immutable gap = text.indexOf(' ');
+
+        if (gap < 0)
+            throw new Exception("A stop of a gradient is a colour and a number,"
+                                ~ " \"#ffffff 0.5\", and not " ~ s);
+
+        return GradientStop(to!float(text[gap .. $].strip), Color.fromJuice(text[0 .. gap]));
+    }
 }
 
 /**
@@ -826,6 +874,10 @@ interface SolidPaint : Paint
  * one is useless to a control whose size the layout decides: a button cannot
  * name its own height in a brush written before it was measured.
  *
+ * A ramp can be told how long it is, though, and then it stops there instead of
+ * at `end`.  The ends are what gives it a place and a direction still, so 3 long
+ * from (0, 1) towards (0, 0) is the lowest three points of whatever it fills.
+ *
  * What it costs the backend is that the shape being filled has to reach the
  * paint -- a fill knows its own bounds, so the conversion happens there.
  */
@@ -835,11 +887,93 @@ interface GradientPaint : Paint
     /// ditto
     @property Point end() const;
 
+    /// How long the ramp is, in device-independent units, or NaN for one that goes
+    /// from one end to the other.
+    @property float length() const;
+
     /// The ramp, in the order it was given.
     @property const(GradientStop)[] stops() const;
 
     /// What happens outside the span between the ends.
     @property GradientSpread spread() const;
+}
+
+/**
+ * Where the ramp of a gradient begins and ends on something with these bounds.
+ *
+ * Here and not in a backend, because it says what the numbers of a GradientPaint
+ * mean, and that is the same for all of them.
+ */
+Point[2] rampOf(const GradientPaint paint, Rect bounds)
+{
+    import std.math : isNaN, sqrt;
+
+    static Point on(Rect bounds, Point fraction)
+    {
+        return Point(bounds.x + fraction.x * bounds.width,
+                     bounds.y + fraction.y * bounds.height);
+    }
+
+    immutable from = on(bounds, paint.start);
+    immutable to = on(bounds, paint.end);
+    immutable wanted = paint.length;
+
+    if (isNaN(wanted))
+        return [from, to];
+
+    immutable across = to.x - from.x, down = to.y - from.y;
+    immutable whole = sqrt(across * across + down * down);
+
+    // The two ends in one place give no direction to be so long in.
+    if (!(whole > 0))
+        return [from, to];
+
+    immutable part = wanted / whole;
+    return [from, Point(from.x + across * part, from.y + down * part)];
+}
+
+unittest
+{
+    static final class Ramp : GradientPaint
+    {
+        this(Point start, Point end, float length = float.nan)
+        {
+            _start = start;
+            _end = end;
+            _length = length;
+        }
+
+        @property ulong revision() const { return 1; }
+        @property Point start() const { return _start; }
+        @property Point end() const { return _end; }
+        @property float length() const { return _length; }
+        @property const(GradientStop)[] stops() const { return null; }
+        @property GradientSpread spread() const { return GradientSpread.pad; }
+
+        Point _start, _end;
+        float _length;
+    }
+
+    immutable bounds = Rect(10, 20, 100, 40);
+
+    // From one end to the other, as big as the bounds are.
+    assert(rampOf(new Ramp(Point(0, 0), Point(0, 1)), bounds) == [Point(10, 20), Point(10, 60)]);
+
+    // So many points, whatever the size: from the top down, and from the bottom up.
+    assert(rampOf(new Ramp(Point(0, 0), Point(0, 1), 3), bounds) == [Point(10, 20), Point(10, 23)]);
+    assert(rampOf(new Ramp(Point(0, 1), Point(0, 0), 3), bounds) == [Point(10, 60), Point(10, 57)]);
+
+    // Along the way it goes, which here is 3 to 4.
+    assert(rampOf(new Ramp(Point(0, 0), Point(1, 1), 5), Rect(0, 0, 30, 40))
+           == [Point(0, 0), Point(3, 4)]);
+
+    // Longer than what it fills is no mistake: only the beginning is seen.
+    assert(rampOf(new Ramp(Point(0, 0), Point(1, 0), 200), bounds) == [Point(10, 20), Point(210, 20)]);
+
+    // No direction, and nothing to divide by.
+    assert(rampOf(new Ramp(Point(0, 0), Point(0, 0), 3), bounds) == [Point(10, 20), Point(10, 20)]);
+    assert(rampOf(new Ramp(Point(0, 0), Point(0, 1), 3), Rect(10, 20, 100, 0))
+           == [Point(10, 20), Point(10, 20)]);
 }
 
 unittest
@@ -850,6 +984,15 @@ unittest
 
     assert(stop.offset == 0);
     assert(stop.color == Color.black, "Color's own default, opaque");
+
+    // As markup writes one, which it does at compile time.
+    import std.exception : assertThrown;
+
+    static assert(GradientStop.fromJuice("#fff 0.5") == GradientStop(0.5, Color.white));
+    static assert(GradientStop.fromJuice(" #000  1 ") == GradientStop(1, Color.black));
+
+    foreach (wrong; ["#fff", "0.5 #fff", "#fff x", "#fff .", "#fff 0.5.5", ""])
+        assertThrown(GradientStop.fromJuice(wrong), wrong);
 
     assert(GradientSpread.init == GradientSpread.pad,
            "the ends carry on, which is the answer nobody has to think about");
@@ -1210,9 +1353,10 @@ interface DrawingContext
     *
     * A paint that is a gradient reads its ends as fractions of what is being
     * filled, so every one of these hands the paint its own geometry: the
-    * rectangle for the rectangles and the ellipses, the segment's bounding box
-    * for a line.  That is the whole reason a fill has to know what it is
-    * filling and cannot simply be handed a colour.
+    * rectangle for the rectangles and the ellipses, out to the outer edge of the
+    * stroke where it is a stroke, and the segment's bounding box for a line.
+    * That is the whole reason a fill has to know what it is filling and cannot
+    * simply be handed a colour.
     *
     * A stroke carries its own paint, so the two never take both -- and there is
     * one way to stroke rather than a pair of overloads, which is why the plain
