@@ -522,6 +522,8 @@ package(cherry.ui) final class Parts
     {
         foreach (i; 0 .. _objects.length)
             at(i).madeFor(null);
+
+        _styling.release();
     }
 
 private:
@@ -548,8 +550,21 @@ version (unittest)
     import std.algorithm.iteration : map;
     import std.exception : assertThrown;
 
+    import cherry.core.binding : Bindable;
     import cherry.core.juice.convert : juiceContent;
     import cherry.core.rtti;
+
+    /// Something from outside.
+    private final class Model
+    {
+        mixin Bindable!(int,  "count",
+                        bool, "isOn");
+
+        @property size_t heard() const
+        {
+            return _onCountChanged.delegates.length + _onIsOnChanged.delegates.length;
+        }
+    }
 
     /// What a panel has for its children.
     private final class Boxes
@@ -573,9 +588,10 @@ version (unittest)
             colorProperty = Property.register("color", getRtti!int(), getRtti!Box(), number);
             sizeProperty = Property.register("size", getRtti!float(), getRtti!Box());
             onProperty = Property.register("on", getRtti!bool(), getRtti!Box(), flag);
+            modelProperty = Property.register("model", getRtti!Model(), getRtti!Box());
         }
 
-        static immutable(Property) colorProperty, sizeProperty, onProperty;
+        static immutable(Property) colorProperty, sizeProperty, onProperty, modelProperty;
 
         @property int color() const { return getValue(colorProperty).get!int; }
         @property void color(int value) { setValue(colorProperty, Value(value)); }
@@ -583,6 +599,9 @@ version (unittest)
         @property void size(float value) { setValue(sizeProperty, Value(value)); }
         @property bool on() const { return getValue(onProperty).get!bool; }
         @property void on(bool value) { setValue(onProperty, Value(value)); }
+
+        @property Model model() const { return getValue(modelProperty).get!Model; }
+        @property void model(Model value) { setValue(modelProperty, Value(value)); }
 
         this() { inside = new Boxes; }
 
@@ -822,4 +841,34 @@ unittest
     assert(shown.color == 6);
     shown.content.on = true;
     assert(shown.color == 8);
+}
+
+unittest
+{
+    // Paths, from the control and from a part of it, and an attached property.
+    auto look = new TemplateFor!Knob;
+    auto frame = look.add!Case("frame");
+    auto inner = frame.add!Box("inner");
+    frame.color = b => b.follow!"model.count";
+    inner.color = b => b[frame].follow!"color";
+    inner.set(Box.sizeProperty, b => Value(b.size + 1));
+    look.when(b => b.follow!"model.isOn")[inner].on = true;
+
+    auto knob = new Knob;
+    knob.size = 2;
+    knob.use(look);
+
+    auto part = knob.part("inner");
+    assert(part.color == 0 && part.size == 3 && !part.on);
+
+    auto model = new Model;
+    knob.model = model;
+    model.count = 7;
+    model.isOn = true;
+    assert(part.color == 7 && part.on);
+
+    // Without the template nobody is listening any more.
+    assert(model.heard == 2);
+    knob.parts.drop();
+    assert(model.heard == 0);
 }

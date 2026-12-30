@@ -7,6 +7,7 @@ module cherry.ui.style;
  * on, imports this module, so an import back would close a cycle.
  */
 
+import cherry.core.binding : announcesAny, firstOfPath, Links, Trail;
 import cherry.core.containers.collection;
 import cherry.core.obj;
 import cherry.core.property;
@@ -32,6 +33,26 @@ struct Subject
         return _styling.objectAt(part).getValue(property);
     }
 
+   /**
+    * Reads on from the value of a property, along a path into the object it is.
+    *
+    * What announces its changes there is listened to, for this one control; see
+    * Trail.  If the path leads through an object that is not there, whatever is
+    * being worked out counts for nothing: a condition does not hold, and a
+    * property is without the value.
+    *
+    * As long as the control has the style, the objects that it listens to keep it
+    * in memory.
+    */
+    auto follow(string path, Owner)(Owner owner)
+    {
+        static if (announcesAny!(Owner, path))
+            if (_trail.links is null)
+                _trail.links = _styling.linksOf(_whose);
+
+        return _trail.follow!path(owner);
+    }
+
 private:
     void note(immutable(Property) property, size_t part)
     {
@@ -41,9 +62,15 @@ private:
 
     Styling _styling;
 
-    // Of the one condition or value, and of everything in the style.
+    // The one condition or value: a Switch or a Setter.
+    Object  _whose;
+
+    // What it has read, and what everything in the style has.
     Reads*  _own;
     Reads*  _all;
+
+    // The way out of the control.
+    Trail   _trail;
 }
 
 /// Whether a state is on.
@@ -90,6 +117,8 @@ private:
  *
  * What a property holds comes back as it is.  Of `b.content` the style learns
  * when the button gets other content, not when something inside of it changes.
+ * If it is to know that too, the whole path has to be named:
+ * `b.follow!"content.title"`.
  */
 struct Watched(T)
 {
@@ -99,6 +128,19 @@ struct Watched(T)
     {
         _subject.note(propertyOf!(T, name), _part);
         return __traits(getMember, _object, name);
+    }
+
+    /// Reads along a path that starts with a property of the control, and has
+    /// every link of it listened to; see Subject.follow.
+    auto follow(string path)()
+    if (isPropertyOf!(T, firstOfPath(path)))
+    {
+        enum name = firstOfPath(path);
+
+        static if (name.length == path.length)
+            return opDispatch!name;
+        else
+            return _subject.follow!(path[name.length + 1 .. $])(opDispatch!name);
     }
 
     /// Reads any property, for those attached to the control by others.
@@ -450,6 +492,24 @@ class StateFor(T : CherryObject) : State
  */
 package mixin template NamedSetters(T, Control)
 {
+   /**
+    * For a property that is attached to a T by another class, and has no name
+    * here.
+    *
+    * These two hide the one that takes an Expression: with a function to choose
+    * by, the compiler would not know which of them is meant.
+    */
+    void set(V : Value)(immutable(Property) property, V value)
+    {
+        SetterList.set(property, value);
+    }
+
+    /// ditto
+    final void set(immutable(Property) property, Value delegate(Watched!Control) expression)
+    {
+        SetterList.set(property, (ref Subject subject) => expression(Watched!Control(subject)));
+    }
+
     @property void opDispatch(string name)(PropertyTypeOf!(T, name) value)
     if (isSettableOf!(T, name))
     {
@@ -459,7 +519,8 @@ package mixin template NamedSetters(T, Control)
     @property void opDispatch(string name)(PropertyTypeOf!(T, name) delegate(Watched!Control) expression)
     if (isSettableOf!(T, name))
     {
-        set(propertyOf!(T, name), (ref Subject subject) => valueOf(expression(Watched!Control(subject))));
+        SetterList.set(propertyOf!(T, name),
+                       (ref Subject subject) => valueOf(expression(Watched!Control(subject))));
     }
 
     /// ditto, for a property that takes anything at all
@@ -474,7 +535,8 @@ package mixin template NamedSetters(T, Control)
     @property void opDispatch(string name, V)(V delegate(Watched!Control) expression)
     if (isSettableOf!(T, name) && is(PropertyTypeOf!(T, name) == Value) && !is(V == Value))
     {
-        set(propertyOf!(T, name), (ref Subject subject) => Value(expression(Watched!Control(subject))));
+        SetterList.set(propertyOf!(T, name),
+                       (ref Subject subject) => Value(expression(Watched!Control(subject))));
     }
 }
 
@@ -626,7 +688,8 @@ private struct Choice
  * that.
  *
  * All there is per control.  It is the control that keeps it and calls it, and
- * nothing is subscribed to anything, so a control that is dropped is gone.
+ * nothing is subscribed to anything, so a control that is dropped is gone.  Only
+ * a path that leads out of the control needs subscriptions; see Subject.follow.
  */
 package final class Styling
 {
@@ -693,6 +756,15 @@ package final class Styling
             foreach (i, track; former.tracks)
                 if (held[i] != nothing && !gives(track))
                     objectAt(track.part).clearValue(track.property, _origin);
+
+        releaseOutside(false);
+    }
+
+    /// To be called when the values may stay as they are and nobody will ask for
+    /// new ones.
+    void release()
+    {
+        releaseOutside(true);
     }
 
    /**
@@ -704,22 +776,8 @@ package final class Styling
         if (_rules is null || !_rules.reads.has(part, property.id))
             return;
 
-        // States can switch each other on and off for ever: wide makes narrow,
-        // and narrow makes wide.
-        if (_depth == deepest)
-            throw new Exception("The states of the " ~ _rules.name
-                ~ " keep changing each other, by way of property '" ~ property.name ~ "'.");
-
-        ++_depth;
-        scope (exit) --_depth;
-
-        auto rules = _rules;
-
-        foreach (i, state; rules.states)
-            if (state.reads.has(part, property.id))
-                _on[i] = isTrue(rules, state);
-
-        settle(rules, (Setter setter) => setter.reads.has(part, property.id));
+        update((Object whose, ref Reads reads) => reads.has(part, property.id),
+               "by way of property '" ~ property.name ~ "'");
     }
 
 private:
@@ -729,19 +787,149 @@ private:
     /// More changes inside of one another than any sensible style comes to.
     enum deepest = 50;
 
-    bool isTrue(Rules rules, Switch state)
+   /*
+    * Looks again at every condition and value that this is true of: that it was
+    * worked out from something that has changed.
+    */
+    void update(scope bool delegate(Object whose, ref Reads reads) isOutdated, lazy string how)
     {
-        auto subject = Subject(this, &state.reads, &rules.reads);
-        return state.condition(subject);
+        // States can switch each other on and off for ever: wide makes narrow,
+        // and narrow makes wide.
+        if (_depth == deepest)
+            throw new Exception("The states of the " ~ _rules.name
+                ~ " keep changing each other, " ~ how ~ ".");
+
+        ++_depth;
+        scope (exit) --_depth;
+
+        auto rules = _rules;
+
+        foreach (i, state; rules.states)
+            if (isOutdated(state, state.reads))
+                _on[i] = isTrue(rules, state);
+
+        settle(rules, (Setter setter) => isOutdated(setter, setter.reads));
     }
 
-    Value valueOf(Rules rules, Setter setter)
+    bool isTrue(Rules rules, Switch state)
+    {
+        auto subject = Subject(this, state, &state.reads, &rules.reads);
+
+        startReading(state);
+        immutable result = state.condition(subject);
+        finishReading(state);
+
+        return result && !subject._trail.isBroken;
+    }
+
+    /// False if there is no value at the moment.
+    bool findValue(Rules rules, Setter setter, out Value value)
     {
         if (setter.expression is null)
-            return Value(setter.value);
+        {
+            value = Value(setter.value);
+            return true;
+        }
 
-        auto subject = Subject(this, &setter.reads, &rules.reads);
-        return setter.expression(subject);
+        auto subject = Subject(this, setter, &setter.reads, &rules.reads);
+
+        startReading(setter);
+        value = setter.expression(subject);
+        finishReading(setter);
+
+        return !subject._trail.isBroken;
+    }
+
+   /*
+    * The objects outside of the control that something was worked out from, with
+    * the subscriptions there.  Few styles have any, so there is no place kept for
+    * them in the setters and states.
+    */
+    static final class Outside
+    {
+        this(Object whose, void delegate() changed)
+        {
+            this.whose = whose;
+            links = Links(changed);
+        }
+
+        Object whose;
+        Links  links;
+    }
+
+    Outside outsideOf(Object whose)
+    {
+        foreach (outside; _outside)
+            if (outside.whose is whose)
+                return outside;
+
+        return null;
+    }
+
+    Links* linksOf(Object whose)
+    {
+        auto outside = outsideOf(whose);
+
+        if (outside is null)
+        {
+            outside = new Outside(whose, { outsideChanged(whose); });
+            _outside ~= outside;
+        }
+
+        return &outside.links;
+    }
+
+    void startReading(Object whose)
+    {
+        if (auto outside = outsideOf(whose))
+            outside.links.start();
+    }
+
+    void finishReading(Object whose)
+    {
+        if (auto outside = outsideOf(whose))
+            outside.links.finish();
+    }
+
+    void outsideChanged(Object whose)
+    {
+        if (_rules !is null)
+            update((Object other, ref Reads reads) => other is whose,
+                   "by way of something outside of the control");
+    }
+
+    /// Lets go of those that the style at work has no use for, or of all.
+    void releaseOutside(bool all)
+    {
+        Outside[] kept;
+
+        foreach (outside; _outside)
+        {
+            if (!all && isAtWork(outside.whose))
+                kept ~= outside;
+            else
+                outside.links.release();
+        }
+
+        _outside = kept;
+    }
+
+    /// Whether the style at work has this setter or this state.
+    bool isAtWork(Object whose)
+    {
+        if (_rules is null)
+            return false;
+
+        foreach (state; _rules.states)
+            if (state is whose)
+                return true;
+
+        foreach (track; _rules.tracks)
+            foreach (ref choice; track.choices)
+                if (choice.setter is whose)
+                    return true;
+
+        return false;
     }
 
    /*
@@ -774,10 +962,15 @@ private:
                 if (choice == _chosen[i] && !outdated(setter))
                     continue;
 
-                auto value = valueOf(rules, setter);
+                Value value;
+                immutable isThere = findValue(rules, setter, value);
 
                 _chosen[i] = choice;
-                objectAt(track.part).setValue(track.property, _origin, value);
+
+                if (isThere)
+                    objectAt(track.part).setValue(track.property, _origin, value);
+                else
+                    objectAt(track.part).clearValue(track.property, _origin);
             }
 
             // Somebody has changed the style on that occasion.
@@ -817,6 +1010,8 @@ private:
     bool[]       _on;
     int[]        _chosen;
     uint         _depth;
+
+    Outside[]    _outside;
 }
 
 /**
@@ -881,6 +1076,23 @@ private:
 version (unittest)
 {
     import std.exception : assertThrown, collectExceptionMsg;
+    import cherry.core.binding : Bindable;
+
+    /// Something a lamp has that changes by itself.
+    private final class Shade
+    {
+        mixin Bindable!(int,  "tint",
+                        bool, "torn");
+
+        this(int tint) { _tint = tint; }
+
+        int thickness;
+
+        @property size_t heard() const
+        {
+            return _onTintChanged.delegates.length + _onTornChanged.delegates.length;
+        }
+    }
 
     /// Something to style, with nothing around it.
     private class Lamp : CherryObject
@@ -899,10 +1111,11 @@ version (unittest)
             onProperty = Property.register("on", getRtti!bool(), getRtti!Lamp(), flag);
             hotProperty = Property.register("hot", getRtti!bool(), getRtti!Lamp(), flag);
             brokenKey = Property.registerReadOnly("broken", getRtti!bool(), getRtti!Lamp(), flag);
+            shadeProperty = Property.register("shade", getRtti!Shade(), getRtti!Lamp());
         }
 
         static immutable(Property) powerProperty, colorProperty, sizeProperty;
-        static immutable(Property) onProperty, hotProperty;
+        static immutable(Property) onProperty, hotProperty, shadeProperty;
         static immutable(ReadOnlyPropertyKey) brokenKey;
         static @property immutable(Property) brokenProperty() { return brokenKey.property; }
 
@@ -927,6 +1140,8 @@ version (unittest)
         @property bool hot() const { return getValue(hotProperty).get!bool; }
         @property void hot(bool value) { setValue(hotProperty, Value(value)); }
         @property bool broken() const { return getValue(brokenProperty).get!bool; }
+        @property Shade shade() const { return getValue(shadeProperty).get!Shade; }
+        @property void shade(Shade value) { setValue(shadeProperty, Value(value)); }
 
         int plain;
 
@@ -1280,4 +1495,80 @@ unittest
 
     styling.apply(null);
     assert(shade.color == 0 && bulb.color == 0 && lamp.color == 4);
+}
+
+unittest
+{
+    // A path out of the control.  Each control listens to its own object there,
+    // for as long as that is the one and the style is at work.
+    auto style = new StyleFor!Lamp;
+    style.color = l => l.follow!"shade.tint" + 1;
+    style.when(l => l.follow!"shade.torn").size = 9;
+
+    auto lamp = new Lamp, other = new Lamp;
+    auto paper = new Shade(10), glass = new Shade(20);
+    lamp.shade = paper;
+    other.shade = glass;
+    lamp.styling.change(style);
+    other.styling.change(style);
+    assert(lamp.color == 11 && other.color == 21);
+
+    paper.tint = 12;
+    paper.torn = true;
+    assert(lamp.color == 13 && lamp.size == 9);
+    assert(other.color == 21 && other.valueOrigin(Lamp.sizeProperty) == ValueOrigin.default_);
+
+    lamp.shade = glass;
+    assert(lamp.color == 21 && lamp.valueOrigin(Lamp.sizeProperty) == ValueOrigin.default_);
+    assert(paper.heard == 0 && glass.heard == 4);
+
+    // Without a shade there is no value, and no state.
+    glass.torn = true;
+    other.shade = null;
+    assert(other.valueOrigin(Lamp.colorProperty) == ValueOrigin.default_);
+    assert(other.valueOrigin(Lamp.sizeProperty) == ValueOrigin.default_);
+    assert(lamp.size == 9 && glass.heard == 2);
+
+    lamp.styling.change(null);
+    assert(glass.heard == 0);
+}
+
+unittest
+{
+    // A style based on another has what that one listens to as well, but for what
+    // it says itself.
+    auto plain = new StyleFor!Lamp;
+    plain.color = l => l.follow!"shade.tint";
+    plain.when(l => l.follow!"shade.torn").size = 9;
+
+    auto fancy = new StyleFor!Lamp(plain);
+    fancy.color = 5;
+
+    auto lamp = new Lamp;
+    lamp.shade = new Shade(10);
+    lamp.styling.change(plain);
+    assert(lamp.shade.heard == 2);
+
+    lamp.styling.change(fancy);
+    assert(lamp.color == 5 && lamp.shade.heard == 1);
+
+    lamp.shade.torn = true;
+    assert(lamp.size == 9);
+}
+
+unittest
+{
+    // Where nothing announces anything there is nothing to listen to; it is read
+    // again when the control gets another object.
+    auto style = new StyleFor!Lamp;
+    style.color = l => l.follow!"shade.thickness";
+
+    auto lamp = new Lamp;
+    lamp.shade = new Shade(1);
+    lamp.shade.thickness = 3;
+    lamp.styling.change(style);
+    assert(lamp.color == 3 && lamp.styling._outside.length == 0);
+
+    lamp.shade = null;
+    assert(lamp.valueOrigin(Lamp.colorProperty) == ValueOrigin.default_);
 }
