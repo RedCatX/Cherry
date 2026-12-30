@@ -1021,6 +1021,84 @@ unittest
     assert(probe.text == "assigned");
 }
 
+unittest
+{
+    // What the user does by way of a control.  A property on its own takes it, a
+    // two-way binding carries it to the source.
+    auto probe = new Probe;
+    probe.setValue(Probe.textProperty, ValueOrigin.style, Value("from the style"));
+
+    probe.offerValue(Probe.textProperty, Value("clicked"));
+    assert(probe.text == "clicked" && probe.hasLocalValue(Probe.textProperty));
+
+    auto model = titled("bound");
+    bindTitle(probe, model, BindingMode.twoWay);
+    probe.offerValue(Probe.textProperty, Value("clicked"));
+    assert(model.title == "clicked" && probe.text == "clicked");
+    assert(probe.hasBinding(Probe.textProperty));
+
+    // What the source has made of it is what there is.
+    model.onTitleChanged ~= () { if (model.title == "wrong") model.title = "right"; };
+    probe.offerValue(Probe.textProperty, Value("wrong"));
+    assert(probe.text == "right");
+}
+
+unittest
+{
+    // One that follows its source one way goes on doing so.  It is the program that
+    // decides, and the property has whatever it has decided on.
+    auto model = titled("bound");
+    auto probe = new Probe;
+    bindTitle(probe, model);
+
+    int heard;
+    probe.onPropertyChanged ~= (CherryObject, immutable(Property), const(Value), const(Value)) { ++heard; };
+
+    probe.offerValue(Probe.textProperty, Value("clicked"));
+    assert(probe.text == "bound" && probe.hasBinding(Probe.textProperty) && heard == 0);
+
+    model.title = "decided";
+    assert(probe.text == "decided");
+
+    // The same with one of a style or a template, until the program has a value of its own.
+    probe.clearValue(Probe.textProperty);
+    bindTitleFrom(ValueOrigin.template_, probe, model);
+    probe.offerValue(Probe.textProperty, Value("clicked"));
+    assert(probe.text == "decided" && !probe.hasLocalValue(Probe.textProperty));
+
+    probe.text = "assigned";
+    probe.offerValue(Probe.textProperty, Value("clicked"));
+    assert(probe.text == "clicked");
+}
+
+unittest
+{
+    // While the way to the source leads nowhere there is still nobody else to say what
+    // the value is.
+    auto root = new Folder;
+    auto probe = new Probe;
+    bindTo(probe, Probe.textProperty, BindingMode.oneWay,
+           (ref Trail trail) => Value(trail.follow!"model.title"(root)));
+
+    probe.offerValue(Probe.textProperty, Value("clicked"));
+    assert(probe.text == "" && probe.hasBinding(Probe.textProperty));
+
+    root.model = titled("there");
+    assert(probe.text == "there");
+}
+
+unittest
+{
+    // An animation does not stand in the way, and shows what was given once it is over.
+    auto probe = new Probe;
+    probe.setValue(Probe.textProperty, ValueOrigin.animation, Value("moving"));
+    probe.offerValue(Probe.textProperty, Value("clicked"));
+    assert(probe.text == "moving");
+
+    probe.clearValue(Probe.textProperty, ValueOrigin.animation);
+    assert(probe.text == "clicked");
+}
+
 version (unittest)
 {
     /// Links to follow: a model that can be another one, in one that can be too.

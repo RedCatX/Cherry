@@ -996,7 +996,8 @@ private:
                 _chosen[i] = choice;
 
                 if (isThere)
-                    objectAt(track.part).setValue(track.property, _origin, value);
+                    objectAt(track.part).setValue(track.property, _origin, value,
+                                                  setter.expression !is null);
                 else
                     objectAt(track.part).clearValue(track.property, _origin);
             }

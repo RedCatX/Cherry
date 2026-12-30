@@ -212,13 +212,60 @@ class CherryObject : DispatcherObject
     }
 
    /**
+    * Gives the property a value on behalf of the user: what a control does with
+    * a click, a key or a drag that changes something about it.
+    *
+    * It is an assignment that never breaks a connection.  A property that
+    * follows nothing takes the value, and a two-way binding carries it to its
+    * source.  One that follows its source one way stays as it is.  The program
+    * has said where the value comes from, so it is for the program to decide
+    * what the user gets, in the event the control raises.  Assigned instead, the
+    * value would be shown once, and the control would not hear of the source
+    * ever again.
+    *
+    * So whoever wants to know what has become of the value reads the property.
+    * ---
+    * protected override void click()
+    * {
+    *     offerValue(checkedProperty, Value(!checked));
+    *     super.click();
+    * }
+    * ---
+    *
+    * An expression in a style or a template counts as a one-way binding, for as
+    * long as it is what gives the property its value.  A plain value there is
+    * covered, as by an assignment.
+    */
+    void offerValue(immutable(Property) property, Value value)
+    in {
+        assert(property !is null);
+    }
+    do {
+        verifyAccess();
+
+        // What an animation shows meanwhile does not matter, as in setValue.
+        auto binding = bindingInEffect(property, ValueOrigin.local);
+
+        if (binding !is null ? binding.twoWay : !isFollowing(property))
+            setValue(property, value);
+    }
+
+   /**
     * Gives the property a value on behalf of a style, a template or an
     * animation.
     *
     * The value goes through the same checks as an assignment.  It is seen, and
     * reported as a change, only while nothing stronger covers it.
+    *
+    * Params:
+    *     property = the property
+    *     origin = on whose behalf
+    *     value = its value
+    *     follows = whether the value was worked out from something and will be
+    *               given anew when that changes; see offerValue
     */
-    package(cherry) void setValue(immutable(Property) property, ValueOrigin origin, Value value)
+    package(cherry) void setValue(immutable(Property) property, ValueOrigin origin, Value value,
+                                  bool follows = false)
     in {
         assert(property !is null);
         assert(origin > ValueOrigin.inherited, "nothing can be put there");
@@ -237,7 +284,7 @@ class CherryObject : DispatcherObject
                 ~ "' is read-only and cannot be set directly.");
 
         releaseBinding(property, origin);
-        store(property, origin, value);
+        store(property, origin, value, follows);
     }
 
    /**
@@ -578,7 +625,7 @@ protected:
             immutable from = cast(ValueOrigin) origin;
 
             if (auto given = findGivenValue(property, from))
-                place(property, *metadata, from, Value(*given));
+                place(property, *metadata, from, Value(*given), isFollowing(property, from));
         }
     }
 
@@ -588,7 +635,8 @@ private:
     * notify.  Bypasses the read-only guard; external code reaches it only
     * through the ReadOnlyPropertyKey overload of setValue.
     */
-    void store(immutable(Property) property, ValueOrigin origin, Value value)
+    void store(immutable(Property) property, ValueOrigin origin, Value value,
+               bool follows = false)
     {
         auto metadata = metadataFor(property, this);
 
@@ -608,12 +656,12 @@ private:
                 throw new Exception("The value assigned to property '"
                     ~ property.name ~ "' failed validation.");
 
-        place(property, *metadata, origin, value);
+        place(property, *metadata, origin, value, follows);
     }
 
     /// The rest of it, for a value that is known to be a proper one.
     void place(immutable(Property) property, ref immutable(PropertyMetadata) metadata,
-               ValueOrigin origin, Value value)
+               ValueOrigin origin, Value value, bool follows = false)
     {
         // 3. Coerce the value into its final form, and hold it to the same
         //    rule as the caller.  A coerce callback is ordinary code and can
@@ -658,9 +706,12 @@ private:
             size_t index;
 
             if (findLayer(property.id, origin, index))
+            {
                 _layers[index].value = value;
+                _layers[index].follows = follows;
+            }
             else
-                _layers = _layers[0 .. index] ~ Layer(property.id, origin, value)
+                _layers = _layers[0 .. index] ~ Layer(property.id, origin, follows, value)
                         ~ _layers[index .. $];
         }
 
@@ -792,6 +843,24 @@ private:
             origin = ValueOrigin.local;
 
         return assigned;
+    }
+
+   /*
+    * Whether the value in effect, an animation aside, is one that a style or a
+    * template works out and keeps up to date.
+    */
+    bool isFollowing(immutable(Property) property) const
+    {
+        ValueOrigin origin;
+        return findOwnValue(property, origin, ValueOrigin.local) !is null
+            && isFollowing(property, origin);
+    }
+
+    /// The same of the value from one origin.
+    bool isFollowing(immutable(Property) property, ValueOrigin origin) const
+    {
+        size_t index;
+        return findLayer(property.id, origin, index) && _layers[index].follows;
     }
 
     /// What one origin gave, before it was coerced, or null when it gave nothing.
@@ -938,6 +1007,7 @@ private:
     {
         uint        property;
         ValueOrigin origin;
+        bool        follows;
         Value       value;
     }
 

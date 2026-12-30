@@ -799,6 +799,38 @@ unittest
 
 unittest
 {
+    // What the user does with a part.  One that shows something of the control goes on
+    // showing it, and the control decides; any other is changed by it.
+    auto look = new TemplateFor!Knob;
+    auto frame = look.add!Case("frame");
+    auto thumb = frame.add!Knob("thumb");
+    thumb.on = b => b.on;
+    thumb.color = 1;
+    look.when(b => b.on)[thumb].size = b => b.size;
+
+    auto knob = new Knob;
+    knob.size = 4;
+    knob.use(look);
+    auto part = knob.part("thumb");
+
+    part.offerValue(Box.onProperty, Value(true));
+    assert(!part.on && !part.hasLocalValue(Box.onProperty));
+    knob.on = true;
+    assert(part.on);
+
+    part.offerValue(Box.colorProperty, Value(2));
+    assert(part.color == 2);
+
+    // With a state it depends on whether that is on.
+    part.offerValue(Box.sizeProperty, Value(9f));
+    assert(part.size == 4);
+    knob.on = false;
+    part.offerValue(Box.sizeProperty, Value(9f));
+    assert(part.size == 9);
+}
+
+unittest
+{
     // A part can have a style, and be a control with a template itself.  Each
     // template sets its own parts.
     auto inner = new TemplateFor!Knob;

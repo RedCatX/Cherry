@@ -659,6 +659,9 @@ unittest
 
     assertThrown!Exception(gauge.clearValue(Gauge.levelKey.property));
     assert(gauge.getValue(Gauge.levelKey.property) == Value(7));
+
+    // Nor is it anything the user could change.
+    assertThrown!Exception(gauge.offerValue(Gauge.levelKey.property, Value(8)));
 }
 
 /**
@@ -797,4 +800,23 @@ unittest
     assert(b.number == 25);
     b.clearValue(Between.numberProperty, ValueOrigin.template_);
     assert(b.number == 20);
+}
+
+unittest
+{
+    // A value that a template works out is not for the user to change, and it stays one
+    // of those when it is coerced anew.
+    auto b = new Between;
+    b.setValue(Between.numberProperty, ValueOrigin.template_, Value(20), true);
+    b.offerValue(Between.numberProperty, Value(5));
+    assert(b.number == 10);
+
+    b.setValue(Between.highProperty, Value(100));
+    b.offerValue(Between.numberProperty, Value(5));
+    assert(b.number == 20 && !b.hasLocalValue(Between.numberProperty));
+
+    // Until the template says something that is the same for all.
+    b.setValue(Between.numberProperty, ValueOrigin.template_, Value(20));
+    b.offerValue(Between.numberProperty, Value(5));
+    assert(b.number == 5);
 }
