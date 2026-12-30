@@ -824,6 +824,7 @@
      <File path="cherry\ui\controls\grid.d" />
      <File path="cherry\ui\controls\package.d" />
      <File path="cherry\ui\controls\panel.d" />
+     <File path="cherry\ui\controls\rangebase.d" />
      <File path="cherry\ui\controls\repeatbutton.d" />
      <File path="cherry\ui\controls\stackpanel.d" />
      <File path="cherry\ui\controls\textblock.d" />
