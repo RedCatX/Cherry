@@ -16,6 +16,7 @@ module cherry.ui.controls;
  */
 
 public import cherry.ui.controls.button;
+public import cherry.ui.controls.buttonbase;
 public import cherry.ui.controls.content;
 public import cherry.ui.controls.control;
 public import cherry.ui.controls.grid;

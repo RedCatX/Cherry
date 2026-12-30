@@ -5,26 +5,23 @@ module cherry.ui.controls.button;
  * out: the imports of this package run one way.
  */
 
-import cherry.core.multicast : event;
 import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Thickness;
-import cherry.ui.controls.content;
+import cherry.ui.controls.buttonbase;
 import cherry.ui.controls.textblock;
 import cherry.ui.element;
 import cherry.ui.event;
 import cherry.ui.input;
 
 /**
- * Something to press.
+ * The button of a form: a thing with words on it that is pressed to get
+ * something done.
  *
- * The behaviour is the whole of it: press, drag off, drag back, release,
- * and the click that follows only when the pointer was still over the button
- * at the end.  What it looks like is Control's business today and a template's
- * tomorrow, which is the separation WPF draws between a Button and the chrome
- * its theme wraps around one -- with the difference that we are not going to
- * need a chrome, because a flat button is a fill, a border and a label.
+ * How it is pressed is ButtonBase's.  What is here is the label and the part a
+ * button plays in its window, where one of them answers to Enter and one to
+ * Escape.
  *
  * **The label is its content**, until it is given another.  Button builds a
  * TextBlock in its constructor and pushes Text into it; Control already measures
@@ -33,30 +30,8 @@ import cherry.ui.input;
  * with both -- and takes the label off; `text` keeps what it says, but nothing
  * shows it any more.  Turning a text into a label only when there is one to show
  * is what a ContentPresenter will do.
- *
- * **The behaviour is class handling**: it overrides Element's handleMouseXxx
- * hooks rather than subscribing to its own events, so that none of it stands in
- * the queue the code using a button subscribes to.  Nothing here can be
- * unsubscribed, reordered, or run at a moment that depends on when somebody
- * else happened to subscribe.
- *
- * **It marks MouseDown and MouseUp as handled**, because a press on a button is
- * not also a press on whatever the button sits in -- and that still has a
- * consequence worth knowing.  A handled event skips the handlers after it on
- * the same element, and the class tier runs before all of them, so a handler
- * added to a button's MouseDown does not run at all unless it was added with
- * handledEventsToo.  WPF's ButtonBase behaves the same way and answers it the
- * same way: watch IsPressed and IsMouseOver, or use Click.  Both are
- * properties, so both report through onPropertyChanged, which is where a style
- * trigger will hang when there are styles.
- *
- * **The keyboard works the way Windows does**, which is not the way the mouse
- * does: Space presses on the way down and clicks on the way up, so it can be
- * taken back by moving the focus away before letting go; Enter clicks
- * immediately, and a held Enter clicks again on every repeat, exactly as a
- * native button and WPF's both do.
  */
-class Button : ContentControl
+class Button : ButtonBase
 {
     shared static this()
     {
@@ -68,15 +43,6 @@ class Button : ContentControl
 
         textProperty = Property.register("text",
             getRtti!string(), getRtti!Button(), textMeta);
-
-        // Written by the press logic and by nothing else, so it takes a key.
-        // No affectsRender: an appearance that depends on it says so itself,
-        // which for now is this class asking for a repaint when it changes.
-        PropertyMetadata pressedMeta;
-        pressedMeta.defaultValue = Value(false);
-
-        isPressedKey = Property.registerReadOnly("isPressed",
-            getRtti!bool(), getRtti!Button(), pressedMeta);
 
         // Neither changes how the button looks or how big it is.  A theme that
         // wants to mark the default one draws on IsDefault itself, the way it
@@ -96,14 +62,11 @@ class Button : ContentControl
         paddingMeta.defaultValue = Value(Thickness(12, 5));
 
         paddingProperty.overrideMetadata(getRtti!Button(), paddingMeta);
-
-        clickEvent = RoutedEvent.register("onClick", RoutingStrategy.bubble, getRtti!Button());
     }
 
     static immutable(Property) textProperty;
     static immutable(Property) isDefaultProperty;
     static immutable(Property) isCancelProperty;
-    static immutable(RoutedEvent) clickEvent;
 
    /**
     * Whether Enter presses this button from anywhere in the window, and
@@ -156,26 +119,6 @@ class Button : ContentControl
         return isCancel;
     }
 
-   /**
-    * Whether the button is being held down.
-    *
-    * True from the press until the release, and false again the moment the
-    * pointer leaves -- so a button dragged off goes back to looking untouched
-    * while still holding the pointer, and lights up again if the pointer
-    * returns.  That is what tells somebody mid-press that letting go now will
-    * do nothing.
-    */
-    static @property immutable(Property) isPressedProperty() pure nothrow
-    {
-        return isPressedKey.property;
-    }
-
-    /// ditto
-    @property bool isPressed() const
-    {
-        return getValue(isPressedProperty).get!bool;
-    }
-
     /// The words on it, for as long as its content is the label they go into.
     @property string text() const
     {
@@ -188,17 +131,6 @@ class Button : ContentControl
         setValue(textProperty, Value(value));
     }
 
-   /**
-    * Raised when the button is pressed and released over itself.
-    *
-    * Bubbling, so a window can listen once for a panel full of buttons and read
-    * args.source to learn which was pressed.
-    */
-    @event @property auto onClick()
-    {
-        return routedAccessor(this, clickEvent);
-    }
-
     this()
     {
         _label = new TextBlock;
@@ -208,176 +140,25 @@ class Button : ContentControl
     }
 
 protected:
-    override void handleMouseDown(RoutedEventArgs args)
-    {
-        super.handleMouseDown(args);
-
-        auto mouse = cast(MouseEventArgs) args;
-        if (mouse is null || mouse.button != MouseButton.left)
-            return;
-
-        // The press has just taken the keyboard from somebody, and a field that
-        // checks itself as it is left may have disabled this button.
-        if (!isEnabled)
-            return;
-
-        // The capture is what makes the rest of this work: without it a release
-        // anywhere else goes to whatever is under the pointer and this button
-        // stays pressed for good.
-        captureMouse();
-        setPressed(true);
-
-        // Claimed: a press on a button is not also a press on whatever the
-        // button happens to be sitting in.
-        args.handled = true;
-    }
-
-    override void handleMouseUp(RoutedEventArgs args)
-    {
-        super.handleMouseUp(args);
-
-        auto mouse = cast(MouseEventArgs) args;
-        if (mouse is null || mouse.button != MouseButton.left)
-            return;
-
-        immutable clicked = isPressed;
-
-        // Released first, and unconditionally.  Every way out of a press has to
-        // give the pointer back, and a handler of Click that opens a modal
-        // dialog must not do it while this button still holds the mouse.
-        releaseMouseCapture();
-        setPressed(false);
-
-        args.handled = true;
-
-        if (clicked)
-            raiseEvent(new RoutedEventArgs(clickEvent));
-    }
-
-    override void handleMouseMove(RoutedEventArgs args)
-    {
-        super.handleMouseMove(args);
-
-        // Only while holding the pointer, and then only to follow it: pressed
-        // means "the pointer is down and still on me", and isMouseOver keeps
-        // saying where it really is even under a capture.
-        if (isMouseCaptured)
-            setPressed(isMouseOver);
-    }
-
-    override void handleMouseEnter(RoutedEventArgs args)
-    {
-        super.handleMouseEnter(args);
-        crossedTheEdge();
-    }
-
-    override void handleMouseLeave(RoutedEventArgs args)
-    {
-        super.handleMouseLeave(args);
-        crossedTheEdge();
-    }
-
-    override void handleMouseCaptureLost(RoutedEventArgs args)
-    {
-        super.handleMouseCaptureLost(args);
-
-        // The system takes the pointer away for reasons of its own -- a task
-        // switch, a menu, another window.  Without this the button would be
-        // left looking pressed with nothing able to release it.
-        setPressed(false);
-    }
-
     override void handleKeyDown(RoutedEventArgs args)
     {
         super.handleKeyDown(args);
 
         auto pressed = cast(KeyEventArgs) args;
-        if (pressed is null)
+        if (pressed is null || args.source !is this)
             return;
 
-        // Space holds the button down and clicks on the way up, so somebody who
-        // changed their mind can move the focus away before letting go.  That
-        // is the keyboard's version of dragging the pointer off, and it is why
-        // the two keys are not the same key with different names.
-        if (pressed.key == Key.space)
-        {
-            setPressed(true);
-            args.handled = true;
-            return;
-        }
-
-        // Enter acts at once, and again on every repeat while it is held.  Both
-        // a native button and WPF's do this, and it is what makes holding Enter
-        // on a spin button work.
-        //
-        // Escape only when this is the cancel button -- otherwise Escape on a
-        // focused button would press it, which is the one thing somebody
-        // pressing Escape certainly did not mean.
-        if (pressed.key == Key.enter || (pressed.key == Key.escape && isCancel))
+        // Only when this is the cancel button -- otherwise Escape on a focused
+        // button would press it, which is the one thing somebody pressing
+        // Escape certainly did not mean.
+        if (pressed.key == Key.escape && isCancel && clickMode != ClickMode.hover)
         {
             args.handled = true;
-            raiseEvent(new RoutedEventArgs(clickEvent));
+            click();
         }
-    }
-
-    override void handleKeyUp(RoutedEventArgs args)
-    {
-        super.handleKeyUp(args);
-
-        auto released = cast(KeyEventArgs) args;
-        if (released is null || released.key != Key.space)
-            return;
-
-        immutable clicked = isPressed;
-
-        setPressed(false);
-        args.handled = true;
-
-        if (clicked)
-            raiseEvent(new RoutedEventArgs(clickEvent));
-    }
-
-    override void handleLostFocus(RoutedEventArgs args)
-    {
-        super.handleLostFocus(args);
-
-        // The keyboard's mouseCaptureLost.  A button held down with Space and
-        // then Tabbed away from never sees the key come back up -- that event
-        // goes to whatever has the keyboard now -- so this is the only thing
-        // that can undo the press.
-        //
-        // Unless the pointer is holding it, in which case the press is the
-        // mouse's and the mouse will finish it.
-        if (!isMouseCaptured)
-            setPressed(false);
     }
 
 private:
-    void crossedTheEdge()
-    {
-        // Crossing the edge with the button held is the case this exists for.
-        // Crossing it otherwise changes nothing, because pressed is false
-        // either way -- but the appearance depends on the pointer being over
-        // it, so the repaint is asked for regardless.
-        if (isMouseCaptured)
-            setPressed(isMouseOver);
-
-        invalidateVisual();
-    }
-
-    void setPressed(bool value)
-    {
-        if (isPressed == value)
-            return;
-
-        setValue(isPressedKey, Value(value));
-
-        // IsPressed carries no affectsRender, deliberately -- see its
-        // registration.  The control that changes appearance says so, and this
-        // is it saying so.
-        invalidateVisual();
-    }
-
    /*
     * Pushes the text into the label, the way Window pushes its title to the
     * platform: the property is the thing that can be bound and styled, the
@@ -392,8 +173,6 @@ private:
         button._label.text = newValue.get!string;
     }
 
-    static immutable(ReadOnlyPropertyKey) isPressedKey;
-
     TextBlock _label;
 }
 
@@ -401,6 +180,7 @@ version (unittest)
 {
     import cherry.platform.render : Rect, Size;
     import cherry.platform.window : PlatformWindow, PlatformWindowHost;
+    import cherry.ui.controls.content : ContentControl;
     import cherry.ui.testing : makeWindow, TestWindow;
 
    /*
