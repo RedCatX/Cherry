@@ -7,6 +7,8 @@ module cherry.ui.templates;
  * Control, which does, imports this module.
  */
 
+import std.functional : toDelegate;
+
 import cherry.core.juice.convert : juiceContentOf;
 import cherry.core.obj;
 import cherry.core.property;
@@ -42,6 +44,17 @@ class Part : SetterList
         return _index;
     }
 
+    /// Has something done with every element that is made for this part, before
+    /// it gets its values and its place.
+    final void prepare(void delegate(StyledElement) prepare)
+    in {
+        assert(prepare !is null);
+    }
+    do {
+        verifyOpen();
+        _preparations ~= prepare;
+    }
+
 protected:
     this(TypeInfo_Class target)
     {
@@ -61,6 +74,7 @@ private:
 
     // Makes the element, and puts it into the one made for the parent.
     StyledElement delegate()                    _make;
+    void delegate(StyledElement)[]              _preparations;
     void delegate(StyledElement, StyledElement) _join;
 }
 
@@ -260,7 +274,14 @@ package(cherry.ui):
         auto objects = new CherryObject[](_parts.length);
 
         foreach (i, part; _parts)
-            objects[i] = part._make();
+        {
+            auto element = part._make();
+
+            foreach (prepare; part._preparations)
+                prepare(element);
+
+            objects[i] = element;
+        }
 
         auto parts = new Parts(this, objects, new Styling(owner, ValueOrigin.template_, objects));
 
@@ -347,13 +368,17 @@ class TemplateFor(T : StyledElement) : Template
     * Params:
     *   P = its class
     *   name = what the control finds it by
-    *   prepare = does whatever cannot be said by giving its properties a value,
-    *             and is called for every control with a new P
+    *   prepare = does whatever cannot be said by giving its properties a value;
+    *             see PartFor.prepare
     */
     final PartFor!(P, T) add(P : StyledElement)(string name = null, void delegate(P) prepare = null)
     {
         auto part = new PartFor!(P, T);
-        add(part, null, name, maker(prepare), null);
+        add(part, null, name, toDelegate(&make!P), null);
+
+        if (prepare !is null)
+            part.prepare(prepare);
+
         return part;
     }
 
@@ -384,17 +409,18 @@ class PartFor(P : StyledElement, T : StyledElement) : Part
 
    /**
     * Adds a part inside of this one, where the markup would put it: into the
-    * default property of the class, which has to have one.  For the parameters
-    * see TemplateFor.add.
+    * default property of the class.  With the name of another property it goes
+    * there: `grid.add!(RowDefinition, "rows")`.
+    *
+    * For the parameters see TemplateFor.add.
     */
-    final PartFor!(C, T) add(C : StyledElement)(string name = null, void delegate(C) prepare = null)
-    if (juiceContentOf!P.length)
+    final PartFor!(C, T) add(C : StyledElement, string property = juiceContentOf!P)
+                            (string name = null, void delegate(C) prepare = null)
+    if (property.length && __traits(hasMember, P, property))
     {
-        enum property = juiceContentOf!P;
-
         auto part = new PartFor!(C, T);
 
-        _template.add(part, this, name, maker(prepare), (StyledElement parent, StyledElement child) {
+        _template.add(part, this, name, toDelegate(&make!C), (StyledElement parent, StyledElement child) {
             auto place = cast(P) parent;
             auto element = cast(C) child;
 
@@ -404,14 +430,31 @@ class PartFor(P : StyledElement, T : StyledElement) : Part
                 __traits(getMember, place, property) = element;
         });
 
+        if (prepare !is null)
+            part.prepare(prepare);
+
         return part;
     }
 
     /// ditto
-    final PartFor!(C, T) add(C : StyledElement)(void delegate(C) prepare)
-    if (juiceContentOf!P.length)
+    final PartFor!(C, T) add(C : StyledElement, string property = juiceContentOf!P)
+                            (void delegate(C) prepare)
+    if (property.length && __traits(hasMember, P, property))
     {
-        return add!C(null, prepare);
+        return add!(C, property)(null, prepare);
+    }
+
+   /**
+    * Has something done with every P that is made for a control: what cannot be
+    * said by giving its properties a value.  It has neither its values nor its
+    * place then, and there is no telling which control it will be for.
+    */
+    final void prepare(void delegate(P) prepare)
+    in {
+        assert(prepare !is null);
+    }
+    do {
+        Part.prepare((StyledElement element) { prepare(cast(P) element); });
     }
 
     mixin NamedSetters!(P, T);
@@ -458,18 +501,11 @@ class PartSettersFor(P : StyledElement, T : StyledElement) : PartSetters
     mixin NamedSetters!(P, T);
 }
 
-private StyledElement delegate() maker(P)(void delegate(P) prepare)
+private StyledElement make(P)()
 {
     static assert(__traits(compiles, new P), P.stringof ~ " cannot be made without arguments");
 
-    return {
-        auto element = new P;
-
-        if (prepare !is null)
-            prepare(element);
-
-        return element;
-    };
+    return new P;
 }
 
 /**
@@ -841,6 +877,33 @@ unittest
     assert(shown.color == 6);
     shown.content.on = true;
     assert(shown.color == 8);
+}
+
+unittest
+{
+    // A part can go into any property of the one it is in.  What is to be done
+    // with the element is done for each of them, however late it is said.
+    auto look = new TemplateFor!Knob;
+
+    auto frame = look.add!Case("frame", (Case made) { made.plain = 1; });
+    auto first = frame.add!(Box, "inside")("first");
+    auto second = frame.add!(Box, "inside")((Box made) { made.plain = 5; });
+    auto middle = frame.add!Knob("middle");
+    frame.prepare((Case made) { made.plain = made.plain * 10 + 2; });
+    first.color = b => b.color;
+
+    static assert(!__traits(compiles, frame.add!(Box, "outside")));
+
+    auto knob = new Knob;
+    knob.color = 3;
+    knob.use(look);
+
+    auto made = knob.part!Case("frame");
+    assert(made.plain == 12 && made.content is knob.part("middle"));
+    assert(made.inside.items.length == 2 && made.inside.items[0] is knob.part("first"));
+    assert(made.inside.items[0].color == 3 && made.inside.items[1].plain == 5);
+
+    assertThrown(frame.prepare((Case made) { }), "it is in use");
 }
 
 unittest
