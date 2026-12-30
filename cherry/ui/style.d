@@ -351,6 +351,9 @@ private:
  */
 class Style : SetterList
 {
+    /// Markup goes by this: from `Style { target: Button }` to the class.
+    alias For = StyleFor;
+
    /**
     * Params:
     *   target = the class of controls it is for
@@ -439,6 +442,24 @@ private:
 }
 
 /**
+ * Marks a class whose objects have a parent and yet no place of their own.  One
+ * of them can be the value of many properties at a time, the way a brush is.
+ */
+enum shareable;
+
+/// Whether an object of this class can be in one place only, as everything with a
+/// parent can that is not shareable.
+template isOwned(T)
+{
+    import std.meta : anySatisfy;
+    import std.traits : BaseClassesTuple, hasUDA;
+
+    enum isMarked(C) = hasUDA!(C, shareable);
+    enum isOwned = __traits(hasMember, T, "logicalParent")
+                   && !anySatisfy!(isMarked, T, BaseClassesTuple!T);
+}
+
+/**
  * A style written with the names of a class of controls.
  *
  * Every property of the class can be assigned here as it is on the control, and
@@ -492,6 +513,13 @@ class StateFor(T : CherryObject) : State
  */
 package mixin template NamedSetters(T, Control)
 {
+    /// The class whose properties are named here.
+    alias Described = T;
+
+    /// Whether an object of this class cannot be a value here, as there is only
+    /// one of it and any number of controls.
+    enum owns(C) = isOwned!C;
+
    /**
     * For a property that is attached to a T by another class, and has no name
     * here.

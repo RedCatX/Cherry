@@ -13,6 +13,7 @@ import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Color, GradientPaint, GradientSpread, GradientStop,
                                 Paint, Point, SolidPaint;
+import cherry.ui.style : shareable;
 import cherry.ui.styledelement;
 
 /**
@@ -35,6 +36,7 @@ import cherry.ui.styledelement;
  * which is the little of a brush a backend can act on.  See render.d for why
  * that seam has to be an interface rather than this class.
  */
+@shareable
 abstract class Brush : StyledElement, Paint
 {
    /**

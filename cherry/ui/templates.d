@@ -186,6 +186,9 @@ protected:
  */
 class Template : DispatcherObject
 {
+    /// Markup goes by this, as with Style.For.
+    alias For = TemplateFor;
+
     this(TypeInfo_Class target)
     in {
         assert(target !is null);
@@ -358,6 +361,9 @@ class TemplateFor(T : StyledElement) : Template
     {
         super(typeid(T));
     }
+
+    /// Whether an object of this class, written in markup, is to be a part.
+    enum owns(P) = isOwned!P;
 
     alias add = Template.add;
 
@@ -892,6 +898,10 @@ unittest
     frame.prepare((Case made) { made.plain = made.plain * 10 + 2; });
     first.color = b => b.color;
 
+    @shareable static class Tint : StyledElement { }
+    static class Shade : Tint { }
+    static assert(look.owns!Box && !look.owns!Boxes && !frame.owns!Shade);
+    static assert(is(typeof(frame).Described == Case));
     static assert(!__traits(compiles, frame.add!(Box, "outside")));
 
     auto knob = new Knob;

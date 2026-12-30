@@ -287,6 +287,14 @@ struct Parser(T)
         }
     }
 
+    /// A second parser that goes on from here by itself, for a look ahead.
+    @property Parser save()
+    {
+        auto copy = this;
+        copy._stack = _stack.dup;
+        return copy;
+    }
+
     @property ParserEvent event() const pure @safe nothrow 
     {
         return _evt;

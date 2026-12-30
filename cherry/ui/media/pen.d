@@ -10,6 +10,7 @@ import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : DashStyle, LineCap, LineJoin, Stroke;
 import cherry.ui.media.brush : Brush;
+import cherry.ui.style : shareable;
 import cherry.ui.styledelement;
 
 /**
@@ -32,6 +33,7 @@ import cherry.ui.styledelement;
  * What a backend caches is keyed by the shape the struct describes, which is a
  * handful of enum members shared by everything drawing the same kind of line.
  */
+@shareable
 class Pen : StyledElement
 {
     shared static this()

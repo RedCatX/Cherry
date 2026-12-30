@@ -27,7 +27,7 @@ import cherry.core.binding;
 import cherry.core.juice.syntax : JUICEException;
 import cherry.core.obj : CherryObject;
 import cherry.core.property : Property, PropertyRegistry;
-public import cherry.core.property : isPropertyOf;
+public import cherry.core.property : isPropertyOf, isSettableOf;
 import cherry.core.rtti : Rtti, RttiClassType;
 import cherry.core.value : Value;
 
@@ -502,6 +502,191 @@ Value juiceBoxed(T, R)(R value)
         return Value(juiceBound!T(value));
 }
 
+/*
+ * Descriptions: styles, templates and what is in them.
+ *
+ * This module knows them by their shape.  Whatever has a member Described says
+ * by it which class it describes, and takes values for the properties of that
+ * class by opDispatch and, for those attached to it, by set.  A part of a
+ * template has prepare in addition, for what is not a property.  And owns tells
+ * of a class that one object of it cannot be a value for all the controls: in a
+ * template it becomes a part, and in a style there is no place for it.
+ */
+
+/// The class whose properties a description gives; anything else is itself.
+template juiceDescribed(R)
+{
+    static if (is(R.Described))
+        alias juiceDescribed = R.Described;
+    else
+        alias juiceDescribed = R;
+}
+
+/// Whether it is an object as such and does not describe another.
+enum juiceIsPlain(R) = !is(R.Described);
+
+/// Whether an object of class C belongs to one control only, as an element does.
+template juiceOwns(R, C)
+{
+    static if (__traits(compiles, R.owns!C))
+        enum juiceOwns = R.owns!C;
+    else
+        enum juiceOwns = false;
+}
+
+/// Whether a part of class C can be put into a property of type T.
+enum juiceFitsIn(T, C) = is(C : T) || is(T == Value) || is(C : JuiceElementType!T);
+
+/**
+ * Whether a style or a template can go by a path that starts with a property of
+ * the control, and has it listened to down to the last link.
+ */
+enum juiceIsSource(Control, string path) = isPropertyOf!(Control, firstOfPath(path))
+    && isHeard!(Control, path);
+
+private template isHeard(Owner, string path, bool isOwnerHeard = false)
+{
+    enum name = firstOfPath(path);
+
+    static if (!__traits(hasMember, Owner, name))
+        enum isHeard = false;
+    else
+    {
+        enum isLinkHeard = announces!(Owner, name) || (isOwnerHeard && juiceIsCopy!Owner);
+
+        static if (name.length == path.length)
+            enum isHeard = isLinkHeard;
+        else
+            enum isHeard = isHeard!(typeof(__traits(getMember, Owner.init, name)),
+                                    path[name.length + 1 .. $], isLinkHeard);
+    }
+}
+
+/// Gives a property the value of a literal, or says in a description that it is
+/// to have it.
+void juiceGive(string property, string lexeme, R)(R receiver)
+{
+    alias C = juiceDescribed!R;
+    alias T = typeof(__traits(getMember, C.init, property));
+
+    static if (is(C == R))
+        __traits(getMember, receiver, property) = juiceLiteral!(T, lexeme);
+    else static if (isSettableOf!(C, property))
+        receiver.opDispatch!property(juiceLiteral!(T, lexeme));
+    else
+        receiver.prepare((C made) {
+            __traits(getMember, made, property) = juiceLiteral!(T, lexeme);
+        });
+}
+
+/// ditto, with a value that is there already
+void juiceGiveBuilt(string property, R, V)(R receiver, V value)
+{
+    alias C = juiceDescribed!R;
+    alias T = typeof(__traits(getMember, C.init, property));
+
+    static if (is(C == R))
+        __traits(getMember, receiver, property) = juiceBound!T(value);
+    else static if (isSettableOf!(C, property))
+        receiver.opDispatch!property(juiceBound!T(value));
+    else
+        receiver.prepare((C made) {
+            __traits(getMember, made, property) = juiceBound!T(value);
+        });
+}
+
+/// ditto, with an array.  Where it is not kept as a value each control gets an
+/// array of its own.
+void juiceGiveArray(string property, R, Make)(R receiver, Make make)
+{
+    alias C = juiceDescribed!R;
+    alias T = typeof(__traits(getMember, C.init, property));
+
+    static void put(C object, typeof(make()) items)
+    {
+        static if (juiceFills!(T, typeof(items)))
+            juiceFill(__traits(getMember, object, property), items);
+        else
+            __traits(getMember, object, property) = juiceValue!T(items);
+    }
+
+    static if (is(C == R))
+        put(receiver, make());
+    else static if (isSettableOf!(C, property))
+        receiver.opDispatch!property(juiceValue!T(make()));
+    else
+        receiver.prepare((C made) { put(made, make()); });
+}
+
+/// The words for what is wrong with them.
+string juiceNotDescribable(string file, uint line, string description, string type)
+{
+    return juiceError(file, line, "there is no `" ~ description ~ "` for `" ~ type ~ "`");
+}
+
+/// ditto
+string juiceNotGiven(string file, uint line, string owner, string name)
+{
+    return juiceError(file, line, "a style cannot set `" ~ owner ~ "." ~ name
+                      ~ "`: it is not a registered property, or one that is only read");
+}
+
+/// ditto
+string juiceForAnother(string file, uint line, string word, string target, string type)
+{
+    return juiceError(file, line, "this `" ~ word ~ "` is for `" ~ target ~ "`, and it is given to `"
+                      ~ type ~ "`");
+}
+
+/// ditto
+string juiceStateAlone(string file, uint line, string type)
+{
+    return juiceError(file, line, "`" ~ type ~ "` stands directly in a style or in a template");
+}
+
+/// ditto
+string juiceSharedBinding(string file, uint line, string type)
+{
+    return juiceError(file, line, "this `" ~ type ~ "` is one for all the controls,"
+                      ~ " so nothing in it can be bound");
+}
+
+/// ditto
+string juiceNotAPart(string file, uint line, string type)
+{
+    return juiceError(file, line, "a template is made of elements, and `" ~ type ~ "` is none");
+}
+
+/// ditto
+string juiceNotNamed(string file, uint line, string type)
+{
+    return juiceError(file, line, "in a template only an element has a name, and `" ~ type
+                      ~ "` is a value, one for all the controls");
+}
+
+/// ditto
+string juiceMadeOnce(string file, uint line, string type)
+{
+    return juiceError(file, line, "`" ~ type ~ "` is an element, and one of them cannot be"
+                      ~ " in all the controls; put it into the template");
+}
+
+/// ditto
+string juiceWrittenOut(string file, uint line, string owner, string name, string type)
+{
+    return juiceError(file, line, "in a template the elements of `" ~ owner ~ "." ~ name
+                      ~ "` are written out: `" ~ type ~ " { ... }`");
+}
+
+/// ditto
+string juiceNotFollowed(Control, string path)(string file, uint line)
+{
+    static if (!__traits(hasMember, Control, firstOfPath(path)))
+        return juiceNoMember(file, line, Control.stringof, firstOfPath(path));
+    else
+        return juiceNoBindingSource(file, line, path);
+}
+
 /// The ways a value of one type becomes a value of another.
 enum JuiceConversion
 {
@@ -606,16 +791,20 @@ private template noConversion(T, R)
  * waits for the runtime converter registry that a runtime markup loader will
  * need.
  */
-void setJuiceProperty(V)(CherryObject target,
-                         immutable(RttiClassType) owner,
-                         string name,
-                         V value,
-                         string file,
-                         uint line)
+void setJuiceProperty(V, Target)(Target target,
+                                 immutable(RttiClassType) owner,
+                                 string name,
+                                 V value,
+                                 string file,
+                                 uint line)
 {
     auto property = juiceProperty(owner, name, file, line);
 
-    target.setValue(property, juiceBoxed(property, value, file, line));
+    // A style or a part of a template takes it down for later.
+    static if (is(Target : CherryObject))
+        target.setValue(property, juiceBoxed(property, value, file, line));
+    else
+        target.set(property, juiceBoxed(property, value, file, line));
 }
 
 /// The attached property itself, for a binding of it.

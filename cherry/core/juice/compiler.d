@@ -92,7 +92,7 @@ struct JuiceCompiler
         // Everything the generated code needs, brought in by the generated
         // code itself.  What lands in somebody else's constructor cannot
         // depend on what that module happened to import -- and the preamble is
-        // three lines now because the rest of what it used to carry lives in
+        // no longer than this because the rest of what it used to carry lives in
         // convert.d as ordinary, testable code.
         //
         // Braced, so the names invented below belong to this mixin alone: two
@@ -102,6 +102,7 @@ struct JuiceCompiler
         _output ~= "import cherry.core.juice.convert;";
         _output ~= "import cherry.core.rtti : getRtti;";
         _output ~= "import cherry.core.binding;";
+        _output ~= "import cherry.core.property : propertyOf;";
         _output ~= "import cherry.core.value : Value;";
         _output ~= "enum __fn = " ~ dStringLiteral(_parser.file) ~ ";";
         _output ~= "static assert(is(typeof(this)), juiceError(__fn, 1, " ~
@@ -151,7 +152,7 @@ private:
         if (_parser.objectType.empty)
             return;
 
-        verifyObjectType(_parser.objectType);
+        verifyObjectType(_parser.objectType, true);
         _output ~= "static assert(is(typeof(this) : " ~ _parser.objectType ~ "), juiceError(__fn, " ~ 
                    text(_parser.line, ", ",
                         dStringLiteral("root object type mismatch - juice declares `" ~ _parser.objectType ~ 
@@ -172,6 +173,25 @@ private:
     {
         ++_objectCount;
 
+        immutable kind = kindHere();
+
+        if (_stack[$-1].entity == Entity.property && _stack[$-1].isTaken)
+            refuse(_parser.line, "`" ~ _parser.property ~ "` does not take an object");
+
+        final switch (kind)
+        {
+            case Kind.plain:
+            case Kind.shared_:   startPlain(kind);  break;
+            case Kind.style:     startStyle();      break;
+            case Kind.template_: startTemplate();   break;
+            case Kind.state:     startState();      break;
+            case Kind.part:      startPart();       break;
+        }
+    }
+
+    /// An object that is made on the spot.
+    void startPlain(Kind kind)
+    {
         string name = _parser.objectName;
         string type = _parser.objectType;
 
@@ -179,9 +199,14 @@ private:
         // the missing colon, so a colon that was forgotten looks the same; say so
         // when the name gives it away.
         if (_stack[$-1].entity == Entity.object)
-            _output ~= "static assert(is(" ~ type ~ " == class) || !__traits(hasMember, typeof("
-                     ~ _stack[$-1].name ~ "), " ~ dStringLiteral(type) ~ "), juiceMissingColon(__fn, "
-                     ~ text(_parser.line, ", ", dStringLiteral(type), "));");
+        {
+            if (isDescription(_stack[$-1].kind))
+                refuse(_parser.line, (_stack[$-1].kind == Kind.style
+                                      ? "a style has properties and states" : "a state has properties only")
+                       ~ "; what a control is made of stands in its template");
+
+            _output ~= missingColon(_stack[$-1], type);
+        }
 
         if (type.empty)
         {
@@ -192,10 +217,8 @@ private:
             if (_stack[$-1].entity == Entity.property)
             {
                 type = text("__T", _objectCount);
-                _output ~= "alias " ~ type ~ " = typeof(" ~ _stack[$-2].name ~ "." ~ _stack[$-1].name ~ ");";
+                _output ~= "alias " ~ type ~ " = " ~ typeOfProperty() ~ ";";
                 verifyObjectType(type);
-                _output ~= "static assert(__traits(compiles, new " ~ type ~ "), juiceNoDefaultConstructor(__fn, " ~
-                           text(_parser.line, ", " ~ type ~ ".stringof));");
             }
             else
             {
@@ -213,8 +236,6 @@ private:
         else
         {
             verifyObjectType(type);
-            _output ~= "static assert(__traits(compiles, new " ~ type ~ "), juiceNoDefaultConstructor(__fn, " ~
-                       text(_parser.line, ", ", dStringLiteral(type), "));");
 
             if (name.empty)
             {
@@ -229,7 +250,12 @@ private:
             }
         }
 
-        _stack ~= StackItem(Entity.object, name, null, _parser.line);
+        // One element for all the controls would end up in the last of them.
+        if (kind == Kind.shared_)
+            _output ~= "static assert(!juiceOwns!(typeof(" ~ _stack[home].name ~ "), " ~ type
+                     ~ "), juiceMadeOnce(__fn, " ~ text(_parser.line, ", ", type, ".stringof));");
+
+        push(StackItem(Entity.object, name, null, _parser.line), kind);
     }
 
     void endObject()
@@ -237,12 +263,36 @@ private:
         auto object = _stack[$-1];
         _stack = _stack[0 .. $ - 1];
 
-        if (object.content.length)
-            assignContent(object);
+        final switch (object.kind)
+        {
+            case Kind.plain:
+            case Kind.shared_:
+                if (object.content.length)
+                    assignContent(object);
 
-        // Not for the root object, which is nobody's value.
-        if (_stack.length)
-            endValue(object.name, object.line);
+                // Not for the root object, which is nobody's value.
+                if (_stack.length)
+                    endValue(object.name, object.line);
+                break;
+
+            case Kind.template_:
+                // The parts first: whatever is said about one may look at all the
+                // others, wherever they are written.
+                _output = _output[0 .. object.mark] ~ object.made ~ _output[object.mark .. $];
+                endValue(object.name, object.line);
+                break;
+
+            case Kind.style:
+                endValue(object.name, object.line);
+                break;
+
+            case Kind.state:
+                break;
+
+            case Kind.part:
+                endPart(object);
+                break;
+        }
     }
 
     void startProperty()
@@ -250,53 +300,100 @@ private:
         // Properties may be only inside object
         assert(!_stack.empty() && _stack[$-1].entity == Entity.object);
 
-        string propertyName = _parser.property;
+        immutable object = _stack[$-1].kind;
+        immutable line = _parser.line;
+        string name = _parser.property;
+
+        auto property = StackItem(Entity.property, null, null, line);
+
+        // What startStyle and its like have looked ahead for.
+        if (name == "target" && (object == Kind.style || object == Kind.template_)
+            || name == "basedOn" && object == Kind.style
+            || name == "when" && object == Kind.state)
+        {
+            foreach (given; _stack[$-1].given)
+                if (given == name)
+                    refuse(line, "`" ~ name ~ "` is there twice");
+
+            _stack[$-1].given ~= name;
+            property.name = name;
+            property.isTaken = true;
+            push(property, object);
+            return;
+        }
+
+        if (object == Kind.template_)
+            refuse(line, "a template has parts and states; what the control itself is like"
+                   ~ " is for its style to say, and `" ~ name ~ "` belongs there");
+
+        // A state of a template says which part it means.
+        if (object == Kind.state && _stack[home].kind == Kind.template_)
+        {
+            auto names = linksOf(name);
+            property.part = partNamed(names[0]);
+
+            if (property.part.empty || names.length == 1)
+                refuse(line, "a state of a template sets the properties of its parts, as in"
+                       ~ " `part.property`, and `" ~ name ~ "` begins with the name of none");
+
+            name = name[names[0].length + 1 .. $];
+        }
 
         // A dot makes it an attached property: everything before the last one is
         // the type that registered it, the rest is the name it registered.
         // Nothing else in the grammar puts a dot in a property name.
-        size_t dot = propertyName.length;
+        size_t dot = name.length;
 
-        foreach (i; 0 .. propertyName.length)
-            if (propertyName[i] == '.')
+        foreach (i; 0 .. name.length)
+            if (name[i] == '.')
                 dot = i;
 
-        immutable attached = dot < propertyName.length;
-
-        if (attached)
+        if (dot < name.length)
         {
-            _stack ~= StackItem(Entity.property, 
-                                propertyName[dot + 1 .. $],
-                                null,
-                                _parser.line,
-                                false,
-                                null,
-                                propertyName[0 .. dot]);
+            property.name = name[dot + 1 .. $];
+            property.owner = name[0 .. dot];
+
+            if (object == Kind.part && partNamed(property.owner).length)
+                refuse(line, "the properties of `" ~ property.owner
+                       ~ "` are given where that part is written, or in a state");
         }
         else
         {
-            string owner = _stack[$-1].name;
-
-            _output ~= "static assert(__traits(hasMember, typeof(" ~ owner ~ "), " ~ dStringLiteral(propertyName) ~ "), juiceNoMember(__fn, " ~
-                       text(_parser.line, ", typeof(", owner, ").stringof, ", dStringLiteral(propertyName), "));");
-            _stack[$-1].given ~= propertyName;
-            _stack ~= StackItem(Entity.property, propertyName, null, _parser.line);
+            property.name = nameInD(name);
+            _stack[$-1].given ~= property.name;
         }
+
+        push(property, object);
+
+        if (property.owner.length)
+            return;
+
+        emit(object, "static assert(__traits(hasMember, " ~ typeOfOwner() ~ ", "
+                     ~ dStringLiteral(property.name) ~ "), juiceNoMember(__fn, "
+                     ~ text(line, ", ", typeOfOwner(), ".stringof, ", dStringLiteral(name), "));"));
+
+        if (isDescription(object))
+            _output ~= verifyGiven(property.name, line);
     }
 
     void startArray()
     {
+        if (_stack[$-1].entity == Entity.property && _stack[$-1].isTaken)
+            refuse(_parser.line, "`" ~ _parser.property ~ "` does not take an array");
+
         string elementType = text("__E", ++_arrayCount);
         string propName;
 
-        _output ~= "alias " ~ elementType ~ " = " ~ elementTypeExpr(propName) ~ ";";
-        _output ~= "static assert(!is(" ~ elementType ~ " == void), juiceNotContainer(__fn, " ~
-                                  text(_parser.line, ", ", dStringLiteral(propName), "));");
+        immutable kind = _stack[$-1].kind;
+
+        // Where parts go into it, they are made before anything else is done.
+        emit(kind, "alias " ~ elementType ~ " = " ~ elementTypeExpr(propName) ~ ";");
+        emit(kind, "static assert(!is(" ~ elementType ~ " == void), juiceNotContainer(__fn, " ~
+                   text(_parser.line, ", ", dStringLiteral(propName), "));"));
 
         // Named here, by the number this array opened with.  By the time it
         // closes the count has moved on to whatever was nested inside it.
-        _stack ~= StackItem(Entity.array, text("__arr", _arrayCount),
-                            elementType, _parser.line, false);
+        push(StackItem(Entity.array, text("__arr", _arrayCount), elementType, _parser.line), kind);
     }
 
     void endArray()
@@ -315,9 +412,30 @@ private:
         auto array = _stack[$-1];
         _stack = _stack[0 .. $ - 1];
 
-        _output ~= array.type ~ "[] " ~ array.name ~ " = ["
-                 ~ array.elements.join(",") ~ "];";
+        immutable declaration = array.type ~ "[] " ~ array.name ~ " = ["
+                              ~ array.elements.join(",") ~ "];";
 
+        if (isDescribed(array.kind) && _stack[$-1].entity == Entity.property
+            && _stack[$-1].owner.empty)
+        {
+            // Elements that are parts are in it already, one by one.
+            immutable areParts = "juiceOwns!(typeof(" ~ owner() ~ "), " ~ array.type ~ ")";
+
+            if (array.hasLiterals)
+                _output ~= "static assert(!" ~ areParts ~ ", juiceWrittenOut(__fn, "
+                         ~ text(array.line, ", ", typeOfOwner(), ".stringof, ",
+                                dStringLiteral(_stack[$-1].name), ", ", array.type, ".stringof));");
+
+            _output ~= "static if (!" ~ areParts ~ ")";
+            _output ~= lineAt(_stack[$-1].line);
+            _output ~= "juiceGiveArray!" ~ dStringLiteral(_stack[$-1].name) ~ "(" ~ owner()
+                     ~ ", () { " ~ declaration ~ " return " ~ array.name ~ "; });";
+
+            _stack = _stack[0 .. $ - 1];
+            return;
+        }
+
+        _output ~= declaration;
         endValue(array.name, array.line, true);
     }
 
@@ -337,14 +455,16 @@ private:
                 break;
 
             case Entity.property:
-                auto property = _stack[$-1];
-                immutable object = _stack[$-2].name;
-                immutable target = object ~ "." ~ property.name;
+                immutable property = _stack[$-1].name;
+                immutable target = owner() ~ "." ~ property;
 
-                _output ~= lineAt(property.line);
+                _output ~= lineAt(_stack[$-1].line);
 
-                if (!property.owner.empty)
-                    _output ~= assignAttached(object, property.owner, property.name, name, property.line);
+                if (!_stack[$-1].owner.empty)
+                    _output ~= assignAttached(name);
+                else if (isDescribed(_stack[$-1].kind))
+                    _output ~= "juiceGiveBuilt!" ~ dStringLiteral(property) ~ "(" ~ owner()
+                             ~ ", " ~ name ~ ");";
                 else if (isArray)
                     _output ~= assignArray(target, name);
                 else
@@ -378,6 +498,7 @@ private:
             if (_parser.value.names.length)
                 _output ~= verifyNames(_parser.value, _parser.line);
 
+            _stack[$-1].hasLiterals = true;
             _stack[$-1].elements ~= valueAs(_stack[$-1].type, _parser.line);
             return;
         }
@@ -385,13 +506,18 @@ private:
         if (_stack[$-1].entity != Entity.property)
             return;
 
-        auto property = _stack[$-1];
-        immutable object = _stack[$-2].name;
-
-        if (isBinding(_parser.value.type))
-            _output ~= assignBinding(object, property.owner, property.name, property.line);
-        else
-            assignValue(object, property.owner, property.name, property.line);
+        if (!_stack[$-1].isTaken)
+        {
+            if (!isBinding(_parser.value.type))
+                assignValue(_stack[$-1].line);
+            else if (isDescribed(_stack[$-1].kind))
+                _output ~= describeBinding();
+            else if (_stack[$-1].kind == Kind.shared_)
+                refuse(_stack[$-1].line, "this object is one for all the controls, so nothing"
+                       ~ " in it can be bound");
+            else
+                _output ~= assignBinding();
+        }
 
         // The property is done with -- endValue pops the ones it fills, and
         // without this the next property in the object finds one still open.
@@ -405,27 +531,86 @@ private:
             || type == ValueToken.Type.expressionBinding;
     }
 
+    /// Has a class checked before one of it is made.
+    void verifyObjectType(string type, bool isRoot = false)
+    {
+        // A class the compiler has worked out goes by a name of its own here,
+        // which would say nothing to anybody.
+        immutable isImplied = type.length > 2 && type[0 .. 2] == "__";
+        immutable name = isImplied ? type ~ ".stringof" : dStringLiteral(type);
+
+        void verify(string condition, string message)
+        {
+            _output ~= "static assert(" ~ condition ~ ", " ~ message ~ "(__fn, "
+                     ~ text(_parser.line, ", ", name, "));");
+        }
+
+        verify("is(" ~ type ~ " == class)", "juiceNotAClass");
+        verify("!__traits(isAbstractClass, " ~ type ~ ")", "juiceAbstractClass");
+
+        // The root object is there already.
+        if (!isRoot)
+            verify("__traits(compiles, new " ~ type ~ ")",
+                   lastOf(type) == "State" ? "juiceStateAlone" : "juiceNoDefaultConstructor");
+    }
+
+    /// An object with a name goes to a variable of the class the code lands in.
+    void verifyName(string name, string type)
+    {
+        _output ~= "static assert(is(typeof(" ~ name ~ ")), juiceNotDeclared(__fn, " ~ 
+                   text(_parser.line, ", ", dStringLiteral(name), "));");
+        _output ~= "static assert(is(typeof(" ~ name ~ ") : " ~ type ~ "), juiceTypeMismatch(__fn, " ~ 
+                   text(_parser.line, ", typeof(", name, ").stringof, " ~ type ~ ".stringof));");
+    }
+
+    string missingColon(StackItem object, string type)
+    {
+        return "static assert(is(" ~ type ~ " == class) || !__traits(hasMember, " ~ typeOf(object)
+             ~ ", " ~ dStringLiteral(type) ~ "), juiceMissingColon(__fn, "
+             ~ text(_parser.line, ", ", dStringLiteral(type), "));");
+    }
+
+    /// Ends the whole thing with a message.
+    void refuse(uint line, string message)
+    {
+        throw new JUICEException(_parser.file, line, "Juice Error: " ~ message);
+    }
+
+    /// Has the D compiler take what follows for this line of the juice file.
+    string lineAt(uint line)
+    {
+        return text("#line ", line, " ", dStringLiteral(_parser.file));
+    }
+
    /*
-    * A value that is given once: a literal, or what a name stands for.
+    * A value of the innermost property that is given once: a literal, or what a
+    * name stands for.
     *
     * The two take different ways.  A literal goes by its spelling, so that the
     * build can tell a wrong one; a name means something only here, where the code
     * lands, and is a value when the property gets it.
     */
-    void assignValue(string obj, string owner, string prop, uint line)
+    void assignValue(uint line)
     {
         const value = _parser.value;
         immutable isNamed = value.names.length != 0;
+        immutable property = _stack[$-1].name;
 
         if (isNamed)
             _output ~= verifyNames(value, line);
 
         _output ~= lineAt(line);
 
-        if (owner.length)
-            _output ~= assignAttached(obj, owner, prop, isNamed ? named(value, line) : value.text, line);
+        if (_stack[$-1].owner.length)
+            _output ~= assignAttached(isNamed ? named(value, line) : value.text);
+        else if (isDescribed(_stack[$-1].kind))
+            _output ~= isNamed
+                ? "juiceGiveBuilt!" ~ dStringLiteral(property) ~ "(" ~ owner() ~ ", "
+                    ~ named(value, line) ~ ");"
+                : "juiceGive!(" ~ dStringLiteral(property) ~ ", " ~ dStringLiteral(value.text)
+                    ~ ")(" ~ owner() ~ ");";
         else
-            _output ~= obj ~ "." ~ prop ~ " = " ~ valueAs("typeof(" ~ obj ~ "." ~ prop ~ ")", line) ~ ";";
+            _output ~= owner() ~ "." ~ property ~ " = " ~ valueAs(typeOfProperty(), line) ~ ";";
     }
 
     /// The value the parser is at, converted to a type.
@@ -439,12 +624,17 @@ private:
     /// What a value with names in it stands for.
     static string named(const ValueToken value, uint line)
     {
-        return "juiceThere(" ~ value.text ~ ", __fn, "
+        string[] paths;
+
+        foreach (name; value.names)
+            paths ~= pathInD(value.text[name.start .. name.start + name.length]);
+
+        return "juiceThere(" ~ withPaths(value, paths) ~ ", __fn, "
              ~ text(line, ", ", dStringLiteral(value.text)) ~ ")";
     }
 
     /// Has every name in it checked.
-    static string verifyNames(const ValueToken value, uint line)
+    string verifyNames(const ValueToken value, uint line)
     {
         string result;
 
@@ -452,34 +642,639 @@ private:
         {
             immutable path = value.text[name.start .. name.start + name.length];
 
-            result ~= "static assert(is(typeof(" ~ path ~ ")), juiceNoPath(__fn, "
+            if (partNamed(linksOf(path)[0]).length)
+                refuse(line, "`" ~ linksOf(path)[0] ~ "` is a part, another one for each control;"
+                       ~ " what is said of it is bound: `@" ~ path ~ "`");
+
+            result ~= "static assert(is(typeof(" ~ pathInD(path) ~ ")), juiceNoPath(__fn, "
                     ~ text(line, ", ", dStringLiteral(path)) ~ "));";
         }
 
         return result;
     }
 
-    void verifyObjectType(string type)
+   /*
+    * Styles, templates and what is in them.
+    *
+    * They are no objects to be assigned to but descriptions, and what comes out is
+    * what a program would write: `new Style.For!Button`, `style.when(...)`,
+    * `look.add!Border("border")`.  A binding there is a function that is given
+    * the control, `__b` in the generated code, so its names are those of the
+    * control's properties and, in a template, of the parts.
+    *
+    * Three words make the difference, and they are the only class names known
+    * here.  Whether `Style` is the class it should be shows where the types are.
+    */
+
+    /// What kind of object the parser has come to.
+    Kind kindHere()
     {
-        _output ~= "static assert(is(" ~ type ~ " == class), juiceNotAClass(__fn, " ~ 
-                                  text(_parser.line, ", ", dStringLiteral(type), "));");
-        _output ~= "static assert(!__traits(isAbstractClass, " ~ type ~ "), juiceAbstractClass(__fn, " ~ 
-                                  text(_parser.line, ", ", dStringLiteral(type), "));");
+        string word = lastOf(_parser.objectType);
+
+        // Without a class the property says what it is.
+        if (word.empty && _stack[$-1].entity == Entity.property && _stack[$-1].owner.empty)
+            word = wordOf(_stack[$-1].name);
+
+        if (word == "Style")
+            return Kind.style;
+        if (word == "Template")
+            return Kind.template_;
+
+        immutable around = _stack[$-1].kind;
+
+        if (word == "State" && _stack[$-1].entity == Entity.object
+            && (around == Kind.style || around == Kind.template_))
+            return Kind.state;
+
+        final switch (around)
+        {
+            case Kind.plain:
+                return Kind.plain;
+
+            case Kind.style:
+            case Kind.state:
+            case Kind.shared_:
+                return Kind.shared_;
+
+            case Kind.template_:
+                return Kind.part;
+
+            case Kind.part:
+                return _stack[$-1].entity == Entity.property && _stack[$-1].owner.length
+                    ? Kind.shared_ : Kind.part;
+        }
     }
 
-    /// An object with a name goes to a variable of the class the code lands in.
-    void verifyName(string name, string type)
+    /// The class that a property of this name takes, if it is one of the three.
+    static string wordOf(string property)
     {
-        _output ~= "static assert(is(typeof(" ~ name ~ ")), juiceNotDeclared(__fn, " ~ 
-                   text(_parser.line, ", ", dStringLiteral(name), "));");
-        _output ~= "static assert(is(typeof(" ~ name ~ ") : " ~ type ~ "), juiceTypeMismatch(__fn, " ~ 
-                   text(_parser.line, ", typeof(", name, ").stringof, " ~ type ~ ".stringof));");
+        return property == "style" ? "Style" : property == "template_" ? "Template" : null;
     }
 
-    /// Has the D compiler take what follows for this line of the juice file.
-    string lineAt(uint line)
+    /// Whether what is said of the object is for others to have.
+    static bool isDescription(Kind kind)
     {
-        return text("#line ", line, " ", dStringLiteral(_parser.file));
+        return kind == Kind.style || kind == Kind.state;
+    }
+
+    /// ditto, or may be.  Of an object in a template that shows where the types
+    /// are: an element is a part of it, and a brush is a brush.
+    static bool isDescribed(Kind kind)
+    {
+        return isDescription(kind) || kind == Kind.part;
+    }
+
+    void startStyle()
+    {
+        verifyValue("style");
+
+        immutable line = _parser.line;
+        immutable name = text("__obj", _objectCount);
+        auto target = findAhead("target");
+        auto base = findAhead("basedOn");
+
+        string control = nameIn(target, "a class");
+        if (control.empty)
+        {
+            if (_stack[$-1].entity != Entity.property || _stack[$-1].name != "style")
+                refuse(line, "a style says what it is for: `target: Button`");
+
+            control = typeOfOwner();
+        }
+
+        startDescription(name, "Style", control, target);
+
+        string argument = nameIn(base, "the name of a style");
+        if (argument.length)
+        {
+            _output ~= "static assert(is(typeof(" ~ argument ~ ")), juiceNoPath(__fn, "
+                     ~ text(base.line, ", ", dStringLiteral(argument)) ~ "));";
+            argument = "juiceThere(" ~ argument ~ ", __fn, "
+                     ~ text(base.line, ", ", dStringLiteral(argument)) ~ ")";
+        }
+
+        makeDescription(name, argument);
+        push(StackItem(Entity.object, name, null, line), Kind.style);
+        _stack[$-1].home = _stack.length - 1;
+        _stack[$-1].control = "__C" ~ name;
+    }
+
+    void startTemplate()
+    {
+        verifyValue("template");
+
+        immutable line = _parser.line;
+        immutable name = text("__obj", _objectCount);
+        auto target = findAhead("target");
+
+        string control = nameIn(target, "a class");
+        if (control.empty)
+        {
+            if (_stack[$-1].entity != Entity.property || _stack[$-1].name != "template_")
+                refuse(line, "a template says what it is for: `target: Button`");
+
+            control = typeOfOwner();
+        }
+
+        startDescription(name, "Template", control, target);
+        makeDescription(name, null);
+
+        auto parts = partsAhead();
+        push(StackItem(Entity.object, name, null, line), Kind.template_);
+        _stack[$-1].home = _stack.length - 1;
+        _stack[$-1].control = "__C" ~ name;
+        _stack[$-1].parts = parts;
+        _stack[$-1].mark = _output.length;
+    }
+
+    /// Both are values, and a value has a place to go to.
+    void verifyValue(string word)
+    {
+        if (_stack[$-1].entity == Entity.object && _stack[$-1].kind != Kind.plain)
+            refuse(_parser.line, "a " ~ word ~ " needs the property it is for");
+    }
+
+    /// The names for the class it is for and for its own class.
+    void startDescription(string name, string word, string control, Ahead target)
+    {
+        immutable line = target.isThere ? target.line : _parser.line;
+        immutable type = _parser.objectType.empty ? typeOfProperty() : _parser.objectType;
+
+        _output ~= "static assert(is(" ~ control ~ " == class), juiceNotAClass(__fn, "
+                 ~ text(line, ", ", dStringLiteral(control)) ~ "));";
+        _output ~= "alias __C" ~ name ~ " = " ~ control ~ ";";
+        _output ~= "static assert(is(" ~ type ~ " == class), juiceNotAClass(__fn, "
+                 ~ text(_parser.line, ", ", dStringLiteral(type)) ~ "));";
+        _output ~= "static assert(__traits(compiles, " ~ type ~ ".For!(__C" ~ name
+                 ~ ")), juiceNotDescribable(__fn, "
+                 ~ text(line, ", ", dStringLiteral(word), ", __C", name, ".stringof));");
+        _output ~= "alias __S" ~ name ~ " = " ~ type ~ ".For!(__C" ~ name ~ ");";
+
+        // Where it is the style or the template of something, it has to be for that.
+        if (target.isThere && _stack[$-1].entity == Entity.property
+            && wordOf(_stack[$-1].name) == word)
+            _output ~= "static assert(is(" ~ typeOfOwner() ~ " : __C" ~ name ~ "), juiceForAnother(__fn, "
+                     ~ text(line, ", ", dStringLiteral(word), ", __C", name, ".stringof, ", typeOfOwner(), ".stringof));");
+
+        if (_parser.objectName.length)
+            verifyName(_parser.objectName, type);
+    }
+
+    void makeDescription(string name, string arguments)
+    {
+        _output ~= lineAt(_parser.line);
+        _output ~= "auto " ~ name ~ " = new __S" ~ name ~ "(" ~ arguments ~ ");";
+
+        if (_parser.objectName.length)
+            _output ~= _parser.objectName ~ " = " ~ name ~ ";";
+    }
+
+    void startState()
+    {
+        immutable line = _parser.line;
+        immutable name = text("__obj", _objectCount);
+        auto when = findAhead("when");
+
+        if (_parser.objectName.length)
+            refuse(line, "a state has no name");
+        if (!when.isThere)
+            refuse(line, "a state says when it is on: `when: @isPressed`");
+        if (!isBinding(when.value.type))
+            refuse(when.line, "a state is on when something is so: `when: @isPressed`");
+
+        immutable parent = _stack[$-1].name;
+
+        push(StackItem(Entity.object, name, null, line), Kind.state);
+
+        _output ~= verifyPaths(when.value, when.line);
+        _output ~= lineAt(when.line);
+        _output ~= "auto " ~ name ~ " = " ~ parent ~ ".when((__b) => juiceBound!bool("
+                 ~ describedText(when.value) ~ "));";
+    }
+
+   /*
+    * An object in a template.
+    *
+    * If it is an element it becomes a part, put to where it was written; anything
+    * else is a value for one, and made on the spot.  Which of the two it is shows
+    * where the types are, so both are written out, here and wherever something is
+    * said of it.
+    */
+    void startPart()
+    {
+        immutable line = _parser.line;
+        immutable given = _parser.objectName;
+        immutable name = given.length ? partNamed(given) : text("__obj", _objectCount);
+        immutable inObject = _stack[$-1].entity == Entity.object;
+        immutable isTop = _stack[$-1].kind == Kind.template_;
+
+        // The object it is in, and as D the name of the property it goes to.
+        size_t around = _stack.length - 1;
+        while (_stack[around].entity != Entity.object)
+            --around;
+
+        immutable parent = _stack[around].name;
+        immutable parentType = "juiceDescribed!(typeof(" ~ parent ~ "))";
+        string property;
+
+        if (inObject)
+            property = "juiceContentOf!(" ~ parentType ~ ")";
+        else
+            property = dStringLiteral(_stack[around + 1].name);
+
+        string type = _parser.objectType;
+
+        if (type.empty)
+        {
+            type = "__T" ~ name;
+            emit(Kind.part, "alias " ~ type ~ " = "
+                          ~ (_stack[$-1].entity == Entity.array ? _stack[$-1].type : typeOfProperty()) ~ ";");
+        }
+
+        void verify(string condition, string message)
+        {
+            emit(Kind.part, "static assert(" ~ condition ~ ", " ~ message ~ ");");
+        }
+
+        if (isTop)
+        {
+            if (_stack[$-1].content.length)
+                refuse(line, "a template has one part that all the others are in, and this is"
+                       ~ " the second");
+        }
+        else if (inObject)
+            emit(Kind.part, missingColon(_stack[$-1], type));
+
+        // The same checks as for any object, but in time for the parts.
+        immutable before = _output.length;
+        verifyObjectType(type);
+        foreach (check; _output[before .. $])
+            emit(Kind.part, check);
+        _output = _output[0 .. before];
+
+        immutable isPart = "juiceOwns!(typeof(" ~ parent ~ "), " ~ type ~ ")";
+
+        if (isTop || given.length)
+            verify(isPart, (isTop ? "juiceNotAPart" : "juiceNotNamed") ~ "(__fn, "
+                          ~ text(line, ", ", type, ".stringof)"));
+
+        if (!isTop)
+        {
+            immutable place = "typeof(__traits(getMember, " ~ parentType ~ ".init, " ~ property ~ "))";
+
+            if (inObject)
+                verify(property ~ ".length", "juiceNoContent(__fn, "
+                       ~ text(line, ", ", parentType, ".stringof)"));
+            if (inObject && _stack[$-1].content.length)
+                verify("!is(JuiceElementType!(" ~ place ~ ") == void)", "juiceSecondElement(__fn, "
+                       ~ text(line, ", ", parentType, ".stringof, ", property, ")"));
+
+            verify("!" ~ isPart ~ " || juiceFitsIn!(" ~ place ~ ", " ~ type ~ ")",
+                   "juiceWrongElement(__fn, " ~ text(line, ", ", parentType, ".stringof, ", property,
+                   ", ", place, ".stringof, ", type, ".stringof)"));
+        }
+
+        immutable argument = given.length ? dStringLiteral(given) : "null";
+
+        emit(Kind.part, lineAt(line));
+        if (isTop)
+            emit(Kind.part, "auto " ~ name ~ " = " ~ parent ~ ".add!(" ~ type ~ ")(" ~ argument ~ ");");
+        else
+        {
+            emit(Kind.part, "static if (" ~ isPart ~ ") auto " ~ name ~ " = " ~ parent ~ ".add!("
+                          ~ type ~ ", " ~ property ~ ")(" ~ argument ~ ");");
+            emit(Kind.part, "else auto " ~ name ~ " = new " ~ type ~ ";");
+        }
+
+        push(StackItem(Entity.object, name, null, line), Kind.part);
+    }
+
+    void endPart(StackItem object)
+    {
+        immutable isPlain = "juiceIsPlain!(typeof(" ~ object.name ~ "))";
+
+        // Parts have found their places by themselves.
+        if (object.content.length)
+        {
+            _output ~= "static if (" ~ isPlain ~ ") {";
+            assignContent(object);
+            _output ~= "} else {";
+            verifyContentOnce(object, typeOf(object));
+            _output ~= "}";
+        }
+
+        if (_stack[$-1].entity == Entity.property)
+            _output ~= "static if (" ~ isPlain ~ ")";
+
+        endValue(object.name, object.line);
+    }
+
+    /// Something that stands ahead in the object that has just begun.
+    static struct Ahead
+    {
+        bool       isThere;
+        ValueToken value;
+        uint       line;
+    }
+
+   /*
+    * Finds a property of the object that has just begun, for what has to be known
+    * before anything else in it is.
+    */
+    Ahead findAhead(string name)
+    {
+        auto ahead = _parser.save;
+        uint depth = 1;
+
+        while (depth)
+        {
+            ahead.next();
+
+            if (ahead.event == ParserEvent.startObject || ahead.event == ParserEvent.startArray)
+                ++depth;
+            else if (ahead.event == ParserEvent.endObject || ahead.event == ParserEvent.endArray)
+                --depth;
+            else if (ahead.event == ParserEvent.property && depth == 1 && ahead.property == name)
+            {
+                immutable line = ahead.line;
+                ahead.next();
+
+                // Anything but a value is refused when it is its turn.
+                if (ahead.event == ParserEvent.value)
+                    return Ahead(true, cast() ahead.value, line);
+
+                return Ahead();
+            }
+        }
+
+        return Ahead();
+    }
+
+    /// The names of all the parts of the template that has just begun.
+    string[] partsAhead()
+    {
+        auto ahead = _parser.save;
+        uint depth = 1;
+        uint closed;
+        string property;
+        string[] found;
+
+        while (depth)
+        {
+            ahead.next();
+
+            if (ahead.event == ParserEvent.startObject)
+            {
+                ++depth;
+
+                // What is inside of these has names of its own, or none.
+                string word = lastOf(ahead.objectType);
+                if (word.empty)
+                    word = wordOf(nameInD(property));
+
+                if (!closed && (word == "Style" || word == "Template" || word == "State"))
+                    closed = depth;
+
+                if (!closed && ahead.objectName.length)
+                {
+                    foreach (known; found)
+                        if (known == ahead.objectName)
+                            refuse(ahead.line, "there is a part named `" ~ known ~ "` already");
+
+                    found ~= ahead.objectName;
+                }
+            }
+            else if (ahead.event == ParserEvent.endObject)
+            {
+                if (closed == depth)
+                    closed = 0;
+                --depth;
+            }
+
+            property = ahead.event == ParserEvent.property ? ahead.property : null;
+        }
+
+        return found;
+    }
+
+    /// The variable of a part in the template at hand, or null if there is none.
+    string partNamed(string name)
+    {
+        foreach (known; _stack[home].parts)
+            if (known == name)
+                return "__part" ~ _stack[home].name ~ "_" ~ name;
+
+        return null;
+    }
+
+    /// The name that a property of a description has instead of a value.
+    string nameIn(Ahead ahead, string wanted)
+    {
+        if (!ahead.isThere)
+            return null;
+
+        if (ahead.value.type != ValueToken.Type.identifier)
+            refuse(ahead.line, "this takes " ~ wanted);
+
+        return pathInD(ahead.value.text);
+    }
+
+    /// Whether a description can have the property.
+    string verifyGiven(string property, uint line)
+    {
+        return "static assert(isSettableOf!(" ~ typeOfOwner() ~ ", " ~ dStringLiteral(property)
+             ~ "), juiceNotGiven(__fn, " ~ text(line, ", ", typeOfOwner(), ".stringof, ",
+                                               dStringLiteral(property)) ~ "));";
+    }
+
+    /// The innermost property of a description, given as a function of the control.
+    string describeBinding()
+    {
+        immutable property = _stack[$-1].name;
+        immutable line = _stack[$-1].line;
+        const value = _parser.value;
+
+        if (value.type == ValueToken.Type.doubleBinding)
+            refuse(line, "`@@` goes both ways, and in a style or a template a value has one way:"
+                   ~ " from the control");
+
+        // An object in a template that is no part is made once, for everybody.
+        string result = "static assert(!juiceIsPlain!(typeof(" ~ owner()
+                      ~ ")), juiceSharedBinding(__fn, " ~ text(line, ", ", typeOfOwner(), ".stringof));\n");
+
+        if (_stack[$-1].owner.length)
+            return result ~ verifyPaths(value, line) ~ "\n" ~ lineAt(line) ~ "\n"
+                 ~ "{ auto __p = " ~ attachedProperty() ~ "; " ~ owner()
+                 ~ ".set(__p, (__b) => juiceBoxed(__p, " ~ describedText(value) ~ ", __fn, "
+                 ~ text(line) ~ ")); }";
+
+        return result ~ verifyGiven(property, line) ~ "\n" ~ verifyPaths(value, line)
+             ~ "\n" ~ lineAt(line) ~ "\n"
+             ~ owner() ~ ".opDispatch!" ~ dStringLiteral(property) ~ "((__b) => juiceBound!("
+             ~ typeOfProperty() ~ ")(" ~ describedText(value) ~ "));";
+    }
+
+    /// The text of a binding in a description, reading from the control.
+    string describedText(const ValueToken value)
+    {
+        string[] readings;
+
+        foreach (name; value.names)
+        {
+            immutable path = value.text[name.start .. name.start + name.length];
+            immutable first = linksOf(path)[0];
+            immutable part = partNamed(first);
+
+            if (part.length)
+                readings ~= "__b[" ~ part ~ "].follow!"
+                          ~ dStringLiteral(pathInD(path[first.length + 1 .. $])) ~ "()";
+            else
+                // Anything but a property of the control is a constant.
+                readings ~= "mixin(isPropertyOf!(" ~ _stack[home].control ~ ", "
+                          ~ dStringLiteral(nameInD(first)) ~ ") ? `__b.follow!"
+                          ~ dStringLiteral(pathInD(path)) ~ "()` : `" ~ pathInD(path) ~ "`)";
+        }
+
+        return withPaths(value, readings);
+    }
+
+    /// Has every name in it checked: it is a source, or a constant.
+    string verifyPaths(const ValueToken value, uint line)
+    {
+        string result;
+        string anySource;
+
+        foreach (name; value.names)
+        {
+            immutable path = value.text[name.start .. name.start + name.length];
+            immutable first = linksOf(path)[0];
+
+            string control = _stack[home].control;
+            string rest = path;
+            string constant = " || __traits(compiles, { enum __c = " ~ pathInD(path) ~ "; })";
+
+            if (partNamed(first).length)
+            {
+                if (first.length == path.length)
+                    refuse(line, "`" ~ first ~ "` is a part; name a property of it");
+
+                control = "juiceDescribed!(typeof(" ~ partNamed(first) ~ "))";
+                rest = path[first.length + 1 .. $];
+                constant = null;
+            }
+
+            immutable source = "juiceIsSource!(" ~ control ~ ", " ~ dStringLiteral(pathInD(rest)) ~ ")";
+
+            result ~= "static assert(" ~ source ~ constant ~ ", juiceNotFollowed!(" ~ control ~ ", "
+                    ~ dStringLiteral(pathInD(rest)) ~ ")(__fn, " ~ text(line) ~ "));";
+            anySource ~= (anySource.length ? " || " : "") ~ source;
+        }
+
+        return result ~ "static assert(" ~ (anySource.length ? anySource : "false")
+             ~ ", juiceNoBindingSource(__fn, " ~ text(line, ", ", dStringLiteral(value.text)) ~ "));";
+    }
+
+    /// Puts out a line for an object of this kind, which for the parts of a
+    /// template comes before everything that is said about them.
+    void emit(Kind kind, string line)
+    {
+        if (kind == Kind.part)
+            _stack[home].made ~= line;
+        else
+            _output ~= line;
+    }
+
+    /// The style or template that the innermost item is in or is.
+    @property size_t home() const
+    {
+        return _stack[$-1].home;
+    }
+
+    /// Whatever is put on the stack is in the same description as what it is in.
+    void push(StackItem item, Kind kind)
+    {
+        item.kind = kind;
+        item.home = home;
+        _stack ~= item;
+    }
+
+    /// The object that the innermost property belongs to, as D.
+    string owner()
+    {
+        assert(_stack[$-1].entity == Entity.property);
+
+        immutable part = _stack[$-1].part;
+        immutable object = _stack[$-2].name;
+
+        return part.length ? object ~ "[" ~ part ~ "]" : object;
+    }
+
+    /// Its class.
+    string typeOfOwner()
+    {
+        immutable type = "typeof(" ~ owner() ~ ")";
+        return isDescribed(_stack[$-1].kind) ? "juiceDescribed!(" ~ type ~ ")" : type;
+    }
+
+    /// The type of the innermost property.
+    string typeOfProperty()
+    {
+        return isDescribed(_stack[$-1].kind)
+            ? "typeof(__traits(getMember, " ~ typeOfOwner() ~ ".init, " ~ dStringLiteral(_stack[$-1].name) ~ "))"
+            : "typeof(" ~ owner() ~ "." ~ _stack[$-1].name ~ ")";
+    }
+
+    /// The class of an object on the stack.
+    static string typeOf(StackItem object)
+    {
+        immutable type = "typeof(" ~ object.name ~ ")";
+        return isDescribed(object.kind) ? "juiceDescribed!(" ~ type ~ ")" : type;
+    }
+
+    /// The last name of a path.
+    static string lastOf(string path)
+    {
+        foreach_reverse (i, ch; path)
+            if (ch == '.')
+                return path[i + 1 .. $];
+
+        return path;
+    }
+
+   /*
+    * The name a member has in D.  One that is a keyword there is written with an
+    * underscore after it: `template` in markup is `template_`.
+    */
+    static string nameInD(string name)
+    {
+        static immutable keywords = [
+            "abstract", "alias", "align", "asm", "assert", "auto", "body", "bool", "break", "byte",
+            "case", "cast", "catch", "char", "class", "const", "continue", "dchar", "debug",
+            "default", "delegate", "delete", "deprecated", "do", "double", "else", "enum", "export",
+            "extern", "final", "finally", "float", "for", "foreach", "foreach_reverse", "function",
+            "goto", "if", "immutable", "import", "in", "inout", "int", "interface", "invariant",
+            "is", "lazy", "long", "macro", "mixin", "module", "new", "nothrow", "out", "override",
+            "package", "pragma", "private", "protected", "public", "pure", "real", "ref", "return",
+            "scope", "shared", "short", "static", "struct", "switch", "synchronized", "template",
+            "throw", "try", "typeid", "typeof", "ubyte", "uint", "ulong", "union", "unittest",
+            "ushort", "version", "void", "wchar", "while", "with"];
+
+        foreach (keyword; keywords)
+            if (name == keyword)
+                return name ~ "_";
+
+        return name;
+    }
+
+    /// The same for every name of a path.
+    static string pathInD(string path)
+    {
+        string result;
+
+        foreach (i, name; linksOf(path))
+            result ~= (i ? "." : "") ~ nameInD(name);
+
+        return result;
     }
 
    /*
@@ -492,6 +1287,18 @@ private:
     * CTFE follows it, which is what this whole compiler runs under.
     */
     enum Entity { object, property, array, key };
+
+    /// What an object is to be, and in a property or an array what it is in.
+    enum Kind
+    {
+        plain,      /// Made on the spot, and assigned to.
+        style,      /// A description: `Style { ... }`,
+        template_,  /// `Template { ... }`
+        state,      /// or the `State { ... }` in one of these.
+        part,       /// In a template, and a part of it if it is an element.
+        shared_     /// Made on the spot as a value in a description, for all.
+    }
+
     struct StackItem
     {
         Entity entity;
@@ -504,6 +1311,15 @@ private:
         string[] content;      // for objects: the elements without a property,
         uint[]   contentLines; // the line of each,
         string[] given;        // and the properties set by name
+        Kind kind;
+        size_t home;      // the place on the stack of the style or template it is in
+        string control;   // for these two: the class it is for, as D
+        string[] parts;   // for a template: the names of its parts,
+        string[] made;    // the code that adds them, and where that goes
+        size_t mark;
+        string part;      // for properties in its states: the part, as D
+        bool isTaken;     // for properties that say something of the description
+        bool hasLiterals; // for arrays
     }
 
     string elementTypeExpr(out string propertyName)
@@ -525,7 +1341,10 @@ private:
 
         propertyName = _stack[i - 1].name;
 
-        string result = "typeof(" ~ _stack[i - 2].name ~ "." ~ _stack[i - 1].name ~ ")";
+        auto whole = _stack;
+        _stack = whole[0 .. i];
+        string result = typeOfProperty();
+        _stack = whole;
 
         // One unwrapping for the array being opened, plus one for each array
         // already between it and the property: `items` is a container, an
@@ -545,8 +1364,11 @@ private:
     * be looked up -- it goes into the generated code as D, which is what makes a
     * misspelling a build error rather than a binding that quietly never fires.
     */
-    string assignBinding(string obj, string owner, string prop, uint line)
+    string assignBinding()
     {
+        immutable obj = owner();
+        immutable prop = _stack[$-1].name;
+        immutable line = _stack[$-1].line;
         const value = _parser.value;
         // No check for a two-way expression: the grammar takes `@@` only with
         // an identifier, so the parser has already refused one.
@@ -560,16 +1382,15 @@ private:
         string convert = "juiceBoxed(__p, ";
         string place = ", __fn, " ~ text(line);
 
-        if (owner.length)
-            target = "juiceProperty(getRtti!(" ~ owner ~ ")(), " ~ dStringLiteral(prop)
-                   ~ ", __fn, " ~ text(line) ~ ")";
+        if (_stack[$-1].owner.length)
+            target = attachedProperty();
         else
         {
-            convert = "juiceBoxed!(typeof(" ~ obj ~ "." ~ prop ~ "))(";
+            convert = "juiceBoxed!(" ~ typeOfProperty() ~ ")(";
             place = null;
-            target = "typeof(" ~ obj ~ ")." ~ prop ~ "Property";
-            result ~= "static assert(__traits(hasMember, typeof(" ~ obj ~ "), "
-                   ~ dStringLiteral(prop ~ "Property") ~ "), juiceNotBindableTarget(__fn, "
+            target = "propertyOf!(typeof(" ~ obj ~ "), " ~ dStringLiteral(prop) ~ ")";
+            result ~= "static assert(isPropertyOf!(typeof(" ~ obj ~ "), "
+                   ~ dStringLiteral(prop) ~ "), juiceNotBindableTarget(__fn, "
                    ~ text(line, ", typeof(", obj, ").stringof, ", dStringLiteral(prop)) ~ "));\n";
         }
 
@@ -577,10 +1398,12 @@ private:
         // enum member sits in an expression exactly like a path does, so it is
         // enough for one of them to be something to listen to.
         string anySource;
+        string[] readings;
 
         foreach (name; value.names)
         {
-            immutable path = value.text[name.start .. name.start + name.length];
+            immutable path = pathInD(value.text[name.start .. name.start + name.length]);
+            readings ~= readPath(path);
 
             result ~= "static assert(is(typeof(" ~ path ~ ")), juiceNoPath(__fn, "
                     ~ text(line, ", ", dStringLiteral(path)) ~ "));\n";
@@ -595,29 +1418,31 @@ private:
                 ~ ", juiceNoBindingSource(__fn, "
                 ~ text(line, ", ", dStringLiteral(value.text)) ~ "));\n";
 
-        immutable source = value.text;
-        immutable write = twoWay
-            ? "(Value __v) { " ~ source ~ " = __v.get!(typeof(" ~ source ~ ")); }"
-            : "null";
+        string write = "null";
+
+        if (twoWay)
+        {
+            immutable source = pathInD(value.text);
+            write = "(Value __v) { " ~ source ~ " = __v.get!(typeof(" ~ source ~ ")); }";
+        }
 
         return result
              ~ "{ auto __p = " ~ target ~ "; bindTo(" ~ obj ~ ", __p, "
              ~ (twoWay ? "BindingMode.twoWay" : "BindingMode.oneWay")
-             ~ ", (ref Trail __trail) => " ~ convert ~ withPaths(value, path => readPath(path))
-             ~ place ~ "), " ~ write ~ "); }";
+             ~ ", (ref Trail __trail) => " ~ convert ~ withPaths(value, readings) ~ place
+             ~ "), " ~ write ~ "); }";
     }
 
     /// The text of a binding with something else in place of every name in it.
-    static string withPaths(const ValueToken value, string delegate(string path) replacement)
+    static string withPaths(const ValueToken value, string[] replacements)
     {
         string result;
         size_t end;
 
-        foreach (name; value.names)
+        foreach (i, name; value.names)
         {
-            result ~= value.text[end .. name.start];
+            result ~= value.text[end .. name.start] ~ replacements[i];
             end = name.start + name.length;
-            result ~= replacement(value.text[name.start .. end]);
         }
 
         return result ~ value.text[end .. $];
@@ -760,9 +1585,7 @@ private:
 
         _output ~= "static assert(" ~ property ~ ".length, " ~ where(0, "juiceNoContent") ~ "));";
 
-        foreach (name; object.given)
-            _output ~= "static assert(" ~ property ~ " != " ~ dStringLiteral(name) ~ ", "
-                     ~ where(0, "juiceContentTwice") ~ ", " ~ dStringLiteral(name) ~ "));";
+        verifyContentOnce(object, type);
 
         if (object.content.length > 1)
             _output ~= "static assert(!is(" ~ element ~ " == void), "
@@ -788,10 +1611,28 @@ private:
         _output ~= "}";
     }
 
-    string assignAttached(string obj, string owner, string prop, string expr, uint line)
+    /// Elements without a property are for the default one, so nobody else may set it.
+    void verifyContentOnce(StackItem object, string type)
     {
-        return "setJuiceProperty(" ~ obj ~ ", getRtti!(" ~ owner
-            ~ ")(), " ~ dStringLiteral(prop) ~ ", " ~ expr ~ ", __fn," ~ text(line) ~ ");";
+        foreach (name; object.given)
+            _output ~= "static assert(juiceContentOf!(" ~ type ~ ") != " ~ dStringLiteral(name)
+                     ~ ", juiceContentTwice(__fn, " ~ text(object.contentLines[0], ", ", type,
+                     ".stringof, ", dStringLiteral(name)) ~ "));";
+    }
+
+    /// Gives the innermost property, which is an attached one, its value.
+    string assignAttached(string expr)
+    {
+        return "setJuiceProperty(" ~ owner() ~ ", getRtti!(" ~ _stack[$-1].owner
+            ~ ")(), " ~ dStringLiteral(_stack[$-1].name) ~ ", " ~ expr ~ ", __fn,"
+            ~ text(_stack[$-1].line) ~ ");";
+    }
+
+    /// The same property by itself.
+    string attachedProperty()
+    {
+        return "juiceProperty(getRtti!(" ~ _stack[$-1].owner ~ ")(), " ~ dStringLiteral(_stack[$-1].name)
+             ~ ", __fn, " ~ text(_stack[$-1].line) ~ ")";
     }
 
     uint          _objectCount;

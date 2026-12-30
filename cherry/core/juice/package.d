@@ -68,6 +68,51 @@ module cherry.core.juice;
  * gets there; so an object is named after it has been written, not before.  With
  * `@` in front it is a binding: the property follows the source from then on.
  *
+ * **`Style`, `Template` and `State` describe other objects** instead of being
+ * configured themselves, and that is why the compiler knows these three words:
+ * ---
+ * Style => quiet {
+ *     target: Button,
+ *     background: "#eeeeee",
+ *     padding: "11,5,11,6",
+ *     template: Template {
+ *         Border => border {
+ *             background: @background,
+ *             ContentPresenter { margin: @padding }
+ *         }
+ *         State { when: @isMouseOver, border.background: "#ddeeff" }
+ *         State { when: @{ !isEnabled }, border.opacity: 0.5 }
+ *     }
+ *     State { when: @isDefault, borderThickness: 2 }
+ * }
+ * ---
+ * Inside of them the names in a binding are those of the control: `@padding` is
+ * the padding of whichever button gets the style.  In a template they can also
+ * begin with the name of a part, `@border.background`, wherever the part is
+ * written.
+ *
+ * $(UL
+ *   $(LI `target` is the class it is for.  It may be left out for the `style` or
+ *        the `template` of an object, and in these places the word `Style` or
+ *        `Template` may be, too.  `basedOn` names the style it goes on from.)
+ *   $(LI The properties of a style are those of the control, checked by name and
+ *        type like any others.  A template has none, only one part with all the
+ *        others in it.)
+ *   $(LI An element in a template becomes a part, made anew for each control and
+ *        found by its name.  Anything else -- a brush, a pen -- is a value, made
+ *        once for all of them; nothing in it can be bound.)
+ *   $(LI A `State` says when it is on, and what is different then: in a style for
+ *        the control itself, in a template for its parts, `part.property`.  Of
+ *        two that are on the later one wins.)
+ * )
+ *
+ * What comes out is what a program would write by hand, with StyleFor and
+ * TemplateFor.  The compiler knows the words and nothing about the classes: they
+ * tell by a few members what they take, see `convert`.
+ *
+ * **A member whose name is a keyword of D** has an underscore after it there and
+ * none in markup: `template` is `template_`.
+ *
  * **A dotted name is an attached property**, and it is written through the
  * property registry into `setValue` -- `Grid.row: 1` finds what Grid registered
  * under `row` and sets it.  Not through Grid's own `setRow`: that helper is a
