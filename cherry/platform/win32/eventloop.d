@@ -2,6 +2,7 @@ module cherry.platform.win32.eventloop;
 
 version (Windows):
 
+import core.memory : GC;
 import core.sys.windows.windows;
 import core.time : Duration;
 
@@ -221,9 +222,20 @@ private extern (Windows) LRESULT cherryLoopProc(HWND hwnd, UINT message,
     {
         auto create = cast(CREATESTRUCTW*) lParam;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, cast(LONG_PTR) create.lpCreateParams);
+
+        // The collector does not see what a window points to, and a message can
+        // still come for a loop that everybody else has forgotten.
+        GC.addRoot(create.lpCreateParams);
     }
 
     auto loop = cast(Win32EventLoop) cast(void*) GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
+    if (message == WM_NCDESTROY)
+    {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        GC.removeRoot(cast(void*) loop);
+        loop = null;
+    }
 
     if (loop !is null)
     {
@@ -280,6 +292,32 @@ unittest
 
     // Posted messages do not coalesce: one initial drain + exactly three.
     assert(wakes == 4);
+}
+
+unittest
+{
+    // A wake can outlive everybody who knew the loop it was meant for, and it is
+    // whoever pumps messages next on this thread that gets it.
+    import core.memory : GC;
+
+    static void leaveSome()
+    {
+        foreach (i; 0 .. 50)
+            (cast(shared) new Win32EventLoop).requestWake();
+    }
+
+    leaveSome();
+    GC.collect();
+
+    // What the memory would be used for if it were free.
+    enum size = __traits(classInstanceSize, Win32EventLoop);
+
+    foreach (i; 0 .. 1000)
+        (cast(ubyte*) GC.malloc(size, GC.BlkAttr.NO_SCAN))[0 .. size] = 0xFF;
+
+    MSG msg;
+    while (PeekMessageW(&msg, null, 0, 0, PM_REMOVE))
+        DispatchMessageW(&msg);
 }
 
 unittest

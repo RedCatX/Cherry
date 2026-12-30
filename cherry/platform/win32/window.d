@@ -2,6 +2,7 @@ module cherry.platform.win32.window;
 
 version (Windows):
 
+import core.memory : GC;
 import core.stdc.stdio : fprintf, stderr;
 import core.sys.windows.windows;
 import std.utf : toUTF16z;
@@ -681,9 +682,20 @@ private extern (Windows) LRESULT cherryWindowProc(HWND hwnd, UINT message,
     {
         auto create = cast(CREATESTRUCTW*) lParam;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, cast(LONG_PTR) create.lpCreateParams);
+
+        // The collector does not see what a window points to, and messages come
+        // for as long as there is one, whoever else has forgotten it.
+        GC.addRoot(create.lpCreateParams);
     }
 
     auto window = cast(Win32Window) cast(void*) GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+
+    if (message == WM_NCDESTROY)
+    {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        GC.removeRoot(cast(void*) window);
+        window = null;
+    }
     if (window is null)
         return DefWindowProcW(hwnd, message, wParam, lParam);
 
