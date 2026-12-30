@@ -132,6 +132,24 @@ class Element : Visual
 
         isFocusedKey = Property.registerReadOnly("isFocused", getRtti!bool(), getRtti!Element(), focusedMeta);
 
+        // Two properties for what WPF does with one, because there are two
+        // questions: what this element was told, and what came of it once
+        // everything above has had its say.  The first is the program's to
+        // write and the second is what a theme looks at.
+        //
+        // No affectsRender on either, as with isMouseOver: disabling a window
+        // would otherwise redraw every panel in it, and a panel looks the same.
+        PropertyMetadata enabledMeta;
+        enabledMeta.defaultValue = Value(true);
+        enabledMeta.onPropertyChanged ~= &enabledChanged;
+
+        enabledProperty = Property.register("enabled", getRtti!bool(), getRtti!Element(), enabledMeta);
+
+        PropertyMetadata isEnabledMeta;
+        isEnabledMeta.defaultValue = Value(true);
+
+        isEnabledKey = Property.registerReadOnly("isEnabled", getRtti!bool(), getRtti!Element(), isEnabledMeta);
+
         // Space the element keeps clear around itself, and therefore part of
         // what it costs its parent: a margin changes the answer measure gives,
         // not merely where arrange puts things.
@@ -193,6 +211,7 @@ class Element : Visual
     static immutable(Property) verticalAlignmentProperty;
     static immutable(Property) focusableProperty;
     static immutable(Property) isTabStopProperty;
+    static immutable(Property) enabledProperty;
     static immutable(RoutedEvent) sizeChangedEvent;
 
    /**
@@ -294,6 +313,47 @@ class Element : Visual
     @property bool isFocused() const
     {
         return getValue(isFocusedProperty).get!bool;
+    }
+
+   /**
+    * Whether the element may be used, as far as it is itself concerned.
+    *
+    * False switches it off along with everything in it: the mouse and the
+    * keyboard pass it by, whatever it was holding of either is taken away, and
+    * Tab, Enter and Escape look elsewhere.  It stays where it is and is still
+    * drawn, and what is under it still cannot be clicked through it.
+    *
+    * It says what this element was told and nothing about where it sits: inside
+    * a panel that is switched off it goes on being true, and takes effect again
+    * when the panel is switched on.  isEnabled is what comes of the two.
+    */
+    @property bool enabled() const
+    {
+        return getValue(enabledProperty).get!bool;
+    }
+
+    /// ditto
+    @property void enabled(bool value)
+    {
+        setValue(enabledProperty, Value(value));
+    }
+
+   /**
+    * Whether the element can be used where it is now: `enabled`, and so is
+    * everything it sits in.
+    *
+    * What a theme greys things out by, and what the input code asks.  Read-only
+    * because it is an answer; `enabled` is how to change it.
+    */
+    static @property immutable(Property) isEnabledProperty() pure nothrow
+    {
+        return isEnabledKey.property;
+    }
+
+    /// ditto
+    @property bool isEnabled() const pure nothrow @nogc
+    {
+        return _isEnabled;
     }
 
    /**
@@ -1117,6 +1177,8 @@ class Element : Visual
     * released somewhere else: without it the release lands on whatever is
     * under the pointer and the button is never told it is no longer pressed.
     *
+    * Refused for an element that is not enabled.
+    *
     * The request travels to the top of the tree, because holding the pointer is
     * something a surface does and an element in no surface cannot do it -- the
     * same shape as repaintAsRoot, and for the same reason: element.d may not
@@ -1158,9 +1220,9 @@ class Element : Visual
     * the top of the tree and Window answers it.  An element in no window has
     * nowhere to ask and is refused.
     *
-    * Refused for an element that is not focusable.  Granted, and cheap, for one
-    * that already has the keyboard: the answer is about the state asked for,
-    * not about whether anything had to change to reach it.
+    * Refused for an element that is not focusable, or not enabled.  Granted, and
+    * cheap, for one that already has the keyboard: the answer is about the state
+    * asked for, not about whether anything had to change to reach it.
     */
     bool focus()
     {
@@ -1234,6 +1296,17 @@ class Element : Visual
 
     /// ditto
     void releaseCaptureAsRoot(Element target)
+    {
+    }
+
+   /**
+    * Takes the pointer and the keyboard away from whoever may no longer have
+    * them, once some part of the tree has been enabled or disabled.
+    *
+    * The default does nothing: with no surface under the tree nobody in it has
+    * either.  Window overrides it.
+    */
+    void settleInputAsRoot()
     {
     }
 
@@ -1684,7 +1757,8 @@ protected:
     * last thing a container does about a new child.
     *
     * The child and everything in it hear which inherited values have changed
-    * with the new place, and then the child's onAttached is called.
+    * with the new place and whether they are still enabled there, and then the
+    * child's onAttached is called.
     */
     final void announceAttached(Element child)
     in {
@@ -1692,6 +1766,7 @@ protected:
     }
     do {
         child.inheritanceParentChanged(null);
+        child.enabledMayHaveChanged();
 
         // A handler of one of those changes may have taken it out again, and
         // then it has been told that it is gone.
@@ -1706,10 +1781,63 @@ protected:
     }
     do {
         child.inheritanceParentChanged(this);
+        child.enabledMayHaveChanged();
         child.onDetached(this);
     }
 
 private:
+    static void enabledChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
+    {
+        if (auto element = cast(Element) cast() obj)
+            element.enabledMayHaveChanged();
+    }
+
+   /*
+    * To be called when `enabled` has changed or the element has got another
+    * place in the tree.
+    *
+    * The input is settled once and at the end, when the whole subtree already
+    * knows: whoever is told that it lost the keyboard finds everything around
+    * it in its final state.
+    */
+    void enabledMayHaveChanged()
+    {
+        if (settleEnabled())
+            root.settleInputAsRoot();
+    }
+
+   /*
+    * Works out isEnabled for this element and, if that changed it, for
+    * everything below.  Returns whether it did.
+    *
+    * It goes by what is there now and not by what has just changed, so calling
+    * it once too often does nothing, and a handler that switches something back
+    * on the way leaves no stale answer behind.
+    *
+    * The element above is the inheritanceParent: being disabled comes down the
+    * way an inherited value does.  It is not one, because a value of its own
+    * would shield an element from it, and `enabled: true` inside a disabled
+    * panel must not.
+    */
+    bool settleEnabled()
+    {
+        auto above = cast(const(Element)) inheritanceParent;
+        immutable now = enabled && (above is null || above.isEnabled);
+
+        if (now == _isEnabled)
+            return false;
+
+        _isEnabled = now;
+        setValue(isEnabledKey, Value(now));
+
+        eachInheritanceChild((CherryObject child) {
+            if (auto element = cast(Element) child)
+                element.settleEnabled();
+        });
+
+        return true;
+    }
+
     /// The half of verifyAdoptable that holds whoever the parent is now.
     void verifyAcyclic(const(Element) child) const
     {
@@ -1859,6 +1987,7 @@ private:
     static immutable(ReadOnlyPropertyKey) actualHeightKey;
     static immutable(ReadOnlyPropertyKey) isMouseOverKey;
     static immutable(ReadOnlyPropertyKey) isFocusedKey;
+    static immutable(ReadOnlyPropertyKey) isEnabledKey;
 
     Element              _parent;
     HandlerEntry[][uint] _handlers;
@@ -1890,6 +2019,10 @@ private:
     bool                 _measureDirty = true;
     bool                 _arrangeDirty = true;
     bool                 _mouseCaptured;
+    // What the property says, kept beside it: this is asked about every element
+    // that joins a tree and by every walk that looks for one to take the input.
+    // Written by settleEnabled only, together with the property.
+    bool                 _isEnabled = true;
 }
 
 /*
@@ -4436,4 +4569,106 @@ unittest
     loud.children.add(shy);
     assert(shy.parent is null && loud.children.length == 0);
     assert(shy.came == 0 && shy.went == 1);
+}
+
+unittest
+{
+    // Switching a panel off switches off everything in it, and each of them
+    // hears it once.  What they were told themselves is not touched, so a
+    // button switched off on its own stays off when the panel comes back.
+    auto panel = new TestContainer;
+    auto inner = new TestContainer;
+    auto plain = new Element;
+    auto off = new Element;
+
+    panel.children.add(inner);
+    inner.children.add(plain);
+    inner.children.add(off);
+
+    assert(plain.enabled && plain.isEnabled, "nobody has said otherwise");
+
+    off.enabled = false;
+    assert(!off.isEnabled && inner.isEnabled && plain.isEnabled, "itself and nobody else");
+
+    Element[] heard;
+    foreach (element; [cast(Element) panel, inner, plain, off])
+        element.onPropertyChanged ~= (Element sender) {
+            return (CherryObject obj, immutable(Property) property, const(Value) was, const(Value) now) {
+                if (property is Element.isEnabledProperty)
+                    heard ~= sender;
+            };
+        }(element);
+
+    panel.enabled = false;
+
+    assert(!inner.isEnabled && !plain.isEnabled);
+    assert(inner.enabled && plain.enabled, "told nothing themselves");
+    assert(heard == [cast(Element) panel, inner, plain], "from the top down, and only on a change");
+
+    plain.enabled = true;
+    assert(!plain.isEnabled, "saying so inside a disabled panel does not get it out");
+
+    heard = null;
+    panel.clearValue(Element.enabledProperty);
+
+    assert(inner.isEnabled && plain.isEnabled && !off.isEnabled);
+    assert(heard == [cast(Element) panel, inner, plain]);
+
+    assert(Element.isEnabledProperty.isReadOnly, "an answer, not a switch");
+}
+
+unittest
+{
+    // It goes with the place.  Put into a disabled panel, a whole subtree is
+    // disabled before it hears that it has been attached; taken out, it is
+    // itself again.
+    static class Witness : Element
+    {
+        bool attachedEnabled = true;
+        bool detachedEnabled;
+
+    protected:
+        override void onAttached(Element parent) { attachedEnabled = isEnabled; }
+        override void onDetached(Element parent) { detachedEnabled = isEnabled; }
+    }
+
+    auto off = new TestContainer;
+    off.enabled = false;
+
+    auto group = new TestContainer;
+    auto leaf = new Element;
+    group.children.add(leaf);
+
+    off.children.add(group);
+    assert(!group.isEnabled && !leaf.isEnabled);
+
+    off.children.remove(group);
+    assert(group.isEnabled && leaf.isEnabled);
+
+    auto witness = new Witness;
+    off.children.add(witness);
+    assert(!witness.attachedEnabled);
+    off.children.remove(witness);
+    assert(witness.detachedEnabled);
+}
+
+unittest
+{
+    // A handler that switches the panel on again while the news of its being
+    // off is still on the way down: everybody ends up with the truth.
+    auto panel = new TestContainer;
+    auto first = new Element;
+    auto second = new Element;
+    panel.children.add(first);
+    panel.children.add(second);
+
+    first.onPropertyChanged ~= (CherryObject obj, immutable(Property) property, const(Value) was, const(Value) now) {
+        if (property is Element.isEnabledProperty && !first.isEnabled)
+            panel.enabled = true;
+    };
+
+    panel.enabled = false;
+
+    assert(panel.enabled);
+    assert(panel.isEnabled && first.isEnabled && second.isEnabled);
 }

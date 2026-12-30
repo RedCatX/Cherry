@@ -216,6 +216,11 @@ protected:
         if (mouse is null || mouse.button != MouseButton.left)
             return;
 
+        // The press has just taken the keyboard from somebody, and a field that
+        // checks itself as it is left may have disabled this button.
+        if (!isEnabled)
+            return;
+
         // The capture is what makes the rest of this work: without it a release
         // anywhere else goes to whatever is under the pointer and this button
         // stays pressed for good.
@@ -910,4 +915,92 @@ unittest
     assert(button.padding == Thickness(12, 5));
 
     assert((new ContentControl).padding == Thickness.init, "a button's, not every control's");
+}
+
+unittest
+{
+    // A disabled button is not pressed by anything, and one that is disabled
+    // while it is held is let go of without a click.
+    auto b = bench();
+    b.button.isDefault = true;
+
+    int clicks;
+    b.button.onClick ~= (Element sender, RoutedEventArgs args) { ++clicks; };
+
+    auto input = b.window.platform.host;
+
+    b.button.enabled = false;
+    input.onMouseMove(50, 20);
+    input.onMouseDown(MouseButton.left, 50, 20);
+    input.onMouseUp(MouseButton.left, 50, 20);
+    input.onKeyDown(Key.enter, ModifierKeys.none, false);
+    assert(clicks == 0 && !b.button.isPressed);
+
+    b.button.enabled = true;
+    input.onMouseDown(MouseButton.left, 50, 20);
+    assert(b.button.isPressed);
+
+    b.button.enabled = false;
+    assert(!b.button.isPressed);
+    input.onMouseUp(MouseButton.left, 50, 20);
+    assert(clicks == 0);
+
+    // The same for one held by the keyboard.
+    b.button.enabled = true;
+    b.button.focus();
+    input.onKeyDown(Key.space, ModifierKeys.none, false);
+    assert(b.button.isPressed);
+
+    b.button.enabled = false;
+    assert(!b.button.isPressed);
+    input.onKeyUp(Key.space, ModifierKeys.none);
+    assert(clicks == 0);
+}
+
+unittest
+{
+    // A button that disables itself when it is clicked, which is what one that
+    // starts something long does.
+    auto b = bench();
+
+    int clicks;
+    b.button.onClick ~= (Element sender, RoutedEventArgs args) {
+        ++clicks;
+        b.button.enabled = false;
+    };
+
+    auto input = b.window.platform.host;
+
+    foreach (press; 0 .. 2)
+    {
+        input.onMouseMove(50, 20);
+        input.onMouseDown(MouseButton.left, 50, 20);
+        input.onMouseUp(MouseButton.left, 50, 20);
+    }
+
+    assert(clicks == 1);
+    assert(!b.button.isPressed && !b.button.isFocused && !b.button.isMouseOver);
+}
+
+unittest
+{
+    // The field that had the keyboard checks itself as it is left, and disables
+    // the button that is being pressed.
+    auto b = bench();
+
+    auto field = new Button;
+    b.host.children.add(field);
+    b.window.window.updateLayout();
+    field.focus();
+    field.onLostFocus ~= (Element sender, RoutedEventArgs args) { b.button.enabled = false; };
+
+    int clicks;
+    b.button.onClick ~= (Element sender, RoutedEventArgs args) { ++clicks; };
+
+    b.window.platform.host.onMouseMove(50, 20);
+    b.window.platform.host.onMouseDown(MouseButton.left, 50, 20);
+    assert(!b.button.isPressed && !b.button.isMouseCaptured && !b.button.isFocused);
+
+    b.window.platform.host.onMouseUp(MouseButton.left, 50, 20);
+    assert(clicks == 0);
 }

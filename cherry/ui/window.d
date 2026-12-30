@@ -369,13 +369,13 @@ private:
     * new one second, so a handler on either finds the state already settled --
     * the same ordering the hover chains use.
     *
-    * Refused for an element that is not focusable, and for one that is not in
-    * this window: focus is a window's to give, and an element that has left the
-    * tree has left the window that would have given it.
+    * Refused for an element that is not focusable or not enabled, and for one
+    * that is not in this window: focus is a window's to give, and an element
+    * that has left the tree has left the window that would have given it.
     */
     public override bool focusAsRoot(Element target)
     {
-        if (_destroyed || target is null || !target.focusable || target.root !is this)
+        if (!mayFocus(target))
             return false;
 
         if (currentFocus is target)
@@ -383,8 +383,10 @@ private:
 
         dropFocus();
 
-        // Whoever lost it may have used the moment to ask for it back.
-        if (_focused !is null)
+        // Whoever lost it may have used the moment.  A field that checks itself
+        // on the way out can have disabled the very button that was clicked, or
+        // asked for the keyboard back.
+        if (_focused !is null || !mayFocus(target))
             return currentFocus is target;
 
         _focused = target;
@@ -407,6 +409,29 @@ private:
             return;
 
         dropFocus();
+    }
+
+   /**
+    * Something in this window has been enabled or disabled, and the whole tree
+    * already knows.  Whoever is no longer enabled gives up the pointer and then
+    * the keyboard, and hovering moves to where it belongs now -- without waiting
+    * for the mouse, which may not move again for a while.
+    *
+    * The keyboard is left nowhere rather than passed on, as it is by unfocus.
+    */
+    public override void settleInputAsRoot()
+    {
+        if (_destroyed)
+            return;
+
+        if (_mouseCaptor !is null && !_mouseCaptor.isEnabled)
+            releaseCaptureAsRoot(_mouseCaptor);
+
+        auto focus = currentFocus;
+        if (focus !is null && !focus.isEnabled)
+            dropFocus();
+
+        settleMouseOver();
     }
 
    /**
@@ -492,23 +517,30 @@ private:
     */
     bool platformKeyDown(Key key, ModifierKeys modifiers, bool isRepeat)
     {
-        auto args = new KeyEventArgs(keyDownEvent, key, modifiers, isRepeat);
-        keyTarget.raiseEvent(args);
-        return args.handled;
+        return raiseKeyEvent(new KeyEventArgs(keyDownEvent, key, modifiers, isRepeat));
     }
 
     /// ditto
     bool platformKeyUp(Key key, ModifierKeys modifiers)
     {
-        auto args = new KeyEventArgs(keyUpEvent, key, modifiers);
-        keyTarget.raiseEvent(args);
-        return args.handled;
+        return raiseKeyEvent(new KeyEventArgs(keyUpEvent, key, modifiers));
     }
 
     /// ditto
     void platformTextInput(string text)
     {
-        keyTarget.raiseEvent(new TextInputEventArgs(textInputEvent, text));
+        raiseKeyEvent(new TextInputEventArgs(textInputEvent, text));
+    }
+
+    /// ditto
+    bool raiseKeyEvent(RoutedEventArgs args)
+    {
+        auto target = keyTarget;
+        if (target is null)
+            return false;
+
+        target.raiseEvent(args);
+        return args.handled;
     }
 
    /*
@@ -541,14 +573,25 @@ private:
    /*
     * Who a key event is for: whoever has the keyboard, or this window.
     *
-    * The window rather than nothing, so that a route always exists -- an
-    * application with no focusable element at all still gets its keys, at the
-    * one place that is certain to be there.
+    * The window rather than nothing, so that an application with no focusable
+    * element at all still gets its keys, at the one place that is certain to be
+    * there.  Null only when the window itself is disabled: then nobody in it
+    * hears the keys, and Windows still does what it does with Alt+F4.
     */
     Element keyTarget()
     {
         auto focus = currentFocus;
-        return focus !is null ? focus : this;
+        if (focus !is null)
+            return focus;
+
+        return isEnabled ? this : null;
+    }
+
+    /// Whether the element could be given the keyboard at this moment.
+    bool mayFocus(Element target)
+    {
+        return !_destroyed && target !is null && target.focusable
+            && target.isEnabled && target.root is this;
     }
 
 protected:
@@ -672,7 +715,8 @@ private:
     * One per window: there are no focus scopes, so a dialog with two panels
     * each holding their own default button is not something this can express.
     * The walk prunes the same way the tab walk does -- a layer the keyboard
-    * passes by does not have a default button in it.
+    * passes by does not have a default button in it, and a default button that
+    * is disabled leaves the key to the next one.
     */
     static Element findAction(Element parent, bool wantsDefault)
     {
@@ -723,14 +767,15 @@ private:
    /*
     * Whether the walks above go into an element at all.
     *
-    * Not into one that is not on the screen: the keyboard would land where
-    * nobody can see it, and Enter would press a button that is not there.  The
-    * last of the three is a stretch, being named for the mouse, but what it
-    * means is "this layer is not there for input".
+    * Not into one that is disabled, and not into one that is not on the screen:
+    * the keyboard would land where nobody can see it, and Enter would press a
+    * button that is not there.  The last of the four is a stretch, being named
+    * for the mouse, but what it means is "this layer is not there for input".
     */
     static bool takesKeys(const(Element) element)
     {
-        return element.visible && element.opacity > 0 && element.isHitTestVisible;
+        return element.isEnabled && element.visible && element.opacity > 0
+            && element.isHitTestVisible;
     }
 
 private:
@@ -745,7 +790,7 @@ private:
     */
     public override void captureAsRoot(Element target)
     {
-        if (_destroyed || target is null || _mouseCaptor is target)
+        if (_destroyed || target is null || !target.isEnabled || _mouseCaptor is target)
             return;
 
         endCapture();
@@ -798,8 +843,8 @@ private:
     */
     void platformMouseLeave()
     {
-        updateMouseOver(_mouseOver, null, _lastMouseX, _lastMouseY);
-        _mouseOver = null;
+        _pointed = null;
+        settleMouseOver();
     }
 
    /*
@@ -811,8 +856,7 @@ private:
     */
     void platformMouseMove(int x, int y)
     {
-        auto under = hitElement(x, y);
-
+        _pointed = hitElement(x, y);
         _lastMouseX = x;
         _lastMouseY = y;
 
@@ -820,10 +864,45 @@ private:
         // what lets a pressed button go dim when the pointer slides off it and
         // light up again when it comes back.  Only the move event itself goes
         // to the captor.
-        updateMouseOver(_mouseOver, under, x, y);
-        _mouseOver = under;
+        settleMouseOver();
 
-        mouseTarget(x, y).raiseEvent(new MouseEventArgs(mouseMoveEvent, MouseButton.none, x, y));
+        raiseMouseEvent(mouseMoveEvent, MouseButton.none, x, y);
+    }
+
+   /*
+    * Brings isMouseOver in line with where the pointer is and with who is
+    * enabled there.
+    *
+    * A handler of an enter or a leave may enable or disable something and end
+    * up here again.  It is not answered from inside, where half the elements
+    * have been told and half have not; the loop comes round once more instead.
+    * It is bounded because two handlers can undo each other for ever, and then
+    * the next move of the mouse has the last word.
+    */
+    void settleMouseOver()
+    {
+        if (_settlingMouseOver)
+            return;
+
+        _settlingMouseOver = true;
+        scope (exit) _settlingMouseOver = false;
+
+        foreach (round; 0 .. 4)
+        {
+            Element under;
+
+            // Something that has left the tree since the pointer was last seen
+            // says nothing about what is there now.
+            if (_pointed !is null)
+                under = nearestEnabled(_pointed.root is this ? _pointed : _mouseOver);
+
+            if (under is _mouseOver)
+                return;
+
+            auto was = _mouseOver;
+            _mouseOver = under;
+            updateMouseOver(was, under, _lastMouseX, _lastMouseY);
+        }
     }
 
    /*
@@ -837,7 +916,8 @@ private:
     */
     void raiseMouseEvent(immutable(RoutedEvent) event, MouseButton button, int x, int y)
     {
-        mouseTarget(x, y).raiseEvent(new MouseEventArgs(event, button, x, y));
+        if (auto target = mouseTarget(x, y))
+            target.raiseEvent(new MouseEventArgs(event, button, x, y));
     }
 
    /*
@@ -850,7 +930,22 @@ private:
     */
     Element mouseTarget(float x, float y)
     {
-        return _mouseCaptor !is null ? _mouseCaptor : hitElement(x, y);
+        return _mouseCaptor !is null ? _mouseCaptor : nearestEnabled(hitElement(x, y));
+    }
+
+   /*
+    * The element itself, or the first one above it that is enabled.  Null when
+    * the window is not.
+    *
+    * Up and not through: a disabled button still covers what lies behind it, so
+    * a click on it goes to the panel it sits in, as it does in WPF.
+    */
+    static Element nearestEnabled(Element element)
+    {
+        while (element !is null && !element.isEnabled)
+            element = element.parent;
+
+        return element;
     }
 
    /*
@@ -1045,10 +1140,15 @@ private:
 
     PlatformWindow _platform;
     WindowRenderer _renderer;
-    // The element the pointer was over when it was last heard from, so the
-    // next notification can work out what changed.  Null before the pointer
-    // has ever been in the window, and again once it has left.
+    // What the pointer was on when it was last heard from, enabled or not.
+    // Null before the pointer has ever been in the window, and again once it
+    // has left.
+    Element        _pointed;
+    // The element that was told so, the nearest one that is enabled, so that
+    // the next notification can work out what changed.
     Element        _mouseOver;
+    // Whether the elements are being told right now.
+    bool           _settlingMouseOver;
     // Whoever asked for every mouse event to come to it.  One at a time: the
     // pointer is one thing.
     Element        _mouseCaptor;
@@ -1659,7 +1759,7 @@ version (unittest)
 {
     import cherry.core.threading.testing : pumpUntilIdle;
     import cherry.ui.layout : LayoutManager;
-    import cherry.ui.testing : makeWindow, withApplication;
+    import cherry.ui.testing : makeWindow, TestWindow, withApplication;
 }
 
 unittest
@@ -2208,9 +2308,131 @@ unittest
     assert(w.window.childCount == 1 && other.root is w.window);
 }
 
+version (unittest)
+{
+   /*
+    * Two zones side by side in a third, each able to take the keyboard, with
+    * the pointer nowhere yet.
+    */
+    private struct Pair
+    {
+        TestWindow w;
+        Zone host;
+        Zone left;
+        Zone right;
+
+        @property PlatformWindowHost input() { return w.platform.host; }
+    }
+
+    private Pair makePair(string[]* log)
+    {
+        auto pair = Pair(makeWindow(),
+                         new Zone("host", log, Rect(0, 0, 200, 100)),
+                         new Zone("left", log, Rect(0, 0, 100, 100)),
+                         new Zone("right", log, Rect(100, 0, 100, 100)));
+
+        pair.host.children.add(pair.left);
+        pair.host.children.add(pair.right);
+        pair.left.focusable = true;
+        pair.right.focusable = true;
+        pair.w.window.content = pair.host;
+        pair.w.window.updateLayout();
+        return pair;
+    }
+}
+
 unittest
 {
-    // Tab and Enter look past what is not on the screen.
+    // A disabled element is passed by and not looked through: the panel it sits
+    // in gets the click and the hover, and what lies behind it gets neither.
+    string[] log;
+    auto p = makePair(&log);
+
+    auto behind = new Zone("behind", &log, Rect(0, 0, 100, 100));
+    p.host.children.insert(behind, 0);
+    p.w.window.updateLayout();
+
+    p.left.enabled = false;
+
+    Element[] pressed;
+    foreach (zone; [p.host, p.left, behind])
+        zone.onMouseDown ~= (Element sender, RoutedEventArgs args) { pressed ~= sender; };
+
+    p.input.onMouseMove(50, 50);
+    p.input.onMouseDown(MouseButton.left, 50, 50);
+
+    assert(log == ["enter:host"]);
+    assert(pressed == [cast(Element) p.host]);
+}
+
+unittest
+{
+    // Disabled in the middle of everything: the pointer was held, the keyboard
+    // was there and the mouse was over it.  All three go, with the usual news,
+    // and the mouse does not have to move for it.
+    string[] log;
+    auto p = makePair(&log);
+
+    p.input.onMouseMove(50, 50);
+    p.left.focus();
+    p.left.captureMouse();
+    assert(p.w.platform.mouseCaptured);
+
+    p.left.onMouseCaptureLost ~= (Element sender, RoutedEventArgs args) { log ~= "capture lost"; };
+    p.left.onLostFocus ~= (Element sender, RoutedEventArgs args) { log ~= "focus lost"; };
+
+    log = null;
+    p.left.enabled = false;
+
+    assert(log == ["capture lost", "focus lost", "leave:left"]);
+    assert(!p.left.isMouseCaptured && !p.w.platform.mouseCaptured);
+    assert(!p.left.isFocused && p.w.window.focusedElement is null);
+    assert(!p.left.isMouseOver && p.host.isMouseOver);
+
+    // And none of them can be had by asking.
+    p.left.captureMouse();
+    assert(!p.left.isMouseCaptured && !p.w.platform.mouseCaptured);
+    assert(!p.left.focus());
+
+    // Enabled again under a mouse that has not moved.
+    log = null;
+    p.left.enabled = true;
+    assert(log == ["enter:left"]);
+    assert(p.left.isMouseOver);
+
+    // With the pointer out of the window there is nothing to come back to.
+    p.input.onMouseLeave();
+    log = null;
+    p.left.enabled = false;
+    p.left.enabled = true;
+    assert(log == [] && !p.left.isMouseOver);
+}
+
+unittest
+{
+    // The same when it is a panel further up, and when the element is moved
+    // into one that is already off.
+    string[] log;
+    auto p = makePair(&log);
+
+    p.left.focus();
+    p.host.enabled = false;
+    assert(!p.left.isFocused);
+
+    p.host.enabled = true;
+    p.right.enabled = false;
+    p.left.focus();
+    assert(p.left.isFocused);
+
+    p.host.children.remove(p.left);
+    p.right.children.add(p.left);
+    assert(!p.left.isFocused && p.w.window.focusedElement is null);
+}
+
+unittest
+{
+    // Tab and Enter look past what is disabled, and past what is not on the
+    // screen.
     static class Action : Element
     {
         int entered;
@@ -2253,6 +2475,10 @@ unittest
         }
     }
 
+    first.enabled = false;
+    onlySecond("disabled");
+    first.enabled = true;
+
     first.visible = false;
     onlySecond("collapsed");
     first.visible = true;
@@ -2286,4 +2512,86 @@ unittest
     assert(!second.focus());
     assert(first.isFocused && !second.isFocused, "one element at a time");
     assert(w.window.focusedElement is first);
+}
+
+unittest
+{
+    // A window that is disabled as a whole hears nothing, and leaves the keys
+    // to the platform.
+    string[] log;
+    auto p = makePair(&log);
+
+    int heard;
+    p.w.window.onKeyDown ~= (Element sender, RoutedEventArgs args) { ++heard; args.handled = true; };
+    p.w.window.onMouseDown ~= (Element sender, RoutedEventArgs args) { ++heard; };
+
+    p.input.onMouseMove(50, 50);
+    p.w.window.enabled = false;
+    assert(!p.left.isMouseOver && !p.w.window.isMouseOver);
+
+    p.input.onMouseMove(60, 60);
+    p.input.onMouseDown(MouseButton.left, 60, 60);
+    p.input.onMouseUp(MouseButton.left, 60, 60);
+    p.input.onTextInput("a");
+    assert(!p.input.onKeyDown(Key.f4, ModifierKeys.alt, false));
+    assert(!p.input.onKeyUp(Key.f4, ModifierKeys.alt));
+    assert(heard == 0);
+
+    p.w.window.enabled = true;
+    assert(p.left.isMouseOver, "the pointer has been there all along");
+    assert(p.input.onKeyDown(Key.f4, ModifierKeys.alt, false) && heard == 1);
+}
+
+unittest
+{
+    // Disabled by a handler of the very enter that is being told.  The rest of
+    // the chain still hears a leave for every enter, and nobody is left lit.
+    string[] log;
+    auto p = makePair(&log);
+
+    p.host.onMouseEnter ~= (Element sender, RoutedEventArgs args) { p.host.enabled = false; };
+
+    p.input.onMouseMove(50, 50);
+
+    assert(log == ["enter:host", "enter:left", "leave:left", "leave:host"]);
+    assert(!p.host.isMouseOver && !p.left.isMouseOver && p.w.window.isMouseOver);
+}
+
+unittest
+{
+    // Two handlers that undo each other do not hang the program.
+    string[] log;
+    auto p = makePair(&log);
+
+    p.left.onMouseEnter ~= (Element sender, RoutedEventArgs args) { p.left.enabled = false; };
+    p.left.onMouseLeave ~= (Element sender, RoutedEventArgs args) { p.left.enabled = true; };
+
+    p.input.onMouseMove(50, 50);
+    assert(log.length < 10);
+}
+
+unittest
+{
+    // The element losing the keyboard may disable the one about to get it.
+    string[] log;
+    auto p = makePair(&log);
+
+    p.left.onLostFocus ~= (Element sender, RoutedEventArgs args) { p.right.enabled = false; };
+
+    p.left.focus();
+    assert(!p.right.focus());
+    assert(!p.right.isFocused && p.w.window.focusedElement is null);
+}
+
+unittest
+{
+    // The keyboard comes back with the window only to somebody who may have it.
+    string[] log;
+    auto p = makePair(&log);
+
+    p.left.focus();
+    p.input.onFocusChanged(false);
+    p.left.enabled = false;
+    p.input.onFocusChanged(true);
+    assert(p.w.window.focusedElement is null && !p.left.isFocused);
 }

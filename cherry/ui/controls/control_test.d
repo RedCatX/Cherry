@@ -12,6 +12,7 @@ module cherry.ui.controls.control_test;
 version (unittest):
 
 import cherry.core.juice.compiler : JuiceCompiler;
+import cherry.core.value : Value;
 import cherry.platform.render : Color, DashStyle, FontWeight, LineCap, RecordingContext, Rect,
                                 Thickness;
 import cherry.ui.controls.button;
@@ -271,4 +272,43 @@ unittest
 
     page.panel.clearValue(TextBlock.fontSizeProperty);
     assert(page.near.fontSize == 14);
+}
+
+version (unittest)
+{
+    /// Switching off in markup: a panel by hand, a button after another one.
+    private static class Form : ContentControl
+    {
+        StackPanel group;
+        Button first;
+        Button second;
+
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Form {
+                     StackPanel => group {
+                         enabled: false,
+                         Button => first { text: "One" }
+                         Button => second { text: "Two", enabled: @first.enabled }
+                     }
+                 }`,
+                "t.juice", __LINE__));
+        }
+    }
+}
+
+unittest
+{
+    auto form = new Form;
+
+    assert(!form.group.enabled);
+    assert(form.first.enabled && !form.first.isEnabled);
+    assert(form.second.enabled && !form.second.isEnabled);
+
+    form.group.enabled = true;
+    assert(form.first.isEnabled && form.second.isEnabled);
+
+    form.first.enabled = false;
+    assert(!form.second.enabled && !form.second.isEnabled);
 }
