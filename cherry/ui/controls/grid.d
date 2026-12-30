@@ -5,6 +5,7 @@ module cherry.ui.controls.grid;
  * out: the imports of this package run one way.
  */
 
+import cherry.core.obj : CherryObject;
 import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
@@ -295,7 +296,10 @@ private:
     /// ditto
     void setOwner(StyledElement value)
     {
+        auto former = _owner;
+
         _owner = value;
+        inheritanceParentChanged(former);
     }
 
     static immutable(ReadOnlyPropertyKey) actualLengthKey;
@@ -634,6 +638,20 @@ class Grid : Panel
     }
 
 protected:
+   /**
+    * The tracks inherit from the grid as its children do, although they are no
+    * elements and no part of the tree.
+    */
+    override void eachInheritanceChild(scope void delegate(CherryObject child) visit)
+    {
+        super.eachInheritanceChild(visit);
+
+        foreach (definition; _rows)
+            visit(definition);
+        foreach (definition; _columns)
+            visit(definition);
+    }
+
    /**
     * Works out how long every track is, then asks for the sum of them.
     *
@@ -2200,4 +2218,45 @@ unittest
     auto wrong = new Wrong;
     static assert(!__traits(compiles, wrong.build()));
     static assert(__traits(compiles, wrong.good()));
+}
+
+unittest
+{
+    // A track hears of an inherited value as the children of the grid do: when
+    // it changes above, and when the track comes and goes.
+    static class Track : ColumnDefinition
+    {
+        shared static this()
+        {
+            PropertyMetadata meta;
+            meta.defaultValue = Value(0);
+            meta.inherits = true;
+            shadeProperty = Property.registerAttached("shade", getRtti!int(), getRtti!Track(), meta);
+        }
+
+        static immutable(Property) shadeProperty;
+
+        int[] heard;
+
+        this()
+        {
+            onPropertyChanged ~= (CherryObject sender, immutable(Property) property,
+                                  const(Value) oldValue, const(Value) newValue) {
+                if (property is shadeProperty)
+                    heard ~= newValue.get!int;
+            };
+        }
+    }
+
+    auto host = new TestContainer;
+    auto grid = new Grid;
+    auto track = new Track;
+    host.children.add(grid);
+
+    host.setValue(Track.shadeProperty, Value(1));
+    grid.addColumn(track);
+    host.setValue(Track.shadeProperty, Value(2));
+    grid.clearColumns();
+
+    assert(track.heard == [1, 2, 0]);
 }

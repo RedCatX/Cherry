@@ -57,9 +57,11 @@ enum VerticalAlignment
  * **It keeps no children itself.** Where they are is the business of the
  * containers: a Panel has a collection of them, a ContentControl has one.  What
  * is here is the three members a container answers with -- childCount,
- * logicalChildren and detachChild -- and the two it calls when a child comes and
- * goes, adoptChild and releaseChild.  Everything that walks the tree goes
- * through the first three and never has to know which container it is in.
+ * logicalChildren and detachChild -- and the four it calls: adoptChild and
+ * releaseChild when a child comes and goes, and announceAttached and
+ * announceDetached to tell the child, once the container is done.  Everything
+ * that walks the tree goes through the first three and never has to know which
+ * container it is in.
  *
  * Invariants, kept by adoptChild and releaseChild:
  *   - a child's parent is always the element that keeps it;
@@ -1562,8 +1564,21 @@ protected:
     }
 
    /**
-    * Called on the element right after it has been added to a parent.
-    * Inherited-property and style invalidation will hook in here later.
+    * Inherited values come down the same tree everything else here walks, so a
+    * change to one goes down through the children.
+    */
+    override void eachInheritanceChild(scope void delegate(CherryObject child) visit)
+    {
+        if (childCount == 0)
+            return;
+
+        foreach (child; logicalChildren)
+            visit(child);
+    }
+
+   /**
+    * Called on the element right after it has been added to a parent.  By then
+    * it has heard of every inherited value that came with the new place.
     */
     void onAttached(Element parent)
     {
@@ -1581,7 +1596,7 @@ protected:
     * child asked to leave: this is what detach() calls.
     *
     * A container overrides it with its own way of removing one, and that way is
-    * expected to end in releaseChild and onDetached like any other.
+    * expected to end in releaseChild and announceDetached like any other.
     */
     void detachChild(Element child)
     {
@@ -1617,8 +1632,9 @@ protected:
     * its whole subtree with nothing at the call site to show for it.  What a
     * tree does when it changes shape belongs to the tree.
     *
-    * The hook itself is left to the caller, to be called last: it is somebody
-    * else's code, and it may change the tree again.
+    * Telling the child is left to the caller, to be done last with
+    * announceAttached: that runs somebody else's code, which may change the
+    * tree again.
     *
     * Throws: what verifyAdoptable does, before anything has changed.
     */
@@ -1642,8 +1658,9 @@ protected:
     * What losing a child does to the tree.  A container calls it when a child
     * goes.
     *
-    * This element's own measure is left to the caller along with the hook:
-    * several children can go at once, and one invalidation covers them all.
+    * This element's own measure is left to the caller, along with
+    * announceDetached: several children can go at once, and one invalidation
+    * covers them all.
     */
     final void releaseChild(Element child)
     in {
@@ -1660,6 +1677,36 @@ protected:
         // expressed in.  arrangedRect is already in this element's space,
         // which is exactly what the region form wants.
         invalidateVisual(vacated);
+    }
+
+   /**
+    * Tells a child that it has come, once the container has it in place.  The
+    * last thing a container does about a new child.
+    *
+    * The child and everything in it hear which inherited values have changed
+    * with the new place, and then the child's onAttached is called.
+    */
+    final void announceAttached(Element child)
+    in {
+        assert(child !is null);
+    }
+    do {
+        child.inheritanceParentChanged(null);
+
+        // A handler of one of those changes may have taken it out again, and
+        // then it has been told that it is gone.
+        if (child._parent is this)
+            child.onAttached(this);
+    }
+
+    /// The same for a child that has gone, and the last thing done about it.
+    final void announceDetached(Element child)
+    in {
+        assert(child !is null);
+    }
+    do {
+        child.inheritanceParentChanged(this);
+        child.onDetached(this);
     }
 
 private:
@@ -2294,7 +2341,7 @@ protected:
 
                 _owner.adoptChild(added);
 
-                scope (exit) added.onAttached(_owner);
+                scope (exit) _owner.announceAttached(added);
 
                 super.notify(kind, index, newIndex, count, oldValue);
                 break;
@@ -2311,8 +2358,8 @@ protected:
 
                 scope (exit)
                 {
-                    replaced.onDetached(_owner);
-                    added.onAttached(_owner);
+                    _owner.announceDetached(replaced);
+                    _owner.announceAttached(added);
                 }
 
                 super.notify(kind, index, newIndex, count, oldValue);
@@ -2346,7 +2393,7 @@ protected:
                 scope (exit)
                 {
                     foreach (item; removedItems)
-                        item.get!Element.onDetached(_owner);
+                        _owner.announceDetached(item.get!Element);
                 }
 
                 super.notify(kind, index, newIndex, count, oldValue, removedItems);
@@ -4273,4 +4320,120 @@ unittest
     // Giving up something already given up is not an error.
     second.unfocus();
     assert(surface.focused is null);
+}
+
+unittest
+{
+    // A change to an inherited value is heard all the way down the tree, and
+    // acted on: an element whose value it is has its layout marked, and one
+    // that has a value of its own is left alone.
+    static class Words : Element
+    {
+        shared static this()
+        {
+            PropertyMetadata meta;
+            meta.defaultValue = Value(10);
+            meta.inherits = true;
+            meta.affectsMeasure = true;
+            sizeProperty = Property.registerAttached("size", getRtti!int(), getRtti!Words(), meta);
+        }
+
+        static immutable(Property) sizeProperty;
+
+        string[] log;
+
+        this()
+        {
+            onPropertyChanged ~= (CherryObject sender, immutable(Property) property,
+                                  const(Value) oldValue, const(Value) newValue) {
+                import std.conv : text;
+
+                if (property is sizeProperty)
+                    log ~= text(oldValue.get!int, " to ", newValue.get!int);
+            };
+        }
+
+        protected override void onAttached(Element parent) { log ~= "in"; }
+        protected override void onDetached(Element oldParent) { log ~= "out"; }
+    }
+
+    auto root = new TestContainer;
+    auto panel = new TestContainer;
+    auto near = new Words;
+    auto own = new Words;
+    own.setValue(Words.sizeProperty, Value(50));
+    own.log = null;
+
+    root.children.add(panel);
+    panel.children.add(near);
+    panel.children.add(own);
+    assert(near.log == ["in"], "nothing came with the place");
+
+    root.measure(Size(100, 100));
+    root.arrange(Rect(0, 0, 100, 100));
+
+    root.setValue(Words.sizeProperty, Value(20));
+    assert(near.log == ["in", "10 to 20"]);
+    assert(!near.isMeasureValid);
+    assert(own.isMeasureValid && own.log == ["in"]);
+
+    // Leaving takes the value away and coming brings it, before the hook that
+    // says so.
+    panel.detach();
+    assert(near.log[2 .. $] == ["20 to 10"], "it went with the panel, which is what left");
+
+    near.detach();
+    assert(near.log[3 .. $] == ["out"]);
+
+    root.children.add(near);
+    assert(near.log[4 .. $] == ["10 to 20", "in"]);
+
+    auto other = new TestContainer;
+    other.setValue(Words.sizeProperty, Value(30));
+    root.children.clear();
+    other.children.add(near);
+    assert(near.log[6 .. $] == ["20 to 10", "out", "10 to 30", "in"]);
+
+    // Replacing one child with another is both at once.
+    auto next = new Words;
+    other.children[0] = next;
+    assert(near.log[10 .. $] == ["30 to 10", "out"]);
+    assert(next.log == ["10 to 30", "in"]);
+}
+
+unittest
+{
+    // A child taken out by somebody who heard of the change is not told that it
+    // has come.
+    static class Shy : Element
+    {
+        shared static this()
+        {
+            PropertyMetadata meta;
+            meta.defaultValue = Value(0);
+            meta.inherits = true;
+            noiseProperty = Property.registerAttached("noise", getRtti!int(), getRtti!Shy(), meta);
+        }
+
+        static immutable(Property) noiseProperty;
+
+        int came, went;
+
+        protected override void onAttached(Element parent) { ++came; }
+        protected override void onDetached(Element oldParent) { ++went; }
+    }
+
+    auto loud = new TestContainer;
+    loud.setValue(Shy.noiseProperty, Value(11));
+
+    auto shy = new Shy;
+    shy.onPropertyChanged ~= (CherryObject sender, immutable(Property) property,
+                              const(Value) oldValue, const(Value) newValue) {
+        if (property is Shy.noiseProperty && newValue.get!int > 10)
+            shy.detach();
+    };
+
+    loud.children.add(shy);
+    assert(shy.parent is null && loud.children.length == 0);
+    assert(shy.came == 0 && shy.went == 1);
 }

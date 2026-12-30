@@ -84,13 +84,13 @@ class ContentControl : Control
             invalidateMeasure();
         }
 
-        // The hooks go last, because they are somebody else's code and may well
-        // change the content again -- in which case the element that was on its
-        // way in is already out, and has nothing to be told.
+        // Telling them goes last, because it runs somebody else's code, and that
+        // may well change the content again -- in which case the element that
+        // was on its way in is already out, and has nothing to be told.
         if (old !is null)
-            old.onDetached(this);
+            announceDetached(old);
         if (value !is null && value is _content)
-            value.onAttached(this);
+            announceAttached(value);
     }
 
     /// The content as the tree sees it; see Element.logicalChildren.

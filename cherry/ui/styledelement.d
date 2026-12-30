@@ -66,6 +66,10 @@ protected:
     * cast: the readers in CherryObject are const, and a walk that had to cast
     * its own constness away to take one step would be a walk nobody could
     * trust.
+    *
+    * The way down belongs to whoever keeps the children, because only it knows
+    * them: Element answers eachInheritanceChild with its own, and Grid adds the
+    * definitions of its rows and columns.
     */
     override @property const(CherryObject) inheritanceParent() const
     {
