@@ -11,9 +11,14 @@ module cherry.ui.controls.control_test;
 
 version (unittest):
 
-import cherry.platform.render : Color, DashStyle, LineCap, RecordingContext, Rect, Thickness;
+import cherry.core.juice.compiler : JuiceCompiler;
+import cherry.platform.render : Color, DashStyle, FontWeight, LineCap, RecordingContext, Rect,
+                                Thickness;
+import cherry.ui.controls.button;
 import cherry.ui.controls.content;
 import cherry.ui.controls.control;
+import cherry.ui.controls.stackpanel;
+import cherry.ui.controls.textblock;
 import cherry.ui.element;
 import cherry.ui.event : RoutedEventArgs;
 import cherry.ui.input : MouseButton, onMouseDown;
@@ -154,4 +159,116 @@ unittest
     outer.unfocus();
     w.platform.host.onMouseDown(MouseButton.left, 50, 20);
     assert(outer.isFocused);
+}
+
+unittest
+{
+    // The font and the colour set on a control are for the text in it, however
+    // deep, and there is only one set of them.
+    static assert(__traits(isSame, Control.fontSizeProperty, TextBlock.fontSizeProperty));
+    assert(Button.foregroundProperty is TextBlock.foregroundProperty);
+
+    auto w = makeWindow();
+    auto panel = new StackPanel;
+    auto button = new Button;
+    auto label = cast(TextBlock) button.content;
+    auto caption = new TextBlock;
+
+    panel.children.add(button);
+    panel.children.add(caption);
+    w.window.content = panel;
+
+    immutable usual = caption.fontSize;
+    assert(w.window.fontSize == usual && button.fontSize == usual);
+
+    w.window.fontSize = 20;
+    assert(button.fontSize == 20 && label.fontSize == 20 && caption.fontSize == 20);
+
+    // The nearest one is in effect.
+    button.fontSize = 30;
+    caption.fontWeight = FontWeight.bold;
+    w.window.fontWeight = FontWeight.light;
+    assert(label.fontSize == 30 && caption.fontSize == 20);
+    assert(label.fontWeight == FontWeight.light && caption.fontWeight == FontWeight.bold);
+
+    // And is in effect for what comes in later, for as long as it is there.
+    auto other = new TextBlock;
+    button.content = other;
+    assert(other.fontSize == 30 && label.fontSize == usual);
+
+    button.clearValue(Button.fontSizeProperty);
+    assert(other.fontSize == 20);
+}
+
+unittest
+{
+    // The text acts on what it hears: a colour is drawn anew, a font is
+    // measured anew, and neither touches text with a value of its own.
+    auto w = makeWindow();
+    auto panel = new StackPanel;
+    auto button = new Button;
+    auto label = cast(TextBlock) button.content;
+    auto own = new TextBlock;
+
+    button.text = "Yes";
+    own.text = "own";
+    own.fontSize = 10;
+    own.foreground = new SolidColorBrush(Color.black);
+
+    panel.children.add(button);
+    panel.children.add(own);
+    w.window.content = panel;
+    w.window.updateLayout();
+    assert(label.isMeasureValid && label.isVisualValid);
+
+    auto red = new SolidColorBrush(Color.rgb(1, 0, 0));
+    button.foreground = red;
+    assert(label.foreground is red);
+    assert(label.isMeasureValid && !label.isVisualValid);
+
+    auto drawn = new RecordingContext;
+    label.renderSubtree(drawn);
+    assert(drawn.entries[0].color == Color.rgb(1, 0, 0));
+
+    w.window.updateLayout();
+    w.window.fontSize = 40;
+    assert(!label.isMeasureValid);
+    assert(own.isMeasureValid && own.fontSize == 10);
+}
+
+version (unittest)
+{
+   /// Text properties in markup: on a control by name, on a panel as attached.
+    private static class Page : ContentControl
+    {
+        StackPanel panel;
+        TextBlock near;
+        Button button;
+
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Page {
+                     fontSize: 14,
+                     StackPanel => panel {
+                         TextBlock.fontSize: 18,
+                         TextBlock => near { text: "One" }
+                         Button => button { fontSize: 22, text: "Two" }
+                     }
+                 }`,
+                "t.juice", __LINE__));
+        }
+    }
+}
+
+unittest
+{
+    auto page = new Page;
+
+    assert(page.fontSize == 14);
+    assert(page.near.fontSize == 18);
+    assert((cast(TextBlock) page.button.content).fontSize == 22);
+
+    page.panel.clearValue(TextBlock.fontSizeProperty);
+    assert(page.near.fontSize == 14);
 }

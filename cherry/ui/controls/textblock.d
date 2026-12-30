@@ -22,139 +22,82 @@ import cherry.ui.element;
 import cherry.ui.media.brush : Brush, SolidColorBrush;
 
 /**
- * Draws a run of text.
+ * What text looks like: its colour and its font.
  *
- * With nothing set it uses the font the system writes its own interface in, at
- * the size the system uses, rasterised the way a Win32 control is -- so a label
- * that nobody has styled is meant to be indistinguishable from a native one.
- * Every part of that is a property, and each can be overridden on its own.
+ * **These flow down the tree.**  Each is inherited, so one that is set on a
+ * window, on a panel or on a button is in effect for all the text inside it
+ * that was not told otherwise.  An element that shows no text itself hands them
+ * on, and that is the whole reason a control has them.
  *
- * The text is laid out once and kept.  Measuring is what builds the layout, and
- * drawing uses the very object that was measured, so what appears is the size
- * the element asked its parent for.  A change to anything the layout depends on
- * invalidates the measure, and the next pass builds another.
+ * `mixin TextProperties;` gives a class the accessors: TextBlock, which draws
+ * the text, and Control, which gives them to the text in it.  However many
+ * classes show them, it is one set -- `Button.fontSizeProperty` *is*
+ * `TextBlock.fontSizeProperty` -- and that is what lets a size given to a button
+ * arrive at its label.
  *
- * Two things it does not do yet, named so that nobody looks for them:
+ * They are registered as attached, by TextBlock, for the elements that have no
+ * accessors for them:
+ * ---
+ * StackPanel {
+ *     TextBlock.fontSize: 14,
+ *     TextBlock { text: "One" }
+ *     TextBlock { text: "Two" }
+ * }
+ * ---
  *
- * The font properties **do not inherit**.  Setting FontSize on a panel leaves
- * its children alone, because a change to an inherited value does not reach the
- * elements that inherit it -- nothing walks down the tree on assignment.  They
- * belong on Control once there is one, and they can become inherited on the day
- * that walk exists; until then a property that looked as if it cascaded and
- * quietly did not would be worse than one that never claimed to.
+ * With nothing set anywhere it is the font the system writes its own interface
+ * in, at the size the system uses, in black.
  *
- * renderBounds is the element's own bounds, and text can exceed them.  Accents,
- * descenders and the side bearings of an italic all reach past the box the
- * layout reports, so the region asked for on a repaint is a little too small.
- * DirectWrite will say by how much -- GetOverhangMetrics -- and until something
- * clips, the whole cost is a dirty rectangle that understates itself on a
- * backend which presents the whole window anyway.
+ * To follow what comes from above again after having been given a value of its
+ * own, an element clears it: `clearValue(fontSizeProperty)`.
  */
-class TextBlock : Element
+mixin template TextProperties()
 {
-    shared static this()
+    import cherry.core.value : Value;
+    import cherry.platform.render : FontStyle, FontWeight, TextRendering;
+    import cherry.ui.controls.textblock : SharedTextProperties;
+    import cherry.ui.media.brush : Brush;
+
+    alias foregroundProperty    = SharedTextProperties.foreground;
+    alias fontFamilyProperty    = SharedTextProperties.fontFamily;
+    alias fontSizeProperty      = SharedTextProperties.fontSize;
+    alias fontWeightProperty    = SharedTextProperties.fontWeight;
+    alias fontStyleProperty     = SharedTextProperties.fontStyle;
+    alias textRenderingProperty = SharedTextProperties.textRendering;
+
+   /**
+    * What to write text with, or null for the default ink.
+    *
+    * Null is the ordinary state, exactly as an unset Width is: it means "black,
+    * until there are system colours to ask", and the brush that stands for it
+    * is made when the text is first drawn.  Reading this back gives null rather
+    * than that brush, because nobody was ever told to use one -- the same
+    * answer Width gives, for the same reason.
+    *
+    * Assigning null asks for the default ink here, whatever is set further up.
+    *
+    * Assigning a brush and later changing that brush's colour does **not**
+    * repaint anything today: affectsRender fires when the property changes,
+    * and a colour inside an object it already holds is not a change to the
+    * property.  Fixing it means the element subscribing to its brush, which is
+    * its own piece of work; until then, assign a different brush.
+    */
+    @property Brush foreground() const
     {
-        // The system's own font, read once here, exactly as WPF takes its
-        // defaults from SystemFonts.  It is what makes an unstyled label look
-        // native without anybody writing a font name.
-        immutable system = systemTextFormat();
-
-        // Everything about the text changes how much room it needs, so all of
-        // it is a measure and none of it is merely an arrange.  The parent
-        // hears about it on its own: invalidateMeasure walks up.
-        PropertyMetadata textMeta;
-        textMeta.defaultValue = Value("");
-        textMeta.affectsMeasure = true;
-
-        textProperty = Property.register("text", getRtti!string(), getRtti!TextBlock(), textMeta);
-
-        PropertyMetadata familyMeta;
-        familyMeta.defaultValue = Value(system.family);
-        familyMeta.affectsMeasure = true;
-
-        fontFamilyProperty = Property.register("fontFamily",
-            getRtti!string(), getRtti!TextBlock(), familyMeta);
-
-        PropertyMetadata sizeMeta;
-        sizeMeta.defaultValue = Value(system.size);
-        sizeMeta.affectsMeasure = true;
-
-        fontSizeProperty = Property.register("fontSize",
-            getRtti!float(), getRtti!TextBlock(), sizeMeta, &isUsableFontSize);
-
-        PropertyMetadata weightMeta;
-        weightMeta.defaultValue = Value(system.weight);
-        weightMeta.affectsMeasure = true;
-
-        fontWeightProperty = Property.register("fontWeight",
-            getRtti!FontWeight(), getRtti!TextBlock(), weightMeta);
-
-        PropertyMetadata styleMeta;
-        styleMeta.defaultValue = Value(system.style);
-        styleMeta.affectsMeasure = true;
-
-        fontStyleProperty = Property.register("fontStyle",
-            getRtti!FontStyle(), getRtti!TextBlock(), styleMeta);
-
-        PropertyMetadata wrappingMeta;
-        wrappingMeta.defaultValue = Value(TextWrapping.noWrap);
-        wrappingMeta.affectsMeasure = true;
-
-        textWrappingProperty = Property.register("textWrapping",
-            getRtti!TextWrapping(), getRtti!TextBlock(), wrappingMeta);
-
-        PropertyMetadata renderingMeta;
-        renderingMeta.defaultValue = Value(TextRendering.display);
-        renderingMeta.affectsMeasure = true;
-
-        textRenderingProperty = Property.register("textRendering",
-            getRtti!TextRendering(), getRtti!TextBlock(), renderingMeta);
-
-        // The ink is the one thing here that changes nothing about how much
-        // room the text needs -- the glyphs are in the same places, in a
-        // different colour.  affectsRender is exactly that statement, and this
-        // is the first property in the framework entitled to make it.
-        //
-        // Unset by default rather than holding a black brush, and that is
-        // forced rather than chosen: a brush is a CherryObject, a CherryObject
-        // binds to its thread's dispatcher when it is built, and a module
-        // constructor is much too early to raise a dispatcher and its event
-        // loop.  Unset means the default ink, resolved when there is something
-        // to draw.
-        PropertyMetadata foregroundMeta;
-        foregroundMeta.defaultValue = Value.init;
-        foregroundMeta.affectsRender = true;
-
-        foregroundProperty = Property.register("foreground",
-            getRtti!Brush(), getRtti!TextBlock(), foregroundMeta);
-    }
-
-    static immutable(Property) textProperty;
-    static immutable(Property) fontFamilyProperty;
-    static immutable(Property) fontSizeProperty;
-    static immutable(Property) fontWeightProperty;
-    static immutable(Property) fontStyleProperty;
-    static immutable(Property) textWrappingProperty;
-    static immutable(Property) textRenderingProperty;
-    static immutable(Property) foregroundProperty;
-
-    /// What to write.  Empty by default, which is still a line high.
-    @property string text() const
-    {
-        return getValue(textProperty).get!string;
+        auto value = getValue(foregroundProperty);
+        return value.empty ? null : cast(Brush) value.get!Brush;
     }
 
     /// ditto
-    @property void text(string value)
+    @property void foreground(Brush value)
     {
-        setValue(textProperty, Value(value));
+        setValue(foregroundProperty, Value(value));
     }
 
    /**
-    * The family to write it in.  The system's message font by default.
+    * The family to write text in.  The system's message font by default.
     *
-    * An empty name means the system's too, so clearing this and never setting
-    * it come to the same thing.
+    * An empty name means the system's too, whatever is set further up.
     */
     @property string fontFamily() const
     {
@@ -210,6 +153,170 @@ class TextBlock : Element
     }
 
    /**
+    * Which of the two pictures of the system font the text is drawn as -- see
+    * TextRendering, which explains why there are two.
+    *
+    * It affects the measured width and not only the appearance, which is why
+    * it invalidates the measure and why it lives on the element rather than in
+    * the backend.  A theme sets it once, on the window.
+    */
+    @property TextRendering textRendering() const
+    {
+        return getValue(textRenderingProperty).get!TextRendering;
+    }
+
+    /// ditto
+    @property void textRendering(TextRendering value)
+    {
+        setValue(textRenderingProperty, Value(value));
+    }
+}
+
+/*
+ * Where the properties of the template above are kept, once for all the classes
+ * that mix it in.
+ */
+package(cherry.ui) abstract final class SharedTextProperties
+{
+    shared static this()
+    {
+        // The system's own font, read once here, exactly as WPF takes its
+        // defaults from SystemFonts.  It is what makes an unstyled label look
+        // native without anybody writing a font name.
+        immutable system = systemTextFormat();
+
+        // Everything about the font changes how much room the text needs, so all
+        // of it is a measure and none of it is merely an arrange.  The parent
+        // hears about it on its own: invalidateMeasure walks up.
+        PropertyMetadata familyMeta;
+        familyMeta.defaultValue = Value(system.family);
+        familyMeta.inherits = true;
+        familyMeta.affectsMeasure = true;
+
+        fontFamily = Property.registerAttached("fontFamily",
+            getRtti!string(), getRtti!TextBlock(), familyMeta);
+
+        PropertyMetadata sizeMeta;
+        sizeMeta.defaultValue = Value(system.size);
+        sizeMeta.inherits = true;
+        sizeMeta.affectsMeasure = true;
+
+        fontSize = Property.registerAttached("fontSize",
+            getRtti!float(), getRtti!TextBlock(), sizeMeta, &isUsableFontSize);
+
+        PropertyMetadata weightMeta;
+        weightMeta.defaultValue = Value(system.weight);
+        weightMeta.inherits = true;
+        weightMeta.affectsMeasure = true;
+
+        fontWeight = Property.registerAttached("fontWeight",
+            getRtti!FontWeight(), getRtti!TextBlock(), weightMeta);
+
+        PropertyMetadata styleMeta;
+        styleMeta.defaultValue = Value(system.style);
+        styleMeta.inherits = true;
+        styleMeta.affectsMeasure = true;
+
+        fontStyle = Property.registerAttached("fontStyle",
+            getRtti!FontStyle(), getRtti!TextBlock(), styleMeta);
+
+        PropertyMetadata renderingMeta;
+        renderingMeta.defaultValue = Value(TextRendering.display);
+        renderingMeta.inherits = true;
+        renderingMeta.affectsMeasure = true;
+
+        textRendering = Property.registerAttached("textRendering",
+            getRtti!TextRendering(), getRtti!TextBlock(), renderingMeta);
+
+        // The ink is the one thing here that changes nothing about how much
+        // room the text needs -- the glyphs are in the same places, in a
+        // different colour.  affectsRender is exactly that statement, and this
+        // is the first property in the framework entitled to make it.
+        //
+        // Unset by default rather than holding a black brush, and that is
+        // forced rather than chosen: a brush is a CherryObject, a CherryObject
+        // binds to its thread's dispatcher when it is built, and a module
+        // constructor is much too early to raise a dispatcher and its event
+        // loop.  Unset means the default ink, resolved when there is something
+        // to draw.
+        PropertyMetadata foregroundMeta;
+        foregroundMeta.defaultValue = Value.init;
+        foregroundMeta.inherits = true;
+        foregroundMeta.affectsRender = true;
+
+        foreground = Property.registerAttached("foreground",
+            getRtti!Brush(), getRtti!TextBlock(), foregroundMeta);
+    }
+
+    static immutable(Property) foreground;
+    static immutable(Property) fontFamily;
+    static immutable(Property) fontSize;
+    static immutable(Property) fontWeight;
+    static immutable(Property) fontStyle;
+    static immutable(Property) textRendering;
+}
+
+/**
+ * Draws a run of text.
+ *
+ * With nothing set it uses the font the system writes its own interface in, at
+ * the size the system uses, rasterised the way a Win32 control is -- so a label
+ * that nobody has styled is meant to be indistinguishable from a native one.
+ * Every part of that is a property, and each can be overridden on its own, here
+ * or on anything the label is inside of; see TextProperties.
+ *
+ * The text is laid out once and kept.  Measuring is what builds the layout, and
+ * drawing uses the very object that was measured, so what appears is the size
+ * the element asked its parent for.  A change to anything the layout depends on
+ * invalidates the measure, and the next pass builds another.
+ *
+ * One thing it does not do yet, named so that nobody looks for it:
+ *
+ * renderBounds is the element's own bounds, and text can exceed them.  Accents,
+ * descenders and the side bearings of an italic all reach past the box the
+ * layout reports, so the region asked for on a repaint is a little too small.
+ * DirectWrite will say by how much -- GetOverhangMetrics -- and until something
+ * clips, the whole cost is a dirty rectangle that understates itself on a
+ * backend which presents the whole window anyway.
+ */
+class TextBlock : Element
+{
+    shared static this()
+    {
+        // What it says changes how much room it needs, and so does whether it
+        // may be broken.  The font does too; see SharedTextProperties.
+        PropertyMetadata textMeta;
+        textMeta.defaultValue = Value("");
+        textMeta.affectsMeasure = true;
+
+        textProperty = Property.register("text", getRtti!string(), getRtti!TextBlock(), textMeta);
+
+        PropertyMetadata wrappingMeta;
+        wrappingMeta.defaultValue = Value(TextWrapping.noWrap);
+        wrappingMeta.affectsMeasure = true;
+
+        textWrappingProperty = Property.register("textWrapping",
+            getRtti!TextWrapping(), getRtti!TextBlock(), wrappingMeta);
+    }
+
+    static immutable(Property) textProperty;
+    static immutable(Property) textWrappingProperty;
+
+    mixin TextProperties;
+
+    /// What to write.  Empty by default, which is still a line high.
+    @property string text() const
+    {
+        return getValue(textProperty).get!string;
+    }
+
+    /// ditto
+    @property void text(string value)
+    {
+        setValue(textProperty, Value(value));
+    }
+
+   /**
     * Whether the text may be broken across lines.
     *
     * Off by default, as in WPF: a label that silently rearranges itself when
@@ -226,52 +333,6 @@ class TextBlock : Element
     @property void textWrapping(TextWrapping value)
     {
         setValue(textWrappingProperty, Value(value));
-    }
-
-   /**
-    * Which of the two pictures of the system font the text is drawn as -- see
-    * TextRendering, which explains why there are two.
-    *
-    * It affects the measured width and not only the appearance, which is why
-    * it invalidates the measure and why it lives on the element rather than in
-    * the backend.  When there are themes this is what a theme will set.
-    */
-    @property TextRendering textRendering() const
-    {
-        return getValue(textRenderingProperty).get!TextRendering;
-    }
-
-    /// ditto
-    @property void textRendering(TextRendering value)
-    {
-        setValue(textRenderingProperty, Value(value));
-    }
-
-   /**
-    * What to write with, or null for the default ink.
-    *
-    * Null is the ordinary state, exactly as an unset Width is: it means "black,
-    * until there are system colours to ask", and the brush that stands for it
-    * is made when the text is first drawn.  Reading this back gives null rather
-    * than that brush, because the element was never told to use one -- the same
-    * answer Width gives, for the same reason.
-    *
-    * Assigning a brush and later changing that brush's colour does **not**
-    * repaint this element today: affectsRender fires when the property changes,
-    * and a colour inside an object it already holds is not a change to the
-    * property.  Fixing it means the element subscribing to its brush, which is
-    * its own piece of work; until then, assign a different brush.
-    */
-    @property Brush foreground() const
-    {
-        auto value = getValue(foregroundProperty);
-        return value.empty ? null : cast(Brush) value.get!Brush;
-    }
-
-    /// ditto
-    @property void foreground(Brush value)
-    {
-        setValue(foregroundProperty, Value(value));
     }
 
    /**

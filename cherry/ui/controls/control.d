@@ -3,7 +3,7 @@ module cherry.ui.controls.control;
 /*
  * A module constructor here is safe for the reason stackpanel.d's banner spells
  * out: the imports of this package run one way.  This one imports the element
- * tree and the media package; nothing in either imports a control.
+ * tree, the media package and TextBlock; none of them imports a control.
  *
  * One thing is different here.  Window is a ContentControl and so a Control:
  * cherry.ui.window imports this module, and has a constructor of its own.  An
@@ -17,6 +17,7 @@ import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Color, DashStyle, DrawingContext, LineCap, Rect,
                                 Size, Stroke, Thickness;
+import cherry.ui.controls.textblock : TextProperties;
 import cherry.ui.element;
 import cherry.ui.event : RoutedEventArgs;
 import cherry.ui.input : MouseButton, MouseEventArgs;
@@ -39,10 +40,10 @@ import cherry.ui.media.pen : Pen;
  * That is also why the drawing lives in one overridable method and nothing
  * else: what has to move later is one method, not a habit spread over five.
  *
- * **No font properties.** They sit on TextBlock, inherited values do not reach
- * descendants yet, and a second set here would have to be forwarded into the
- * label by hand -- a mechanism that exists only to be deleted.  They move when
- * inheritance does.
+ * **It has a font and a colour for text, and writes nothing.** They are for the
+ * text in it: what is set here is inherited by whatever the control contains, so
+ * `button.foreground` colours the label of the button and `window.fontSize` is
+ * the size of everything in the window.  See TextProperties.
  */
 class Control : Element
 {
@@ -109,6 +110,8 @@ class Control : Element
     static immutable(Property) paddingProperty;
     static immutable(Property) cornerRadiusProperty;
     static immutable(Property) focusPenProperty;
+
+    mixin TextProperties;
 
    /**
     * What the ring showing the keyboard is drawn with, or unset for the plain
