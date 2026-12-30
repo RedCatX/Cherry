@@ -117,7 +117,8 @@ class Theme : DispatcherObject
     * The colours for light windows and for dark ones.  With one of them only, that
     * one is for both.
     *
-    * What is left open comes from the system: `accent` and `accentText`.
+    * What is left open comes from the system: `accent`, `accentHot`, `accentPressed` and
+    * `accentText`.
     */
     final @property Palette light() pure nothrow @nogc
     {
@@ -283,8 +284,18 @@ private:
     /// What the user has picked, in the shade that suits the window.
     static Palette accents(ref const SystemColors system, bool isDark)
     {
+        immutable accent = isDark ? system.accentOnDark : system.accentOnLight;
+
+        // A little of the window comes through under the mouse, and more when pressed.
+        Brush faded(float opacity)
+        {
+            return solid(Color(accent.r, accent.g, accent.b, accent.a * opacity));
+        }
+
         auto palette = new Palette;
-        palette.accent = solid(isDark ? system.accentOnDark : system.accentOnLight);
+        palette.accent = solid(accent);
+        palette.accentHot = faded(0.9f);
+        palette.accentPressed = faded(0.8f);
         palette.accentText = solid(isDark ? Color.black : Color.white);
         return palette;
     }
@@ -292,7 +303,8 @@ private:
    /*
     * The colours of a contrast theme, which has seven and means them to be used for
     * what they are for.  So it is the same palette in every theme.  Who has which
-    * is taken from the Fluent theme of WPF.
+    * is taken from the Fluent theme of WPF, but for what stands out: that has always the
+    * two that are sure to be told apart, whatever the mouse does.
     */
     static Palette contrast(ref const SystemColors system)
     {
@@ -308,7 +320,12 @@ private:
         palette.window = window;
         palette.text = text;
         palette.accent = highlight;
+        palette.accentHot = highlight;
+        palette.accentPressed = highlight;
+        palette.accentDisabled = window;
         palette.accentText = highlightText;
+        palette.accentTextPressed = highlightText;
+        palette.accentTextDisabled = grayText;
         palette.focus = text;
 
         palette.buttonBackground = solid(system.button);
@@ -325,6 +342,16 @@ private:
         palette.buttonTextHot = highlight;
         palette.buttonTextPressed = highlight;
         palette.buttonTextDisabled = grayText;
+
+        palette.checkBackground = solid(system.button);
+        palette.checkBackgroundHot = highlightText;
+        palette.checkBackgroundPressed = highlight;
+        palette.checkBackgroundDisabled = window;
+
+        palette.checkBorder = buttonText;
+        palette.checkBorderHot = highlight;
+        palette.checkBorderPressed = highlight;
+        palette.checkBorderDisabled = grayText;
 
         palette.scrollBarBackground = solid(Color.transparent);
         palette.scrollBarBackgroundHot = window;

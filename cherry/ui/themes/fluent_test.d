@@ -11,12 +11,15 @@ import cherry.platform.eventloop : ManualEventLoop;
 import cherry.platform.render : Color, GradientPaint, Point, Rect, Size, SolidPaint, Thickness;
 import cherry.ui.controls.border : Border;
 import cherry.ui.controls.button : Button;
+import cherry.ui.controls.checkbox : CheckBox;
 import cherry.ui.controls.polygon : Polygon;
+import cherry.ui.controls.radiobutton : RadioButton;
 import cherry.ui.controls.repeatbutton : RepeatButton;
 import cherry.ui.controls.scrollbar : ScrollBar;
 import cherry.ui.controls.scrollviewer : ScrollBarMode, ScrollViewer;
-import cherry.ui.controls.stackpanel : Orientation;
+import cherry.ui.controls.stackpanel : Orientation, StackPanel;
 import cherry.ui.controls.thumb : Thumb;
+import cherry.ui.controls.togglebutton : ToggleButton;
 import cherry.ui.controls.track : Track;
 import cherry.ui.element;
 import cherry.ui.input : Key, ModifierKeys, MouseButton;
@@ -34,11 +37,13 @@ private Color colorOf(Brush brush)
 unittest
 {
     // The two palettes have every colour, apart from the ones the user picks.
+    import std.algorithm : among;
+
     auto theme = new FluentTheme;
 
     foreach (palette; [theme.light, theme.dark])
         static foreach (name; Palette.names)
-            static if (name != "accent" && name != "accentText")
+            static if (!name.among("accent", "accentHot", "accentPressed", "accentText"))
                 assert(__traits(getMember, palette, name) !is null, name);
 
     assert(!theme.light.isDark && theme.dark.isDark);
@@ -163,6 +168,266 @@ private void click(TestWindow w, int x, int y)
     w.platform.host.onMouseDown(MouseButton.left, x, y);
     w.platform.host.onMouseUp(MouseButton.left, x, y);
     w.window.updateLayout();
+}
+
+unittest
+{
+    // A toggle button is a button until it is on.
+    inFluent((TestWindow w) {
+        auto host = w.platform.host;
+        auto palette = w.window.palette;
+
+        auto button = new ToggleButton;
+        button.content = "Bold";
+        button.width = 100;
+        button.height = 30;
+        button.horizontalAlignment = HorizontalAlignment.left;
+        button.verticalAlignment = VerticalAlignment.top;
+        w.window.content = button;
+        w.window.updateLayout();
+
+        void looks(Brush background, Brush border, Brush text)
+        {
+            assert(button.background is background && button.borderBrush is border);
+            assert(button.foreground is text);
+        }
+
+        assert(button.part!Border("ring") !is null && button.padding == Thickness(11, 5, 11, 6));
+        looks(palette.buttonBackground, palette.buttonBorder, palette.buttonText);
+
+        host.onMouseMove(50, 15);
+        looks(palette.buttonBackgroundHot, palette.buttonBorderHot, palette.buttonTextHot);
+        host.onMouseDown(MouseButton.left, 50, 15);
+        looks(palette.buttonBackgroundPressed, palette.buttonBorderPressed, palette.buttonTextPressed);
+        host.onMouseUp(MouseButton.left, 50, 15);
+        assert(button.checked);
+        looks(palette.accentHot, palette.accentHot, palette.accentText);
+        host.onMouseDown(MouseButton.left, 50, 15);
+        looks(palette.accentPressed, palette.accentPressed, palette.accentTextPressed);
+        host.onMouseUp(MouseButton.left, 50, 15);
+        assert(!button.checked);
+
+        host.onMouseLeave();
+        button.checked = true;
+        looks(palette.accent, palette.accent, palette.accentText);
+        button.enabled = false;
+        looks(palette.accentDisabled, palette.checkBorderDisabled, palette.accentTextDisabled);
+        button.checked = false;
+        looks(palette.buttonBackgroundDisabled, palette.buttonBorderDisabled, palette.buttonTextDisabled);
+    });
+}
+
+/// Goes with a check box or a radio button through all that the mouse can do to it, off and
+/// then on, and to where it is disabled.
+private void checkColors(TestWindow w, ToggleButton button, Border box, void delegate(bool) turn)
+{
+    auto host = w.platform.host;
+    auto palette = w.window.palette;
+
+    void looks(Brush background, Brush border, Brush text)
+    {
+        assert(box.background is background && box.borderBrush is border);
+        assert(button.foreground is text);
+    }
+
+    foreach (on; [false, true])
+    {
+        turn(on);
+        looks(on ? palette.accent : palette.checkBackground,
+              on ? palette.accent : palette.checkBorder, palette.text);
+
+        host.onMouseMove(10, 16);
+        looks(on ? palette.accentHot : palette.checkBackgroundHot,
+              on ? palette.accentHot : palette.checkBorderHot, palette.text);
+
+        // Let go of somewhere else, so that it is no click.
+        host.onMouseDown(MouseButton.left, 10, 16);
+        looks(on ? palette.accentPressed : palette.checkBackgroundPressed,
+              on ? palette.accentPressed : palette.checkBorderPressed, palette.text);
+        host.onMouseMove(190, 90);
+        host.onMouseUp(MouseButton.left, 190, 90);
+        host.onMouseLeave();
+
+        button.enabled = false;
+        looks(on ? palette.accentDisabled : palette.checkBackgroundDisabled,
+              palette.checkBorderDisabled, palette.buttonTextDisabled);
+        button.enabled = true;
+    }
+
+    turn(false);
+}
+
+/// Whether the box, the text and the ring are where they belong.
+private void checkPlaces(TestWindow w, ToggleButton button, Border box)
+{
+    auto host = w.platform.host;
+    auto ring = button.part!Border("ring");
+
+    // As high as a button, or as the text if that is higher; the box stays with its first row.
+    assert(button.actualHeight == 32 && box.arrangedRect == Rect(0, 6, 20, 20));
+    immutable width = button.actualWidth;
+    assert(width > 40 && width < 100);
+
+    auto tall = new Border;
+    tall.width = 50;
+    tall.height = 60;
+    button.content = tall;
+    w.window.updateLayout();
+    assert(button.actualHeight == 76 && button.actualWidth == 82);
+    assert(tall.toRootSpace(Point(0, 0)) == Point(28, 8));
+    assert(box.arrangedRect == Rect(0, 6, 20, 20));
+
+    button.content = null;
+    w.window.updateLayout();
+    assert(button.actualWidth == 20 && button.actualHeight == 32);
+
+    button.content = "Files";
+    w.window.updateLayout();
+    assert(button.actualWidth == width);
+
+    // The ring is for those who use the keyboard.
+    host.onFocusChanged(true);
+    host.onKeyDown(Key.tab, ModifierKeys.none, false);
+    w.window.updateLayout();
+    assert(button.isFocused && ring.visible && ring.borderBrush is w.window.palette.focus);
+    assert(ring.arrangedRect == Rect(-3, -3, width + 6, 38));
+    button.unfocus();
+    assert(!ring.visible);
+}
+
+private void put(TestWindow w, ToggleButton button)
+{
+    button.content = "Files";
+    button.verticalAlignment = VerticalAlignment.top;
+    w.window.content = button;
+    w.window.updateLayout();
+}
+
+unittest
+{
+    // A check box with its mark, and the line for what is partly on.
+    inFluent((TestWindow w) {
+        auto palette = w.window.palette;
+        auto files = new CheckBox;
+        put(w, files);
+
+        auto box = files.part!Border("box");
+        auto mark = files.part!Polygon("mark"), dash = files.part!Border("dash");
+
+        checkPlaces(w, files, box);
+        checkColors(w, files, box, (bool on) { files.checked = on; });
+        checkColors(w, files, box, (bool on) { files.mixed = on; });
+
+        assert(!mark.visible && !dash.visible);
+        files.checked = true;
+        assert(mark.visible && !dash.visible && mark.fill is palette.accentText);
+        files.mixed = true;
+        assert(!mark.visible && dash.visible && dash.background is palette.accentText);
+
+        // In the middle of the box, whatever its size.
+        w.window.updateLayout();
+        assert(dash.arrangedRect == Rect(4, 8, 10, 2));
+
+        files.enabled = false;
+        assert(dash.background is palette.accentTextDisabled && mark.fill is palette.accentTextDisabled);
+        files.enabled = true;
+
+        // The text belongs to it as well, and so does what is between the two.
+        click(w, 40, 16);
+        assert(files.checked && !files.mixed && mark.visible && !dash.visible);
+        click(w, 24, 16);
+        assert(!files.checked && !mark.visible);
+        click(w, 10, 1);
+        assert(files.checked);
+        click(w, 150, 16);
+        assert(files.checked, "but not what is beside it");
+    });
+}
+
+unittest
+{
+    // A radio button with its dot, which answers to the mouse.
+    inFluent((TestWindow w) {
+        auto host = w.platform.host;
+        auto palette = w.window.palette;
+        auto small = new RadioButton;
+        put(w, small);
+
+        auto circle = small.part!Border("circle"), dot = small.part!Border("dot");
+
+        checkPlaces(w, small, circle);
+        checkColors(w, small, circle, (bool on) { small.checked = on; });
+        assert(circle.cornerRadius == 10);
+
+        void isDot(float size)
+        {
+            w.window.updateLayout();
+            assert(dot.visible && dot.cornerRadius == size / 2);
+            assert(dot.arrangedRect == Rect(9 - size / 2, 9 - size / 2, size, size));
+        }
+
+        assert(!dot.visible);
+        host.onMouseMove(10, 16);
+        assert(!dot.visible);
+        host.onMouseDown(MouseButton.left, 10, 16);
+        isDot(10);
+        host.onMouseUp(MouseButton.left, 10, 16);
+        assert(small.checked);
+        isDot(14);
+        host.onMouseLeave();
+        isDot(12);
+        assert(dot.background is palette.accentText);
+        small.enabled = false;
+        assert(dot.background is palette.accentTextDisabled);
+    });
+}
+
+unittest
+{
+    // With a contrast theme everything is told by its edge or by its filling, also what is on
+    // and disabled.
+    SystemColors system;
+    system.isContrast = true;
+    system.window = Color.fromJuice("#000000");
+    system.windowText = Color.fromJuice("#ffffff");
+    system.button = Color.fromJuice("#000000");
+    system.buttonText = Color.fromJuice("#ffff00");
+    system.highlight = Color.fromJuice("#00ffff");
+    system.highlightText = Color.fromJuice("#000000");
+    system.grayText = Color.fromJuice("#00ff00");
+
+    Theme.useSystem(system);
+    Theme.current = new FluentTheme;
+    scope (exit)
+    {
+        Theme.current = null;
+        Theme.systemMayHaveChanged();
+    }
+
+    auto w = makeWindow();
+    auto toggle = new ToggleButton;
+    auto box = new CheckBox;
+    auto radio = new RadioButton;
+    auto panel = new StackPanel;
+    foreach (ToggleButton button; [toggle, box, radio])
+        panel.children.add(button);
+    w.window.content = panel;
+    w.window.updateLayout();
+
+    foreach (ToggleButton button; [toggle, box, radio])
+        foreach (on; [false, true])
+            foreach (enabled; [true, false])
+            {
+                button.checked = on;
+                button.enabled = enabled;
+                assert(colorOf(button.borderBrush) != system.window);
+                assert((colorOf(button.background) != system.window) == (on && enabled));
+            }
+
+    assert(colorOf(box.part!Polygon("mark").fill) == system.grayText);
+    box.enabled = true;
+    assert(colorOf(box.part!Polygon("mark").fill) == system.highlightText);
+    assert(colorOf(box.background) == system.highlight);
 }
 
 unittest

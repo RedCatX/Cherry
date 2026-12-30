@@ -49,7 +49,8 @@ final class Palette : DispatcherObject
 
         // What is to stand out, in the colour the user has picked, and the text on
         // that.
-        "accent", "accentText",
+        "accent",     "accentHot", "accentPressed",     "accentDisabled",
+        "accentText",              "accentTextPressed", "accentTextDisabled",
 
         // The ring round whatever has the keyboard.
         "focus",
@@ -58,6 +59,11 @@ final class Palette : DispatcherObject
         "buttonBackground", "buttonBackgroundHot", "buttonBackgroundPressed", "buttonBackgroundDisabled",
         "buttonBorder",     "buttonBorderHot",     "buttonBorderPressed",     "buttonBorderDisabled",
         "buttonText",       "buttonTextHot",       "buttonTextPressed",       "buttonTextDisabled",
+
+        // The box of a check box and the circle of a radio button while they are off.  On,
+        // they have the colours of what stands out.
+        "checkBackground", "checkBackgroundHot", "checkBackgroundPressed", "checkBackgroundDisabled",
+        "checkBorder",     "checkBorderHot",     "checkBorderPressed",     "checkBorderDisabled",
 
         // A scroll bar, and what it is like under the mouse, the thumb in it and the
         // arrows at its ends.

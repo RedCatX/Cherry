@@ -189,6 +189,11 @@ unittest
     assert(w.window.palette.accent.colorOf == hex("#112233"));
     assert(w.window.palette.accentText.colorOf == Color.white);
 
+    // The same colour for the mouse, with something of the window in it.
+    immutable hot = w.window.palette.accentHot.colorOf, pressed = w.window.palette.accentPressed.colorOf;
+    assert(hot == Color(hex("#112233").r, hex("#112233").g, hex("#112233").b, 0.9f));
+    assert(pressed.g == hot.g && pressed.a == 0.8f);
+
     system.isDark = true;
     Theme.useSystem(system);
     assert(w.window.palette.isDark && w.window.palette.accent.colorOf == hex("#ddeeff"));

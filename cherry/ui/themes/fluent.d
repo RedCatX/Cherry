@@ -33,15 +33,18 @@ module cherry.ui.themes.fluent;
 import cherry.core.juice.compiler : JuiceCompiler;
 import cherry.ui.controls.border : Border;
 import cherry.ui.controls.buttonbase : ButtonBase;
+import cherry.ui.controls.checkbox : CheckBox;
 import cherry.ui.controls.contentpresenter : ContentPresenter;
 import cherry.ui.controls.grid : Grid;
 import cherry.ui.controls.polygon : Polygon;
+import cherry.ui.controls.radiobutton : RadioButton;
 import cherry.ui.controls.repeatbutton : RepeatButton;
 import cherry.ui.controls.scrollbar : ScrollBar;
 import cherry.ui.controls.scrollpresenter : ScrollPresenter;
 import cherry.ui.controls.scrollviewer : ScrollViewer;
 import cherry.ui.controls.stackpanel : Orientation;
 import cherry.ui.controls.thumb : Thumb;
+import cherry.ui.controls.togglebutton : ToggleButton;
 import cherry.ui.controls.track : Track;
 import cherry.ui.element : Element;
 import cherry.ui.media.brush : LinearGradientBrush;
@@ -72,6 +75,9 @@ class FluentTheme : Theme
             light: Palette {
                 window: "#fafafa",
                 text: "#e4000000",
+                accentDisabled: "#37000000",
+                accentTextPressed: "#b3ffffff",
+                accentTextDisabled: "#ffffff",
                 focus: "#be000000",
 
                 buttonBackground: "#b3ffffff",
@@ -96,6 +102,15 @@ class FluentTheme : Theme
                 buttonTextPressed: "#9e000000",
                 buttonTextDisabled: "#5c000000",
 
+                checkBackground: "#06000000",
+                checkBackgroundHot: "#0f000000",
+                checkBackgroundPressed: "#18000000",
+                checkBackgroundDisabled: "#00ffffff",
+                checkBorder: "#72000000",
+                checkBorderHot: "#72000000",
+                checkBorderPressed: "#37000000",
+                checkBorderDisabled: "#37000000",
+
                 scrollBarBackground: "#00ffffff",
                 scrollBarBackgroundHot: "#f9f9f9",
                 scrollBarThumb: "#72000000",
@@ -105,6 +120,9 @@ class FluentTheme : Theme
             dark: Palette {
                 window: "#202020",
                 text: "#ffffff",
+                accentDisabled: "#28ffffff",
+                accentTextPressed: "#80000000",
+                accentTextDisabled: "#87ffffff",
                 focus: "#87ffffff",
 
                 buttonBackground: "#0fffffff",
@@ -129,6 +147,15 @@ class FluentTheme : Theme
                 buttonTextPressed: "#c5ffffff",
                 buttonTextDisabled: "#5dffffff",
 
+                checkBackground: "#19000000",
+                checkBackgroundHot: "#0bffffff",
+                checkBackgroundPressed: "#12ffffff",
+                checkBackgroundDisabled: "#00ffffff",
+                checkBorder: "#8bffffff",
+                checkBorderHot: "#8bffffff",
+                checkBorderPressed: "#28ffffff",
+                checkBorderDisabled: "#28ffffff",
+
                 scrollBarBackground: "#00ffffff",
                 scrollBarBackgroundHot: "#2c2c2c",
                 scrollBarThumb: "#8bffffff",
@@ -141,7 +168,7 @@ class FluentTheme : Theme
                 foreground: @palette.text
             }
 
-            Style {
+            Style => buttons {
                 target: ButtonBase,
 
                 background: @palette.buttonBackground,
@@ -202,6 +229,243 @@ class FluentTheme : Theme
                     background: @palette.buttonBackgroundDisabled,
                     borderBrush: @palette.buttonBorderDisabled,
                     foreground: @palette.buttonTextDisabled
+                }
+            }
+
+            // A button like the others, that stands out while it is on.
+            Style {
+                target: ToggleButton,
+                basedOn: buttons,
+
+                State {
+                    when: @checked,
+                    background: @palette.accent,
+                    borderBrush: @palette.accent,
+                    foreground: @palette.accentText
+                }
+                State {
+                    when: @{ checked && isMouseOver },
+                    background: @palette.accentHot,
+                    borderBrush: @palette.accentHot
+                }
+                State {
+                    when: @{ checked && isPressed },
+                    background: @palette.accentPressed,
+                    borderBrush: @palette.accentPressed,
+                    foreground: @palette.accentTextPressed
+                }
+                State {
+                    when: @{ checked && !isEnabled },
+                    background: @palette.accentDisabled,
+                    borderBrush: @palette.checkBorderDisabled,
+                    foreground: @palette.accentTextDisabled
+                }
+            }
+
+            // What a check box and a radio button have in common.  The background and the border
+            // are those of the box, which stays in line with the first row of the text.
+            boxes: Style {
+                target: ToggleButton,
+
+                background: @palette.checkBackground,
+                borderBrush: @palette.checkBorder,
+                foreground: @palette.text,
+                borderThickness: 1,
+                padding: "8,8,4,8",
+                minHeight: 32,
+
+                // Without a text it is no wider than the box.
+                State { when: @{ content.empty }, padding: 0 }
+
+                State {
+                    when: @isMouseOver,
+                    background: @palette.checkBackgroundHot,
+                    borderBrush: @palette.checkBorderHot
+                }
+                State {
+                    when: @isPressed,
+                    background: @palette.checkBackgroundPressed,
+                    borderBrush: @palette.checkBorderPressed
+                }
+                State {
+                    when: @{ !isEnabled },
+                    background: @palette.checkBackgroundDisabled,
+                    borderBrush: @palette.checkBorderDisabled,
+                    foreground: @palette.buttonTextDisabled
+                }
+                State {
+                    when: @checked,
+                    background: @palette.accent,
+                    borderBrush: @palette.accent
+                }
+                State {
+                    when: @{ checked && isMouseOver },
+                    background: @palette.accentHot,
+                    borderBrush: @palette.accentHot
+                }
+                State {
+                    when: @{ checked && isPressed },
+                    background: @palette.accentPressed,
+                    borderBrush: @palette.accentPressed
+                }
+                State {
+                    when: @{ checked && !isEnabled },
+                    background: @palette.accentDisabled,
+                    borderBrush: @palette.checkBorderDisabled
+                }
+            },
+
+            Style {
+                target: CheckBox,
+                basedOn: boxes,
+                cornerRadius: 4.5,
+
+                template: Template {
+                    Grid {
+                        Border => box {
+                            width: 20,
+                            height: 20,
+                            margin: "0,6",
+                            horizontalAlignment: "left",
+                            verticalAlignment: "top",
+                            background: @background,
+                            borderBrush: @borderBrush,
+                            borderThickness: @borderThickness,
+                            cornerRadius: @cornerRadius,
+
+                            Grid {
+                                Polygon => mark {
+                                    points: ["1.2,5.6", "2.3,4.5", "5,7.2", "11.2,1", "12.3,2.1", "5,9.4"],
+                                    fill: @palette.accentText,
+                                    horizontalAlignment: "center",
+                                    verticalAlignment: "center",
+                                    visible: false
+                                }
+                                Border => dash {
+                                    width: 10,
+                                    height: 2,
+                                    cornerRadius: 1,
+                                    background: @palette.accentText,
+                                    visible: false
+                                }
+                            }
+                        }
+
+                        Border {
+                            margin: "20,0,0,0",
+
+                            ContentPresenter {
+                                margin: @padding,
+                                horizontalAlignment: @horizontalContentAlignment,
+                                verticalAlignment: @verticalContentAlignment
+                            }
+                        }
+
+                        Border => ring {
+                            margin: -3,
+                            borderBrush: @palette.focus,
+                            borderThickness: 2,
+                            cornerRadius: 7.5,
+                            isHitTestVisible: false,
+                            visible: false
+                        }
+                    }
+
+                    State { when: @isFocusVisible, ring.visible: true }
+                    State { when: @checked, mark.visible: true }
+                    State { when: @mixed, mark.visible: false, dash.visible: true }
+                    State {
+                        when: @isPressed,
+                        mark.fill: @palette.accentTextPressed,
+                        dash.background: @palette.accentTextPressed
+                    }
+                    State {
+                        when: @{ !isEnabled },
+                        mark.fill: @palette.accentTextDisabled,
+                        dash.background: @palette.accentTextDisabled
+                    }
+                }
+
+                // On, too, as far as it can be seen.
+                State {
+                    when: @mixed,
+                    background: @palette.accent,
+                    borderBrush: @palette.accent
+                }
+                State {
+                    when: @{ mixed && isMouseOver },
+                    background: @palette.accentHot,
+                    borderBrush: @palette.accentHot
+                }
+                State {
+                    when: @{ mixed && isPressed },
+                    background: @palette.accentPressed,
+                    borderBrush: @palette.accentPressed
+                }
+                State {
+                    when: @{ mixed && !isEnabled },
+                    background: @palette.accentDisabled,
+                    borderBrush: @palette.checkBorderDisabled
+                }
+            }
+
+            // A dot in a circle, which grows under the mouse and gives way when pressed.
+            Style {
+                target: RadioButton,
+                basedOn: boxes,
+                cornerRadius: 10,
+
+                template: Template {
+                    Grid {
+                        Border => circle {
+                            width: 20,
+                            height: 20,
+                            margin: "0,6",
+                            horizontalAlignment: "left",
+                            verticalAlignment: "top",
+                            background: @background,
+                            borderBrush: @borderBrush,
+                            borderThickness: @borderThickness,
+                            cornerRadius: @cornerRadius,
+
+                            Grid {
+                                Border => dot {
+                                    width: 12,
+                                    height: 12,
+                                    cornerRadius: 6,
+                                    background: @palette.accentText,
+                                    visible: false
+                                }
+                            }
+                        }
+
+                        Border {
+                            margin: "20,0,0,0",
+
+                            ContentPresenter {
+                                margin: @padding,
+                                horizontalAlignment: @horizontalContentAlignment,
+                                verticalAlignment: @verticalContentAlignment
+                            }
+                        }
+
+                        Border => ring {
+                            margin: -3,
+                            borderBrush: @palette.focus,
+                            borderThickness: 2,
+                            cornerRadius: 7.5,
+                            isHitTestVisible: false,
+                            visible: false
+                        }
+                    }
+
+                    State { when: @isFocusVisible, ring.visible: true }
+
+                    // It is there as soon as the button is down.
+                    State { when: @{ checked || isPressed }, dot.visible: true }
+                    State { when: @isMouseOver, dot.width: 14, dot.height: 14, dot.cornerRadius: 7 }
+                    State { when: @isPressed, dot.width: 10, dot.height: 10, dot.cornerRadius: 5 }
+                    State { when: @{ !isEnabled }, dot.background: @palette.accentTextDisabled }
                 }
             }
 
@@ -382,6 +646,9 @@ class FluentTheme : Theme
             }
         }}, __FILE__, line));
     }
+
+    // What others are based on.
+    private Style buttons, boxes;
 
     // Tests are about one thing at a time, and most of them count what a control
     // draws by itself.  Those that want a theme say which.
