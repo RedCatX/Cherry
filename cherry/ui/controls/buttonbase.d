@@ -84,6 +84,15 @@ abstract class ButtonBase : ContentControl
         clickModeProperty = Property.register("clickMode",
             getRtti!ClickMode(), getRtti!ButtonBase(), modeMeta);
 
+        // What is on a button sits in the middle of it, whatever it is.
+        PropertyMetadata acrossMeta;
+        acrossMeta.defaultValue = Value(HorizontalAlignment.center);
+        horizontalContentAlignmentProperty.overrideMetadata(getRtti!ButtonBase(), acrossMeta);
+
+        PropertyMetadata downMeta;
+        downMeta.defaultValue = Value(VerticalAlignment.center);
+        verticalContentAlignmentProperty.overrideMetadata(getRtti!ButtonBase(), downMeta);
+
         clickEvent = RoutedEvent.register("onClick", RoutingStrategy.bubble, getRtti!ButtonBase());
     }
 

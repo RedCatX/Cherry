@@ -313,6 +313,52 @@ unittest
 
 unittest
 {
+    // Where the content goes in the room there is: all of it, or as much as it
+    // asked for at one side or in the middle.  Its margin is part of what it
+    // asked for.
+    static class Sized : Element
+    {
+        protected override Size measureOverride(Size availableSize) { return Size(40, 20); }
+    }
+
+    auto control = new ContentControl;
+    auto inside = new Sized;
+    control.padding = Thickness(10);
+    control.content = inside;
+
+    void placed(HorizontalAlignment across, VerticalAlignment down, Rect expected)
+    {
+        control.horizontalContentAlignment = across;
+        control.verticalContentAlignment = down;
+        layOut(control, Size(120, 80));
+        assert(inside.arrangedRect == expected);
+    }
+
+    placed(HorizontalAlignment.stretch, VerticalAlignment.stretch, Rect(10, 10, 100, 60));
+    placed(HorizontalAlignment.left, VerticalAlignment.top, Rect(10, 10, 40, 20));
+    placed(HorizontalAlignment.center, VerticalAlignment.center, Rect(40, 30, 40, 20));
+    placed(HorizontalAlignment.right, VerticalAlignment.bottom, Rect(70, 50, 40, 20));
+    placed(HorizontalAlignment.stretch, VerticalAlignment.bottom, Rect(10, 50, 100, 20));
+
+    inside.margin = Thickness(4, 0, 0, 0);
+    placed(HorizontalAlignment.right, VerticalAlignment.top, Rect(70, 10, 40, 20));
+
+    // Its own alignment has a say only within what it is given.
+    inside.margin = Thickness.init;
+    inside.horizontalAlignment = HorizontalAlignment.left;
+    placed(HorizontalAlignment.right, VerticalAlignment.top, Rect(70, 10, 40, 20));
+    placed(HorizontalAlignment.stretch, VerticalAlignment.top, Rect(10, 10, 40, 20));
+
+    // With less room than it asked for there is nothing to place: it starts at
+    // the near corner and what does not fit is cut off.
+    inside.horizontalAlignment = HorizontalAlignment.stretch;
+    control.horizontalContentAlignment = HorizontalAlignment.center;
+    layOut(control, Size(40, 80));
+    assert(inside.arrangedRect.x == 10);
+}
+
+unittest
+{
     // Changing the content changes what the control costs, with nobody asking.
     auto control = new ContentControl;
     auto wide = new Box(200, 20);

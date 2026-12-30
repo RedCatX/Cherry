@@ -76,6 +76,22 @@ class Control : Element
         paddingProperty = Property.register("padding",
             getRtti!Thickness(), getRtti!Control(), insetMeta);
 
+        // Where the content goes in the room there is, and so nothing about how
+        // much of it is asked for.  Stretched, which leaves it all to the
+        // content: a window gives the panel in it the whole of itself.
+        PropertyMetadata acrossMeta;
+        acrossMeta.defaultValue = Value(HorizontalAlignment.stretch);
+        acrossMeta.affectsArrange = true;
+
+        PropertyMetadata downMeta;
+        downMeta.defaultValue = Value(VerticalAlignment.stretch);
+        downMeta.affectsArrange = true;
+
+        horizontalContentAlignmentProperty = Property.register("horizontalContentAlignment",
+            getRtti!HorizontalAlignment(), getRtti!Control(), acrossMeta);
+        verticalContentAlignmentProperty = Property.register("verticalContentAlignment",
+            getRtti!VerticalAlignment(), getRtti!Control(), downMeta);
+
         // The corners change nothing about how much room anything needs.
         PropertyMetadata radiusMeta;
         radiusMeta.defaultValue = Value(0.0f);
@@ -108,6 +124,8 @@ class Control : Element
     static immutable(Property) borderBrushProperty;
     static immutable(Property) borderThicknessProperty;
     static immutable(Property) paddingProperty;
+    static immutable(Property) horizontalContentAlignmentProperty;
+    static immutable(Property) verticalContentAlignmentProperty;
     static immutable(Property) cornerRadiusProperty;
     static immutable(Property) focusPenProperty;
 
@@ -194,6 +212,40 @@ class Control : Element
     }
 
    /**
+    * Where the content goes in the room inside the border and the padding.
+    *
+    * Stretched, it is given all of that room.  Otherwise it is given as much as
+    * it asked for, at the side named or in the middle.  What it does with what
+    * it is given is still up to its own horizontalAlignment and
+    * verticalAlignment, which for most things means filling it.
+    *
+    * It is the control that says this and not the content, so that a theme can
+    * put the content of every button in the middle without knowing what it is.
+    */
+    @property HorizontalAlignment horizontalContentAlignment() const
+    {
+        return getValue(horizontalContentAlignmentProperty).get!HorizontalAlignment;
+    }
+
+    /// ditto
+    @property void horizontalContentAlignment(HorizontalAlignment value)
+    {
+        setValue(horizontalContentAlignmentProperty, Value(value));
+    }
+
+    /// ditto
+    @property VerticalAlignment verticalContentAlignment() const
+    {
+        return getValue(verticalContentAlignmentProperty).get!VerticalAlignment;
+    }
+
+    /// ditto
+    @property void verticalContentAlignment(VerticalAlignment value)
+    {
+        setValue(verticalContentAlignmentProperty, Value(value));
+    }
+
+   /**
     * How far the corners are cut, as a radius in device-independent units.
     *
     * One number, so all four corners match and they are round rather than
@@ -259,7 +311,8 @@ protected:
         return Size(content.width + inset.horizontal, content.height + inset.vertical);
     }
 
-    /// Places the content inside the border and the padding.
+    /// Places the content inside the border and the padding, where the content
+    /// alignment has it.
     override Size arrangeOverride(Size finalSize)
     {
         immutable inset = contentInset;
@@ -268,10 +321,35 @@ protected:
                                atLeastZero(finalSize.width - inset.horizontal),
                                atLeastZero(finalSize.height - inset.vertical));
 
+        immutable across = horizontalContentAlignment;
+        immutable down = verticalContentAlignment;
+
         auto view = logicalChildren;
 
         foreach (i; 0 .. view.length)
-            view[i].arrange(inner);
+        {
+            auto child = view[i];
+            immutable wanted = child.desiredSize;
+            Rect place = inner;
+
+            if (across != HorizontalAlignment.stretch && wanted.width < inner.width)
+            {
+                immutable spare = inner.width - wanted.width;
+                place.width = wanted.width;
+                place.x += across == HorizontalAlignment.left ? 0
+                         : across == HorizontalAlignment.right ? spare : spare / 2;
+            }
+
+            if (down != VerticalAlignment.stretch && wanted.height < inner.height)
+            {
+                immutable spare = inner.height - wanted.height;
+                place.height = wanted.height;
+                place.y += down == VerticalAlignment.top ? 0
+                         : down == VerticalAlignment.bottom ? spare : spare / 2;
+            }
+
+            child.arrange(place);
+        }
 
         return finalSize;
     }

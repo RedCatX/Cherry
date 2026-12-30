@@ -135,8 +135,6 @@ class Button : ButtonBase
     this()
     {
         _label = new TextBlock;
-        _label.horizontalAlignment = HorizontalAlignment.center;
-        _label.verticalAlignment = VerticalAlignment.center;
         content = _label;
     }
 
@@ -247,11 +245,13 @@ unittest
     auto b = bench();
 
     auto picture = new Element;
+    picture.width = 30;
+    picture.height = 20;
     b.button.content = picture;
     b.window.window.updateLayout();
 
     assert(b.button.childCount == 1 && picture.parent is b.button);
-    assert(picture.actualWidth == 100 - 24, "in the room the label had");
+    assert(picture.arrangedRect == Rect(35, 10, 30, 20), "in the middle, where the label was");
 
     b.button.text = "Unseen";
     assert(b.button.text == "Unseen" && b.button.content is picture);
