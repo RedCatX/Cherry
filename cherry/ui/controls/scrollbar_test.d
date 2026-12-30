@@ -8,6 +8,7 @@ version (unittest):
 
 import core.time : msecs;
 
+import cherry.core.binding : BindingMode, bindProperty;
 import cherry.core.juice.compiler : JuiceCompiler;
 import cherry.core.threading : Dispatcher;
 import cherry.core.threading.testing : pump, withDispatcher;
@@ -363,4 +364,27 @@ unittest
     assert(bar.orientation == Orientation.vertical && bar.viewport == 0 && bar.step == 16);
     assertThrown(bar.viewport = -1);
     assertThrown(bar.step = float.nan);
+}
+
+unittest
+{
+    // One that follows something is not torn away from it by the user, even if nobody has
+    // handled the event.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto b = Bench((new Looks).down);
+        auto source = new ScrollBar;
+        source.maximum = 600;
+        source.value = 100;
+
+        bindProperty(b.bar, ScrollBar.valueProperty, source, ScrollBar.valueProperty);
+        b.click(230);
+        assert(b.bar.value == 100);
+        source.value = 300;
+        assert(b.bar.value == 300);
+
+        // Both ways it takes the other along.
+        bindProperty(b.bar, ScrollBar.valueProperty, source, ScrollBar.valueProperty, BindingMode.twoWay);
+        b.click(230);
+        assert(b.bar.value == 316 && source.value == 316);
+    });
 }

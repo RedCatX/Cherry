@@ -152,6 +152,8 @@ class ScrollViewer : ContentControl
     * ---
     * log.offset = Point(0, float.infinity);
     * ---
+    *
+    * Bound one way it is only ever where its source says, and the user cannot scroll.
     */
     @property Point offset() const
     {
@@ -442,8 +444,9 @@ private:
         if (to == from)
             return false;
 
-        offset = to;
-        return true;
+        // It may follow something else, and then it does not go anywhere by itself.
+        offerValue(offsetProperty, Value(to));
+        return offset != from;
     }
 
     /// The offset that shows the end of the content.
@@ -531,8 +534,9 @@ private:
         immutable where = (cast(ScrollEventArgs) args).value;
         immutable from = viewer.offset;
 
-        viewer.offset = bar.orientation == Orientation.vertical ? Point(from.x, where)
-                                                                : Point(where, from.y);
+        viewer.offerValue(offsetProperty,
+                          Value(bar.orientation == Orientation.vertical ? Point(from.x, where)
+                                                                        : Point(where, from.y)));
     }
 
     static bool isPlace(const(Value) value)

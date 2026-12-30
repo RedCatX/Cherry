@@ -6,6 +6,7 @@ module cherry.ui.controls.scrollviewer_test;
 
 version (unittest):
 
+import cherry.core.binding : BindingMode, bindProperty;
 import cherry.core.juice.compiler : JuiceCompiler;
 import cherry.core.threading : Dispatcher;
 import cherry.core.threading.testing : withDispatcher;
@@ -997,5 +998,39 @@ unittest
         inner.isTabStop = true;
         b.press(Key.tab);
         assert(inner.isFocused);
+    });
+}
+
+unittest
+{
+    // A viewer that follows another one goes on doing so, whatever the user does with it,
+    // and leaves the wheel to what it is in.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto b = Bench(&over, new Sheet(50, 450));
+        auto other = Bench(&over, new Sheet(50, 450));
+        other.viewer.offset = Point(0, 100);
+
+        int left;
+        b.window.window.onMouseWheel ~= (Element sender, RoutedEventArgs args) { ++left; };
+
+        bindProperty(b.viewer, ScrollViewer.offsetProperty, other.viewer, ScrollViewer.offsetProperty);
+        b.lay();
+        assert(b.viewer.offset.y == 100);
+
+        b.wheel(0, 1);
+        assert(b.viewer.offset.y == 100 && left == 1);
+        b.click(195, 95);
+        assert(b.viewer.offset.y == 100 && b.down.value == 100);
+
+        other.viewer.offset = Point(0, 200);
+        b.lay();
+        assert(b.viewer.offset.y == 200 && b.down.value == 200);
+
+        // Both ways each of them scrolls the other.
+        bindProperty(b.viewer, ScrollViewer.offsetProperty, other.viewer, ScrollViewer.offsetProperty,
+                     BindingMode.twoWay);
+        b.wheel(0, 1);
+        assert(b.viewer.offset.y == 200 + notch(100) && other.viewer.offset == b.viewer.offset);
+        assert(left == 1);
     });
 }

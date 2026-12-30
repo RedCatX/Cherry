@@ -25,7 +25,8 @@ import cherry.ui.event;
  * raises onScroll with the value that would come of that, and takes it itself only if
  * nobody has handled the event.  So on its own it works like any other control, and
  * whoever scrolls something with it handles the event, does the scrolling, and has the
- * value follow by a binding.
+ * value follow by a binding.  A value that is bound one way is never taken by itself; see
+ * CherryObject.offerValue.
  *
  * **What it looks like is up to its template**, and so is which of its parts there are.
  * The theme has one, and without any there is nothing to see.  It goes by the names of
@@ -195,7 +196,7 @@ private:
         raiseEvent(args);
 
         if (!args.handled)
-            value = there;
+            offerValue(valueProperty, Value(there));
     }
 
     void click(Element button)
