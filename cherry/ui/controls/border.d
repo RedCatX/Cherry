@@ -161,6 +161,9 @@ mixin template BorderProperties()
     * it along the middle of the border, so a corner copied from there is half
     * the thickness smaller here.
     *
+    * More than half of the shorter side makes no difference: the ends are round
+    * then, whatever the size, as those of a pill.
+    *
     * One number, so all four corners match and they are round rather than
     * elliptical.  A border with sides of different thickness has square ones
     * whatever this says.  Both are for want of a shape made of more than one
@@ -323,6 +326,11 @@ package void paintBorder(DrawingContext context, Size size, Brush background,
     if (!(size.width > 0) || !(size.height > 0))
         return;
 
+    // Two corners cannot take more than there is between them.
+    immutable most = (size.width < size.height ? size.width : size.height) / 2;
+    if (radius > most)
+        radius = most;
+
     immutable even = border.left == border.top && border.top == border.right
                      && border.right == border.bottom;
 
@@ -448,6 +456,11 @@ unittest
 
     assert(bare.entries[0].rect == Rect(0, 0, 100, 50));
     assert(bare.entries[0].radiusX == 6);
+
+    // Too much of a radius makes round ends, not an ellipse.
+    border.cornerRadius = 60;
+    assert(paint(border, 100, 50).entries[0].radiusX == 25);
+    assert(paint(border, 4, 50).entries[0].radiusY == 2);
 
     border.cornerRadius = 0;
     assert(paint(border, 100, 50).entries[0].kind == Kind.fillRectangle);
