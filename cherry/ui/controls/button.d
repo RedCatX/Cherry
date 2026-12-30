@@ -89,6 +89,14 @@ class Button : ContentControl
         isCancelProperty = Property.register("isCancel",
             getRtti!bool(), getRtti!Button(), actionMeta);
 
+        // The room around the label.  A default and not an assignment in the
+        // constructor: an assigned value is the program's, and no style could
+        // change it.
+        PropertyMetadata paddingMeta;
+        paddingMeta.defaultValue = Value(Thickness(12, 5));
+
+        paddingProperty.overrideMetadata(getRtti!Button(), paddingMeta);
+
         clickEvent = RoutedEvent.register("onClick", RoutingStrategy.bubble, getRtti!Button());
     }
 
@@ -193,8 +201,6 @@ class Button : ContentControl
 
     this()
     {
-        padding = Thickness(12, 5);
-
         _label = new TextBlock;
         _label.horizontalAlignment = HorizontalAlignment.center;
         _label.verticalAlignment = VerticalAlignment.center;
@@ -888,4 +894,20 @@ unittest
 
     w.platform.host.onMouseMove(20, 60);
     assert(second.isMouseOver && !first.isMouseOver);
+}
+
+unittest
+{
+    // The padding is a default, so there is nothing of the program's for a
+    // style to be covered by, and clearing an assigned one brings it back.
+    auto button = new Button;
+
+    assert(button.padding == Thickness(12, 5));
+    assert(!button.hasLocalValue(Button.paddingProperty));
+
+    button.padding = Thickness(1);
+    button.clearValue(Button.paddingProperty);
+    assert(button.padding == Thickness(12, 5));
+
+    assert((new ContentControl).padding == Thickness.init, "a button's, not every control's");
 }
