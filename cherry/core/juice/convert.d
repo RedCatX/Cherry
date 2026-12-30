@@ -249,27 +249,14 @@ string juiceMissingColon(string file, uint line, string name)
 }
 
 /**
- * The watch for one source of a binding, whichever kind of source it is.
- *
- * A framework object carries a `<name>Property` beside the accessor and
- * announces every change through the one event CherryObject has; a class marked
- * Bindable carries `on<Name>Changed` and announces through that.  The markup
- * says neither -- it says a path -- so the difference is settled here, where the
- * types are.
- *
- * A name that is neither does not compile, which is how an enum member inside an
- * expression binding is told from a source: the generated code offers each
- * candidate under a `static if` and this refuses the ones that are constants.
+ * Whether what a property gives is a value of its own: nothing inside of it
+ * changes unless the property does.  Objects can change by themselves, and so
+ * can what is behind a pointer or in an associative array.
  */
-SourceWatch juiceWatch(string member, Owner)(Owner owner)
-{
-    static if (__traits(hasMember, Owner, member ~ "Property"))
-        return watchProperty(owner, __traits(getMember, Owner, member ~ "Property"));
-    else
-        return watchMember!member(owner);
-}
+enum juiceIsCopy(T) = is(T == immutable)
+    || !(is(T == class) || is(T == interface) || is(T == U*, U) || is(T == V[K], V, K));
 
-/// ditto
+/// More of the words for what went wrong.
 string juiceNotBindableTarget(string file, uint line, string owner, string name)
 {
     return juiceError(file, line, "`" ~ owner ~ "." ~ name
@@ -284,6 +271,11 @@ string juiceNoBindingSource(string file, uint line, string path)
                       ~ " declared with mixin Bindable");
 }
 
+/// ditto
+string juiceNoPath(string file, uint line, string path)
+{
+    return juiceError(file, line, "there is no `" ~ path ~ "` here");
+}
 
 unittest
 {
@@ -574,11 +566,7 @@ void setJuiceProperty(V)(CherryObject target,
                          string file,
                          uint line)
 {
-    auto property = PropertyRegistry.get().find(owner, name);
-
-    if (property is null)
-        throw new JUICEException(file, line,
-            owner.name ~ " has no property named '" ~ name ~ "'");
+    auto property = juiceProperty(owner, name, file, line);
 
     static if (__traits(isArithmetic, V) && !is(V == bool))
     {
@@ -588,6 +576,19 @@ void setJuiceProperty(V)(CherryObject target,
     {
         target.setValue(property, Value(value));
     }
+}
+
+/// The attached property itself, for a binding of it.
+immutable(Property) juiceProperty(immutable(RttiClassType) owner, string name,
+                                  string file, uint line)
+{
+    auto property = PropertyRegistry.get().find(owner, name);
+
+    if (property is null)
+        throw new JUICEException(file, line,
+            owner.name ~ " has no property named '" ~ name ~ "'");
+
+    return property;
 }
 
 /*

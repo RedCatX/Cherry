@@ -1610,8 +1610,10 @@ private:
             {
                 _value = ValueToken(_file, _line, ValueToken.Type.expressionBinding, "");
                 _exprText = "";
+                _exprNames = null;
                 doExpression();
                 _value.text = _exprText;
+                _value.names = _exprNames;
                 checkToken(Token.Type.rightBrace);
             }
             else if (peekToken().type == Token.Type.identifier)
@@ -1928,6 +1930,7 @@ private:
         }
         else if (token.type == Token.Type.identifier)
         {
+            _exprNames ~= ValueToken.Name(_exprText.length, token.data.identifier.length);
             _exprText ~= token.data.identifier;
             pushValue(ValueToken(_file, _line, ValueToken.Type.identifier, token.data.identifier));
         }
@@ -2126,6 +2129,10 @@ private:
     Token          _curToken;
     ValueToken     _value;
     string         _exprText;
+
+    // Where the names are in it.
+    ValueToken.Name[] _exprNames;
+
     int            _leftBraceCount;
 }
 

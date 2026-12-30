@@ -340,16 +340,8 @@ struct JuiceCompiler
 
                         if (bound)
                         {
-                            // An attached property is written through the
-                            // registry, which takes a value rather than a
-                            // connection; binding one needs a target property
-                            // object the generated code can name, and it has
-                            // none.
-                            if (!_stack[$-1].owner.empty)
-                                assert(false, "attached properties cannot be bound yet");
-
-                            _output ~= assignBinding(_stack[$-2].name, _stack[$-1].name,
-                                                     _stack[$-1].line);
+                            _output ~= assignBinding(_stack[$-2].name, _stack[$-1].owner,
+                                                     _stack[$-1].name, _stack[$-1].line);
                         }
                         else if (_stack[$-1].owner.empty)
                             _output ~= assignLiteral(_stack[$-2].name, _stack[$-1].name, _parser.value.text);
@@ -482,143 +474,157 @@ private:
     * A property put under a binding.
     *
     * What is emitted is a call to bindTo with three parts worked out here: the
-    * target property object, an expression that reads the source, and a watch
-    * for every source the markup named.  The path never travels as a string --
-    * it goes into the generated code as an expression, which is what makes a
+    * target property object, an expression that reads the source, and for a
+    * two-way binding an assignment to it.  The path never travels as a string to
+    * be looked up -- it goes into the generated code as D, which is what makes a
     * misspelling a build error rather than a binding that quietly never fires.
     */
-    string assignBinding(string obj, string prop, uint line)
+    string assignBinding(string obj, string owner, string prop, uint line)
     {
-        immutable kind = _parser.value.type;
+        const value = _parser.value;
         // No check for a two-way expression: the grammar takes `@@` only with
         // an identifier, so the parser has already refused one.
-        immutable twoWay = kind == ValueToken.Type.doubleBinding;
-        immutable isExpression = kind == ValueToken.Type.expressionBinding;
+        immutable twoWay = value.type == ValueToken.Type.doubleBinding;
 
-        immutable target = "typeof(" ~ obj ~ ")." ~ prop ~ "Property";
-        string read = _parser.value.text;
-        immutable where = text(line, ", ", dStringLiteral(read));
+        string result;
+        string target;
 
-        string result =
-            "static assert(__traits(hasMember, typeof(" ~ obj ~ "), "
-          ~ dStringLiteral(prop ~ "Property") ~ "), juiceNotBindableTarget(__fn, "
-          ~ text(line, ", typeof(", obj, ").stringof, ", dStringLiteral(prop)) ~ "));
-";
-
-        // The expression's own text is already the D that means it; the
-        // reverse-polish form beside it is read only to find what to listen to.
-        string[] paths = isExpression ? bindablePaths() : [read];
-
-        immutable mode = twoWay ? "BindingMode.twoWay" : "BindingMode.oneWay";
-        immutable write = twoWay
-            ? "(Value __v) { " ~ read ~ " = __v.get!(typeof(" ~ read ~ ")); }"
-            : "null";
-
-        string sources;
-
-        if (isExpression)
-        {
-            // Which identifiers are sources is settled where the types are, so
-            // each candidate is offered under a static if and the constants --
-            // an enum member sits in an expression exactly like a path does --
-            // simply do not join the list.
-            immutable list = "__sources" ~ text(++_bindingCount);
-
-            result ~= "SourceWatch[] " ~ list ~ ";
-";
-
-            string anyWatchable;
-
-            foreach (path; paths)
-            {
-                immutable watch = watchFor(path);
-
-                result ~= "static if (__traits(compiles, " ~ watch ~ ")) "
-                        ~ list ~ " ~= " ~ watch ~ ";
-";
-
-                if (anyWatchable.length)
-                    anyWatchable ~= " || ";
-
-                anyWatchable ~= "__traits(compiles, " ~ watch ~ ")";
-            }
-
-            result ~= "static assert(" ~ anyWatchable ~ ", juiceNoBindingSource(__fn, "
-                    ~ where ~ "));
-";
-
-            sources = list;
-        }
+        if (owner.length)
+            target = "juiceProperty(getRtti!(" ~ owner ~ ")(), " ~ dStringLiteral(prop)
+                   ~ ", __fn, " ~ text(line) ~ ")";
         else
         {
-            immutable watch = watchFor(read);
-
-            result ~= "static assert(__traits(compiles, " ~ watch
-                    ~ "), juiceNoBindingSource(__fn, " ~ where ~ "));
-";
-
-            sources = watch;
+            target = "typeof(" ~ obj ~ ")." ~ prop ~ "Property";
+            result = "static assert(__traits(hasMember, typeof(" ~ obj ~ "), "
+                   ~ dStringLiteral(prop ~ "Property") ~ "), juiceNotBindableTarget(__fn, "
+                   ~ text(line, ", typeof(", obj, ").stringof, ", dStringLiteral(prop)) ~ "));\n";
         }
+
+        // Which of the names are sources is settled where the types are.  An
+        // enum member sits in an expression exactly like a path does, so it is
+        // enough for one of them to be something to listen to.
+        string anySource;
+
+        foreach (name; value.names)
+        {
+            immutable path = value.text[name.start .. name.start + name.length];
+
+            result ~= "static assert(is(typeof(" ~ path ~ ")), juiceNoPath(__fn, "
+                    ~ text(line, ", ", dStringLiteral(path)) ~ "));\n";
+
+            if (anySource.length)
+                anySource ~= " || ";
+
+            anySource ~= isSource(path);
+        }
+
+        result ~= "static assert(" ~ (anySource.length ? anySource : "false")
+                ~ ", juiceNoBindingSource(__fn, "
+                ~ text(line, ", ", dStringLiteral(value.text)) ~ "));\n";
+
+        immutable source = value.text;
+        immutable write = twoWay
+            ? "(Value __v) { " ~ source ~ " = __v.get!(typeof(" ~ source ~ ")); }"
+            : "null";
 
         return result
-             ~ "bindTo(" ~ obj ~ ", " ~ target ~ ", " ~ mode
-             ~ ", () => Value(" ~ read ~ "), " ~ write ~ ", " ~ sources ~ ");";
+             ~ "bindTo(" ~ obj ~ ", " ~ target
+             ~ ", " ~ (twoWay ? "BindingMode.twoWay" : "BindingMode.oneWay")
+             ~ ", (ref Trail __trail) => Value(" ~ withPaths(value, path => readPath(path))
+             ~ "), " ~ write ~ ");";
     }
 
-   /*
-    * The watch for one path.
-    *
-    * Everything before the last dot names what to listen to, the rest names
-    * which of its properties; a path with no dot is a member of the object the
-    * generated code is landing in, which is what an unqualified name means in D
-    * there anyway.
-    *
-    * Which *kind* of source it turns out to be -- a framework property or a
-    * member of a Bindable class -- is decided by juiceWatch where the types
-    * are, not here.
-    */
-    string watchFor(string path)
+    /// The text of a binding with something else in place of every name in it.
+    static string withPaths(const ValueToken value, string delegate(string path) replacement)
     {
-        size_t dot = path.length;
+        string result;
+        size_t end;
 
-        foreach (i; 0 .. path.length)
-            if (path[i] == '.')
-                dot = i;
-
-        immutable owner = dot < path.length ? path[0 .. dot] : "this";
-        immutable member = dot < path.length ? path[dot + 1 .. $] : path;
-
-        return "juiceWatch!" ~ dStringLiteral(member) ~ "(" ~ owner ~ ")";
-    }
-
-   /*
-    * The distinct identifiers an expression binding mentions.
-    *
-    * Candidates, not sources: `Enum.Value1` appears in the token stream exactly
-    * as `person.name` does, and only the generated code can tell them apart.
-    * Duplicates are dropped so a path named twice is listened to once.
-    */
-    string[] bindablePaths()
-    {
-        string[] found;
-
-        foreach (token; _parser.value.expression)
+        foreach (name; value.names)
         {
-            if (token.type != ValueToken.Type.identifier)
-                continue;
-
-            immutable path = token.get!string;
-            bool seen;
-
-            foreach (already; found)
-                if (already == path)
-                    seen = true;
-
-            if (!seen)
-                found ~= path;
+            result ~= value.text[end .. name.start];
+            end = name.start + name.length;
+            result ~= replacement(value.text[name.start .. end]);
         }
 
-        return found;
+        return result ~ value.text[end .. $];
+    }
+
+    /// The names a path consists of.
+    static string[] linksOf(string path)
+    {
+        string[] result;
+        size_t start;
+
+        foreach (i; 0 .. path.length)
+        {
+            if (path[i] == '.')
+            {
+                result ~= path[start .. i];
+                start = i + 1;
+            }
+        }
+
+        return result ~ path[start .. $];
+    }
+
+   /*
+    * The D that reads a path and notes down each of its links as something to
+    * listen to.
+    *
+    * `person.address.city` is read name by name, each from the object the one
+    * before has given.  Where that begins depends on what the names mean: with
+    * `person` in the usual case, and later where a module or a class comes first.
+    * All the possibilities are written out as strings, and the one that fits is
+    * mixed in.  If none does the path is a constant, and stays what it is.
+    */
+    static string readPath(string path)
+    {
+        immutable names = linksOf(path).idup;
+
+        string result = "mixin(";
+        string prefix;
+
+        foreach (i, name; names)
+        {
+            prefix ~= (i ? "." : "") ~ name;
+
+            string read = i == 0
+                ? "followHead!" ~ dStringLiteral(name) ~ "(__trail, this, " ~ name ~ ")"
+                : prefix;
+
+            foreach (next; names[i + 1 .. $])
+                read = "followLink!(" ~ dStringLiteral(next) ~ ", __o => __o." ~ next
+                     ~ ")(__trail, " ~ read ~ ")";
+
+            result ~= "is(typeof(" ~ prefix ~ ")) ? `" ~ read ~ "` : ";
+        }
+
+        return result ~ "`" ~ path ~ "`)";
+    }
+
+   /*
+    * The condition for a path to be a source: its last link says when it
+    * changes.  Where that link belongs to a value and not to an object, it
+    * changes along with the value: `bounds.width` when `bounds` does.
+    */
+    static string isSource(string path)
+    {
+        immutable names = linksOf(path).idup;
+
+        string result = "announces!(typeof(this), " ~ dStringLiteral(names[0]) ~ ")";
+        string owner = names[0];
+
+        foreach (name; names[1 .. $])
+        {
+            immutable type = "typeof(" ~ owner ~ ")";
+
+            result = "(is(" ~ type ~ ") && (announces!(" ~ type ~ ", " ~ dStringLiteral(name)
+                   ~ ") || juiceIsCopy!(" ~ type ~ ") && " ~ result ~ "))";
+            owner ~= "." ~ name;
+        }
+
+        return result;
     }
 
     string assignLiteral(string obj, string prop, string lexeme)
@@ -722,7 +728,6 @@ private:
             ~ ")(), " ~ dStringLiteral(prop) ~ ", " ~ expr ~ ", __fn," ~ text(line) ~ ");";
     }
 
-    uint          _bindingCount;
     Parser!string _parser;
     string[]      _output;
     StackItem[]   _stack;

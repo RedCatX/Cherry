@@ -487,35 +487,6 @@ package Value valueOf(T)(T value)
         return Value(value);
 }
 
-/*
- * A property as the names in a class show it: `width` is one when there is a
- * `widthProperty` beside it.  One whose name is a keyword of D is written with an
- * underscore and has none in the other name: `template_`, `templateProperty`.
- */
-package enum isPropertyOf(T, string name) =
-    __traits(compiles, { immutable(Property) p = __traits(getMember, T, keyOf!name); });
-
-/// ditto
-private enum keyOf(string name) = (name[$ - 1] == '_' ? name[0 .. $ - 1] : name) ~ "Property";
-
-/// ditto
-package template propertyOf(T, string name)
-{
-    @property immutable(Property) propertyOf()
-    {
-        return __traits(getMember, T, keyOf!name);
-    }
-}
-
-/// ditto
-package alias PropertyTypeOf(T, string name) = typeof(__traits(getMember, T.init, name));
-
-/// ditto
-package enum isSettableOf(T, string name) = isPropertyOf!(T, name)
-    && __traits(compiles, (T control, PropertyTypeOf!(T, name) value) {
-        __traits(getMember, control, name) = value;
-    });
-
 /// One property and what it is to be: a value, or how to work one out.
 package final class Setter
 {

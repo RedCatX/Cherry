@@ -1068,6 +1068,60 @@ private MetadataTable*[const(void)*] s_tables;
 private const(void)*                 s_lastClass;
 private MetadataTable*               s_lastTable;
 
+/**
+ * Whether a class has a property under this name: `width` is one when there is a
+ * `widthProperty` beside it.
+ *
+ * One whose name is a keyword of D is written with an underscore and has none in
+ * the other name: `template_`, `templateProperty`.
+ */
+enum isPropertyOf(T, string name) =
+    __traits(compiles, { immutable(Property) p = __traits(getMember, T, keyOf!name); });
+
+/// ditto
+private enum keyOf(string name) = (name[$ - 1] == '_' ? name[0 .. $ - 1] : name) ~ "Property";
+
+/// The property a class has under this name.
+template propertyOf(T, string name)
+{
+    @property immutable(Property) propertyOf()
+    {
+        return __traits(getMember, T, keyOf!name);
+    }
+}
+
+/// The type of its values, as the class shows them.
+alias PropertyTypeOf(T, string name) = typeof(__traits(getMember, T.init, name));
+
+/// Whether it can be assigned as well.
+enum isSettableOf(T, string name) = isPropertyOf!(T, name)
+    && __traits(compiles, (T control, PropertyTypeOf!(T, name) value) {
+        __traits(getMember, control, name) = value;
+    });
+
+unittest
+{
+    import cherry.core.obj : CherryObject;
+
+    static class Named : CherryObject
+    {
+        static immutable(Property) depthProperty, versionProperty, shutProperty;
+
+        @property int depth() const { return 0; }
+        @property void depth(int value) { }
+        @property int version_() const { return 0; }
+        @property void version_(int value) { }
+        @property bool shut() const { return false; }
+
+        int plain;
+    }
+
+    static assert(isPropertyOf!(Named, "depth") && isSettableOf!(Named, "depth"));
+    static assert(is(PropertyTypeOf!(Named, "depth") == int));
+    static assert(isPropertyOf!(Named, "version_") && !isPropertyOf!(Named, "plain"));
+    static assert(isPropertyOf!(Named, "shut") && !isSettableOf!(Named, "shut"));
+}
+
 /*
  * The metadata of a property for the class an object really is.
  *

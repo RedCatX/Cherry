@@ -10,11 +10,14 @@ module cherry.core.binding;
  * to walk one -- which is also why the same Binding will serve a runtime markup
  * loader unchanged, once something can hand it closures built from RTTI.
  *
+ * What there is to listen to turns up while the closure reads: it does so by way
+ * of a Trail, which notes down every object it comes past.
+ *
  * Two kinds of source reach it through the same door.  A framework object
  * announces changes through CherryObject.onPropertyChanged, one event carrying
  * whichever property moved; a plain class marked with the Bindable mixin below
  * announces through one event per property.  The compiler picks between them
- * and hands Binding a subscribe/unsubscribe pair either way, so nothing here
+ * and hands over a subscribe/unsubscribe pair either way, so nothing in Binding
  * knows which it got.
  */
 
@@ -43,11 +46,9 @@ enum BindingMode
 /**
  * One thing a binding listens to.
  *
- * A binding may have several: `@{ a.b + c.d }` has to recompute when either
- * side moves, and a single path is just the case of one.  Wrapping the
- * subscription in an object is what lets the two kinds of source -- a framework
- * property and a Bindable member -- reach Binding through the same door, and
- * what lets a binding hold as many as the markup named.
+ * Wrapping the subscription in an object is what lets the two kinds of source --
+ * a framework property and a Bindable member -- reach Binding through the same
+ * door, and what lets a binding hold as many as there are on its way.
  */
 interface SourceWatch
 {
@@ -56,6 +57,251 @@ interface SourceWatch
 
     /// Stops.  Must take off the very handler that was attached.
     void detach(void delegate() handler);
+}
+
+/**
+ * Reads the value of a binding, and finds out on the way what the binding has to
+ * listen to.
+ *
+ * `person.address.city` changes when the city does, and just as well when the
+ * person moves or when somebody else takes the place of the person.  So every
+ * link of the path is listened to, each on the object it was read from.  That
+ * may be another object the next time, and in an expression with a condition
+ * another path, so the list is put together anew with every reading.
+ *
+ * ---
+ * bindTo(label, Label.textProperty, BindingMode.oneWay,
+ *        (ref Trail trail) => Value(trail.follow!"person.address.city"(this)));
+ * ---
+ */
+struct Trail
+{
+   /**
+    * Reads along a path that starts at an object, by members that anybody may
+    * use.
+    *
+    * A link that does not announce its changes, such as a plain field, is read
+    * and nothing more; see announces.
+    */
+    auto follow(string path, Owner)(Owner owner)
+    {
+        enum name = firstOfPath(path);
+        alias read = (Owner owner) => __traits(getMember, owner, name);
+
+        static if (name.length == path.length)
+            return followLink!(name, read)(this, owner);
+        else
+            return follow!(path[name.length + 1 .. $])(followLink!(name, read)(this, owner));
+    }
+
+    /// Reads a property that is not known by a name, but at run time only.
+    Value get(CherryObject source, immutable(Property) property)
+    {
+        if (source is null)
+        {
+            _isBroken = true;
+            return Value.init;
+        }
+
+        note(source, property.name, property, () => watchProperty(source, property));
+        return source.getValue(property);
+    }
+
+   /**
+    * Whether a path has led through an object that is not there.
+    *
+    * What was read is worth nothing then, and neither is what was made of it.
+    * The binding goes without a value until there is a way again.
+    */
+    @property bool isBroken() const pure nothrow @nogc
+    {
+        return _isBroken;
+    }
+
+    /// Where to note down what is read.  Not needed for a path on which nothing
+    /// announces anything.
+    package(cherry) Links* links;
+
+private:
+    void watch(string name, Owner)(Owner owner)
+    {
+        static if (isAnnouncedProperty!(Owner, name))
+            note(owner, name, propertyOf!(Owner, name),
+                 () => watchProperty(owner, propertyOf!(Owner, name)));
+        else
+            note(cast(Object) owner, name, null, () => watchMember!name(owner));
+    }
+
+    void note(Object source, string member, immutable(Property) property,
+              scope SourceWatch delegate() watch)
+    {
+        links.note(source, member, property, watch);
+    }
+
+    bool _isBroken;
+}
+
+/**
+ * Whether objects of this class say when the member changes: it is a property of
+ * a framework object, or one that a class has by mixin Bindable.
+ */
+enum announces(Owner, string name) = isAnnouncedProperty!(Owner, name)
+    || ((is(Owner == class) || is(Owner == interface))
+        && __traits(hasMember, Owner, "on" ~ capitalised(name) ~ "Changed"));
+
+private enum isAnnouncedProperty(Owner, string name) =
+    is(Owner : CherryObject) && isPropertyOf!(Owner, name);
+
+/// Whether there is anything to listen to on a path.
+template announcesAny(Owner, string path)
+{
+    private enum name = firstOfPath(path);
+
+    static if (announces!(Owner, name))
+        enum announcesAny = true;
+    else static if (name.length == path.length)
+        enum announcesAny = false;
+    else
+        enum announcesAny = announcesAny!(typeof(__traits(getMember, Owner.init, name)),
+                                          path[name.length + 1 .. $]);
+}
+
+/// The name a path begins with.
+string firstOfPath(string path) pure nothrow @safe @nogc
+{
+    foreach (i, ch; path)
+        if (ch == '.')
+            return path[0 .. i];
+
+    return path;
+}
+
+/**
+ * One link of a path: reads a member of an object, and has it listened to.
+ *
+ * What Trail.follow does for every name of its path.  It is by itself for code
+ * that can read what others cannot, such as the fields of its own class: the
+ * reading is handed over along with the name.
+ */
+auto followLink(string name, alias read, Owner)(ref Trail trail, Owner owner)
+{
+    alias Result = typeof(read(owner));
+
+    static if (is(typeof(owner is null)) && !is(Owner == E[], E))
+    {
+        if (owner is null)
+        {
+            trail._isBroken = true;
+
+            // Something for the rest of the expression to work with.  Not 0,
+            // because it may divide by it before the outcome is thrown away.
+            static if (__traits(isIntegral, Result) && !is(Result == enum))
+                return cast(Result) 1;
+            else
+                return Result.init;
+        }
+    }
+
+    static if (announces!(Owner, name))
+        trail.watch!name(owner);
+
+    return read(owner);
+}
+
+/// The first link of a path, where the value has been read already.
+Head followHead(string name, Owner, Head)(ref Trail trail, Owner owner, Head value)
+{
+    static if (announces!(Owner, name))
+        trail.watch!name(owner);
+
+    return value;
+}
+
+/**
+ * What a value was read from, with a subscription for each.
+ *
+ * Kept from one reading to the next: what is read again stays as it is, and what
+ * is not is let go.
+ */
+package(cherry) struct Links
+{
+    /// What to call when any of them changes.
+    this(void delegate() changed)
+    {
+        _changed = changed;
+    }
+
+    @property bool empty() const pure nothrow @nogc
+    {
+        return _links.length == 0;
+    }
+
+    /// To be called before a reading and after it.
+    void start() pure nothrow @nogc
+    {
+        foreach (ref link; _links)
+            link.isUsed = false;
+    }
+
+    /// ditto
+    void finish()
+    {
+        size_t used;
+
+        foreach (ref link; _links)
+        {
+            if (link.isUsed)
+                _links[used++] = link;
+            else
+                link.watch.detach(_changed);
+        }
+
+        if (used == _links.length)
+            return;
+
+        _links[used .. $] = Link.init;
+        _links = _links[0 .. used];
+        _links.assumeSafeAppend();
+    }
+
+    /// Lets go of everything.
+    void release()
+    {
+        start();
+        finish();
+    }
+
+private:
+    void note(Object source, string member, immutable(Property) property,
+              scope SourceWatch delegate() watch)
+    {
+        const key = cast(const(void)*) property;
+
+        foreach (ref link; _links)
+        {
+            if (link.source is source && link.property is key && link.member == member)
+            {
+                link.isUsed = true;
+                return;
+            }
+        }
+
+        auto made = watch();
+        made.attach(_changed);
+        _links ~= Link(source, member, key, made, true);
+    }
+
+    static struct Link
+    {
+        Object       source;
+        string       member;
+        const(void)* property;
+        SourceWatch  watch;
+        bool         isUsed;
+    }
+
+    void delegate() _changed;
+    Link[]          _links;
 }
 
 /**
@@ -76,28 +322,24 @@ final class Binding : PropertyBinding
     *   target = the object whose property follows the source
     *   property = the property on it
     *   mode = which way values travel
-    *   read = pulls the current value out of the source
+    *   read = pulls the current value out of the source, by way of the trail,
+    *          so that there is something to listen to
     *   write = pushes a value back; null for a one-way binding
-    *   sources = everything whose change means the value must be read again
     *   origin = on whose behalf it writes; the program's own, unless it comes
     *            with a style or a template
     */
     this(CherryObject target,
          immutable(Property) property,
          BindingMode mode,
-         Value delegate() read,
-         void delegate(Value) write,
-         SourceWatch[] sources,
+         Value delegate(ref Trail) read,
+         void delegate(Value) write = null,
          ValueOrigin origin = ValueOrigin.local)
     in {
         assert(target !is null);
         assert(property !is null);
         assert(read !is null);
-        assert(sources.length > 0, "a binding with nothing to listen to is an assignment");
         assert(mode == BindingMode.oneWay || write !is null,
                "a two-way binding needs a way back to its source");
-        assert(mode == BindingMode.oneWay || sources.length == 1,
-               "only a single source can be written back to");
     }
     do {
         _target = target;
@@ -105,13 +347,8 @@ final class Binding : PropertyBinding
         _mode = mode;
         _read = read;
         _write = write;
-        _sources = sources;
         _origin = origin;
-
-        _handler = &sourceChanged;
-
-        foreach (source; _sources)
-            source.attach(_handler);
+        _links = Links(&sourceChanged);
     }
 
     /// The object this binding writes into.
@@ -129,30 +366,50 @@ final class Binding : PropertyBinding
     /// ditto
     @property ValueOrigin origin() { return _origin; }
 
-    /// The source's value right now -- what a read of the target resolves to.
-    Value read()
+   /**
+    * The source's value right now -- what a read of the target resolves to.
+    * False when the path leads through an object that is not there.
+    */
+    bool read(out Value value)
     {
-        return _read();
+        _links.start();
+
+        auto trail = Trail(&_links);
+        auto result = _read(trail);
+
+        _links.finish();
+
+        assert(!_links.empty, "a binding with nothing to listen to is an assignment;"
+                            ~ " if the object its path starts from is not there yet,"
+                            ~ " nobody will say when it is");
+
+        if (trail.isBroken)
+            return false;
+
+        value = result;
+        return true;
     }
 
    /**
-    * Sends a value the other way, for a two-way binding.
+    * Sends a value the other way, for a two-way binding.  If there is no way to
+    * the source at the moment, the value is lost.
     *
-    * Guarded against coming straight back: writing to the source raises the
-    * source's own notification, which lands in sourceChanged, which would write
-    * to the target and start again.  One flag covers both directions, because
-    * either of them entered from the other is the loop.
+    * Writing to the source raises the source's own notification, which would
+    * write to the target on the way; whoever calls this does that once it is
+    * over.
     */
     void writeBack(Value value)
     in {
         assert(_mode == BindingMode.twoWay, "a one-way binding has no way back");
     }
     do {
-        if (_settling)
+        Value present;
+
+        if (_isWriting || !read(present))
             return;
 
-        _settling = true;
-        scope (exit) _settling = false;
+        _isWriting = true;
+        scope (exit) _isWriting = false;
 
         _write(value);
     }
@@ -160,33 +417,24 @@ final class Binding : PropertyBinding
     /// Unsubscribes from every source.  Called when the target lets this go.
     void release()
     {
-        foreach (source; _sources)
-            source.detach(_handler);
-
-        _sources = null;
+        _links.release();
     }
 
 private:
     void sourceChanged()
     {
-        if (_settling)
-            return;
-
-        _settling = true;
-        scope (exit) _settling = false;
-
-        _target.applyBoundValue(_property, _origin, _read());
+        if (!_isWriting)
+            _target.updateBound(_property, this);
     }
 
-    CherryObject                   _target;
-    immutable(Property)            _property;
-    BindingMode                    _mode;
-    Value delegate()               _read;
-    void delegate(Value)           _write;
-    SourceWatch[]                  _sources;
-    ValueOrigin                    _origin;
-    void delegate()                _handler;
-    bool                           _settling;
+    CherryObject              _target;
+    immutable(Property)       _property;
+    BindingMode               _mode;
+    Value delegate(ref Trail) _read;
+    void delegate(Value)      _write;
+    ValueOrigin               _origin;
+    Links                     _links;
+    bool                      _isWriting;
 }
 
 /**
@@ -223,7 +471,8 @@ mixin template Bindable(Fields...)
 
     // Brought in here rather than required of the caller: the generated members
     // name Multicast and eventAccessor, and a class that merely imports
-    // cherry.core.binding should not have to know that.
+    // cherry.core.binding, or this one name of it, should not have to know that.
+    import cherry.core.binding : bindableMembers;
     import cherry.core.multicast : Multicast, event, eventAccessor;
 
     static foreach (i; 0 .. Fields.length / 2)
@@ -243,16 +492,23 @@ in {
            "a property is named as its accessor, which starts lowercase: " ~ name);
 }
 do {
+    import std.array : replace;
+
     immutable capital = cast(char)(name[0] - 'a' + 'A');
     immutable field = "_" ~ name;
     immutable signal = "_on" ~ capital ~ name[1 .. $] ~ "Changed";
     immutable accessor = "on" ~ capital ~ name[1 .. $] ~ "Changed";
 
+    // An object is as mutable as whoever holds it; anything else is a copy.
+    enum getter = is(const(T) : T)
+        ? "@property " ~ T.stringof ~ " %() const { return "
+        : "@property inout(" ~ T.stringof ~ ") %() inout { return ";
+
     return
         "private " ~ T.stringof ~ " " ~ field ~ ";\n"
       ~ "private Multicast!(void delegate()) " ~ signal ~ ";\n"
 
-      ~ "@property " ~ T.stringof ~ " " ~ name ~ "() const { return " ~ field ~ "; }\n"
+      ~ getter.replace("%", name) ~ field ~ "; }\n"
 
       ~ "@property void " ~ name ~ "(" ~ T.stringof ~ " value)\n"
       ~ "{\n"
@@ -280,6 +536,7 @@ unittest
     assert(text.canFind("@property void name(string value)"));
     assert(text.canFind("@event auto onNameChanged()"),
            "the accessor a binding subscribes to");
+    assert(bindableMembers!Object("tag").canFind("@property inout(Object) tag() inout"));
     assert(text.canFind("if (_name == value)"), "only an effective change is announced");
 }
 
@@ -389,21 +646,14 @@ do {
     return cast(char)(name[0] - 'a' + 'A') ~ name[1 .. $];
 }
 
-/**
- * Builds a binding and puts it in place -- the one entry point generated code
- * uses, whatever shape the markup had.
- *
- * A single path passes one watch; an expression passes one per source it names.
- * Everything else about them is the same, which is why there is one function.
- */
+/// Builds a binding and puts it in place.  For the parameters see Binding.
 Binding bindTo(CherryObject target,
                immutable(Property) targetProperty,
                BindingMode mode,
-               Value delegate() read,
-               void delegate(Value) write,
-               SourceWatch[] sources...)
+               Value delegate(ref Trail) read,
+               void delegate(Value) write = null)
 {
-    auto binding = new Binding(target, targetProperty, mode, read, write, sources.dup);
+    auto binding = new Binding(target, targetProperty, mode, read, write);
     target.setBinding(targetProperty, binding);
     return binding;
 }
@@ -426,9 +676,8 @@ Binding bindProperty(CherryObject target,
         write = (Value v) { source.setValue(sourceProperty, v); };
 
     return bindTo(target, targetProperty, mode,
-                  () => source.getValue(sourceProperty),
-                  write,
-                  watchProperty(source, sourceProperty));
+                  (ref Trail trail) => trail.get(source, sourceProperty),
+                  write);
 }
 
 version (unittest)
@@ -468,7 +717,7 @@ version (unittest)
         @property void number(int value) { setValue(numberProperty, Value(value)); }
     }
 
-   /// The shape the compiler will emit for a Bindable source.
+    /// What markup makes of `@title` for a Bindable source, in short.
     private Binding bindTitle(Probe target, Model source,
                               BindingMode mode = BindingMode.oneWay)
     {
@@ -478,9 +727,8 @@ version (unittest)
             write = (Value v) { source.title = v.get!string; };
 
         return bindTo(target, Probe.textProperty, mode,
-                      () => Value(source.title),
-                      write,
-                      watchMember!"title"(source));
+                      (ref Trail trail) => Value(trail.follow!"title"(source)),
+                      write);
     }
 }
 
@@ -617,8 +865,8 @@ unittest
 
 unittest
 {
-    // The shape an expression binding takes: one read over several sources, and
-    // a watch on each.  Either moving recomputes the whole thing.
+    // The shape an expression binding takes: one read over several sources.
+    // Either moving recomputes the whole thing.
     auto left = new Model;
     auto right = new Model;
     left.count = 2;
@@ -627,10 +875,7 @@ unittest
     auto probe = new Probe;
 
     bindTo(probe, Probe.numberProperty, BindingMode.oneWay,
-           () => Value(left.count + right.count),
-           null,
-           watchMember!"count"(left),
-           watchMember!"count"(right));
+           (ref Trail trail) => Value(trail.follow!"count"(left) + trail.follow!"count"(right)));
 
     assert(probe.number == 5);
 
@@ -654,6 +899,11 @@ unittest
     static class Plain { int value; }
 
     static assert(!__traits(compiles, watchMember!"value"(new Plain)));
+    static assert(!announces!(Plain, "value") && announces!(Model, "title")
+                  && announces!(Probe, "text"));
+
+    static assert(announcesAny!(Folder, "fixed.title") && announcesAny!(Folder, "model.title"));
+    static assert(!announcesAny!(Plain, "value") && !announcesAny!(Folder, "fixed.classinfo"));
 }
 
 version (unittest)
@@ -663,9 +913,9 @@ version (unittest)
                                   BindingMode mode = BindingMode.oneWay)
     {
         auto binding = new Binding(target, Probe.textProperty, mode,
-                                   () => Value(source.title),
+                                   (ref Trail trail) => Value(trail.follow!"title"(source)),
                                    (Value v) { source.title = v.get!string; },
-                                   [watchMember!"title"(source)], origin);
+                                   origin);
 
         target.setBinding(Probe.textProperty, binding);
         return binding;
@@ -755,4 +1005,190 @@ unittest
 
     probe.clearValue(Probe.textProperty, ValueOrigin.animation);
     assert(probe.text == "assigned");
+}
+
+version (unittest)
+{
+    /// Links to follow: a model that can be another one, in one that can be too.
+    private class Folder
+    {
+        mixin Bindable!(Folder, "inner",
+                        Model,  "model",
+                        bool,   "isShut");
+
+        Model fixed;
+
+        /// How many are listening to what a folder says.
+        @property size_t heard() const
+        {
+            return _onInnerChanged.delegates.length + _onModelChanged.delegates.length
+                 + _onIsShutChanged.delegates.length;
+        }
+    }
+
+    private Model titled(string title, int count = 0)
+    {
+        auto model = new Model;
+        model.title = title;
+        model.count = count;
+        return model;
+    }
+
+    /// How many are listening to a title.
+    private size_t listeners(Model model)
+    {
+        return model._onTitleChanged.delegates.length;
+    }
+}
+
+unittest
+{
+    // Every link counts: the last one, and each of the objects on the way.  What
+    // is not on the way any more is let go.
+    auto first = titled("first"), second = titled("second"), third = titled("third");
+
+    auto inner = new Folder;
+    inner.model = first;
+
+    auto root = new Folder;
+    root.inner = inner;
+
+    auto probe = new Probe;
+    bindTo(probe, Probe.textProperty, BindingMode.oneWay,
+           (ref Trail trail) => Value(trail.follow!"inner.model.title"(root)));
+    assert(probe.text == "first");
+
+    first.title = "first again";
+    assert(probe.text == "first again");
+
+    inner.model = second;
+    assert(probe.text == "second" && listeners(first) == 0 && listeners(second) == 1);
+
+    auto other = new Folder;
+    other.model = third;
+    root.inner = other;
+    assert(probe.text == "third" && listeners(second) == 0 && inner.heard == 0);
+
+    second.title = "nobody is listening";
+    assert(probe.text == "third");
+
+    probe.clearValue(Probe.textProperty);
+    assert(root.heard == 0 && other.heard == 0 && listeners(third) == 0);
+}
+
+unittest
+{
+    // A way that leads through nothing.  The property is what it would be without
+    // the binding, and has its value once there is a way again.
+    auto root = new Folder;
+
+    auto probe = new Probe;
+    probe.setValue(Probe.textProperty, ValueOrigin.style, Value("from the style"));
+
+    bindTo(probe, Probe.textProperty, BindingMode.oneWay,
+           (ref Trail trail) => Value(trail.follow!"inner.model.title"(root)));
+
+    assert(probe.text == "from the style" && probe.hasBinding(Probe.textProperty));
+
+    root.inner = new Folder;
+    assert(probe.text == "from the style");
+
+    root.inner.model = titled("there");
+    assert(probe.text == "there");
+
+    root.inner = null;
+    assert(probe.text == "from the style");
+    assert(probe.valueOrigin(Probe.textProperty) == ValueOrigin.style);
+
+    // Assigning to it takes it off all the same.
+    probe.text = "assigned";
+    assert(!probe.hasBinding(Probe.textProperty) && root.heard == 0);
+}
+
+unittest
+{
+    // In an expression it depends on what is asked.  A path nobody took is not
+    // missing, and is not listened to either; one that was makes the whole of it
+    // worthless, and does no harm on the way there.
+    auto root = new Folder;
+
+    auto probe = new Probe;
+    bindTo(probe, Probe.numberProperty, BindingMode.oneWay,
+           (ref Trail trail) => Value(trail.follow!"isShut"(root)
+                                      ? -1 : 100 / trail.follow!"model.count"(root)));
+    assert(probe.number == 0 && root.heard == 2);
+
+    root.isShut = true;
+    assert(probe.number == -1 && root.heard == 1);
+
+    root.isShut = false;
+    root.model = titled(null, 4);
+    assert(probe.number == 25);
+}
+
+unittest
+{
+    // Two-way.  What is assigned goes to where the path leads now, and nowhere
+    // while it leads to nothing; the binding stays for when it does.
+    auto root = new Folder;
+
+    auto probe = new Probe;
+    bindTo(probe, Probe.textProperty, BindingMode.twoWay,
+           (ref Trail trail) => Value(trail.follow!"model.title"(root)),
+           (Value v) { root.model.title = v.get!string; });
+
+    probe.text = "lost";
+    assert(probe.text == "" && probe.hasBinding(Probe.textProperty));
+
+    auto first = titled("first"), second = titled("second");
+    root.model = first;
+    root.model = second;
+    assert(probe.text == "second");
+
+    probe.text = "typed in";
+    assert(second.title == "typed in" && first.title == "first");
+}
+
+unittest
+{
+    // A source that is changed again by somebody who hears of the first change.
+    auto model = titled("one");
+
+    auto probe = new Probe;
+    bindTitle(probe, model);
+
+    probe.onPropertyChanged ~= (CherryObject sender, immutable(Property) property,
+                                const(Value) oldValue, const(Value) newValue) {
+        if (newValue.get!string == "two")
+            model.title = "three";
+    };
+
+    model.title = "two";
+    assert(probe.text == "three");
+}
+
+unittest
+{
+    // A plain field is read, and the object in it listened to.  Framework objects
+    // and plain ones may take turns.
+    auto root = new Folder;
+    root.fixed = titled("fixed");
+
+    auto probe = new Probe;
+    bindTo(probe, Probe.textProperty, BindingMode.oneWay,
+           (ref Trail trail) => Value(trail.follow!"fixed.title"(root)));
+
+    root.fixed.title = "changed";
+    assert(probe.text == "changed");
+
+    // Two properties of one name, told apart by the object and the property.
+    auto source = new Probe;
+    source.number = 2;
+
+    auto sum = new Probe;
+    bindTo(sum, Probe.numberProperty, BindingMode.oneWay,
+           (ref Trail trail) => Value(trail.get(source, Probe.numberProperty).get!int
+                                      + trail.follow!"number"(source)));
+    source.number = 5;
+    assert(sum.number == 10);
 }

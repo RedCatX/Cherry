@@ -28,7 +28,10 @@ version (unittest)
     {
         mixin Bindable!(string, "caption",
                         int,    "left",
-                        int,    "right");
+                        int,    "right",
+                        Model,  "next");
+
+        Model plain;
     }
 
    /// A framework object to bind into, and sometimes out of.
@@ -45,16 +48,35 @@ version (unittest)
             sizeMeta.defaultValue = Value(0);
             sizeProperty = Property.register("size", getRtti!int(),
                                              getRtti!Panel(), sizeMeta);
+
+            PropertyMetadata extentMeta;
+            extentMeta.defaultValue = Value(Extent());
+            extentProperty = Property.register("extent", getRtti!Extent(),
+                                               getRtti!Panel(), extentMeta);
+
+            slotProperty = Property.registerAttached("slot", getRtti!int(),
+                                                     getRtti!Panel(), sizeMeta);
         }
 
         static immutable(Property) titleProperty;
         static immutable(Property) sizeProperty;
+        static immutable(Property) extentProperty;
+        static immutable(Property) slotProperty;
 
         @property string title() const { return getValue(titleProperty).get!string; }
         @property void title(string v) { setValue(titleProperty, Value(v)); }
 
         @property int size() const { return getValue(sizeProperty).get!int; }
         @property void size(int v) { setValue(sizeProperty, Value(v)); }
+
+        @property Extent extent() const { return getValue(extentProperty).get!Extent; }
+        @property void extent(Extent v) { setValue(extentProperty, Value(v)); }
+    }
+
+    private struct Extent
+    {
+        int wide;
+        int high;
     }
 }
 
@@ -223,6 +245,27 @@ unittest
                 `View { size: @person.missing }`, "t.juice", __LINE__));
         }
 
+        // The path is there and leads to something nobody hears of.
+        void silentSource()()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `View { size: @person.plain.next.plain }`, "t.juice", __LINE__));
+        }
+
+        // Neither does one that begins with nothing at all.
+        void noSource()()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `View { size: @{ persn.left + 1 } }`, "t.juice", __LINE__));
+        }
+
+        // An expression of constants never changes.
+        void constant()()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `View { size: @{ Sizes.step + 1 } }`, "t.juice", __LINE__));
+        }
+
         // And one that is fine, so the refusals above are shown to be about
         // what they claim and not about the shape of the test.
         void good()()
@@ -238,6 +281,130 @@ unittest
                   "binding into a plain field must not compile");
     static assert(!__traits(compiles, view.badSource()),
                   "binding to a name the model does not have must not compile");
+    static assert(!__traits(compiles, view.silentSource()));
+    static assert(!__traits(compiles, view.noSource()));
+    static assert(!__traits(compiles, view.constant()));
     static assert(__traits(compiles, view.good()),
                   "and a well-formed one still does");
+}
+
+unittest
+{
+    // A path is followed link by link, wherever it leads at the moment.  The
+    // first object may be a field nobody else can see.
+    static class View : Panel
+    {
+        private Model person;
+
+        this(Model model)
+        {
+            person = model;
+            mixin(JuiceCompiler.loadFromText(
+                `View {
+                     title: @person.next.next.caption,
+                     size: @{ person.next.left + 1 }
+                 }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto model = new Model;
+    auto view = new View(model);
+    assert(view.title == "" && view.size == 0, "there is no way there yet");
+
+    auto near = new Model;
+    near.left = 1;
+    model.next = near;
+    assert(view.title == "" && view.size == 2);
+
+    near.next = new Model;
+    near.next.caption = "far";
+    assert(view.title == "far");
+
+    auto other = new Model;
+    other.next = new Model;
+    other.next.caption = "elsewhere";
+    other.left = 10;
+    model.next = other;
+    assert(view.title == "elsewhere" && view.size == 11);
+
+    near.next.caption = "nobody is listening";
+    near.left = 100;
+    assert(view.title == "elsewhere" && view.size == 11);
+
+    model.next = null;
+    assert(view.title == "" && view.size == 0);
+}
+
+unittest
+{
+    // Two-way along a path: what is assigned goes to the object that is at the
+    // end of it now.
+    static class View : Panel
+    {
+        Model person;
+
+        this(Model model)
+        {
+            person = model;
+            mixin(JuiceCompiler.loadFromText(
+                `View { title: @@person.next.caption }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto model = new Model;
+    auto view = new View(model);
+
+    view.title = "nowhere to go";
+    assert(view.title == "");
+
+    model.next = new Model;
+    view.title = "typed in";
+    assert(model.next.caption == "typed in" && view.title == "typed in");
+}
+
+unittest
+{
+    // A path that starts with a property of the object itself, and one that ends
+    // inside of a value.
+    static class View : Panel
+    {
+        Panel other;
+
+        this(Panel source)
+        {
+            other = source;
+            mixin(JuiceCompiler.loadFromText(
+                `View { title: @{ size > 5 ? "big" : "small" }, size: @other.extent.wide }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto source = new Panel;
+    auto view = new View(source);
+    assert(view.title == "small");
+
+    source.extent = Extent(7, 1);
+    assert(view.size == 7 && view.title == "big");
+}
+
+unittest
+{
+    // An attached property can be bound like any other.
+    static class View : Panel
+    {
+        Model person;
+
+        this(Model model)
+        {
+            person = model;
+            mixin(JuiceCompiler.loadFromText(
+                `View { Panel.slot: @person.left }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto model = new Model;
+    auto view = new View(model);
+
+    model.left = 3;
+    assert(view.getValue(Panel.slotProperty).get!int == 3);
 }

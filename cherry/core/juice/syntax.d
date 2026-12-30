@@ -120,6 +120,7 @@ struct ValueToken
             type == Type.doubleBinding)
         {
             _data._string = text;
+            _names = [Name(0, text.length)];
         }
         else 
             _text = text;
@@ -306,6 +307,28 @@ struct ValueToken
         return _expression;
     }
 
+    /// Where a name stands in the text.
+    static struct Name
+    {
+        size_t start;
+        size_t length;
+    }
+
+   /**
+    * The names in the text of a binding, in order: `person.name` is one.  What
+    * else there is in it are operators and literals.
+    */
+    @property const(Name)[] names() const pure @safe nothrow
+    {
+        return _names;
+    }
+
+    /// ditto, for the parser
+    package @property void names(Name[] value) pure @safe nothrow
+    {
+        _names = value;
+    }
+
     void addToExpr(ValueToken part)
     in {
         assert(_type == Type.expression || _type == Type.expressionBinding);
@@ -418,6 +441,7 @@ private:
     // could not be built at compile time at all, which is where the markup is
     // read.  The cost is a slice per token, all of them parse-time objects.
     ValueToken[] _expression;
+    Name[] _names;
     Type   _type;
 
     void conversionError(string type) const

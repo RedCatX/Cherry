@@ -51,8 +51,9 @@ enum ValueOrigin : ubyte
  */
 interface PropertyBinding
 {
-    /// The source's value right now.
-    Value read();
+    /// The source's value right now.  False if there is none, because the way to
+    /// the source leads through an object that is not there.
+    bool read(out Value value);
 
     /// Whether writes to the target travel back to the source.
     @property bool twoWay();
@@ -61,7 +62,8 @@ interface PropertyBinding
     /// plain value would.
     @property ValueOrigin origin();
 
-    /// Sends a value to the source.  Only ever called on a two-way binding.
+    /// Sends a value to the source, or drops it when there is no way to one.
+    /// Only ever called on a two-way binding.
     void writeBack(Value value);
 
     /// Unsubscribes from the source; the target is letting go.
@@ -195,7 +197,7 @@ class CherryObject : DispatcherObject
         if (binding !is null && binding.twoWay)
         {
             binding.writeBack(value);
-            store(property, binding.origin, binding.read());
+            updateBound(property, binding);
             return;
         }
 
@@ -284,7 +286,12 @@ class CherryObject : DispatcherObject
         // The connection goes with the value: clearing a bound property is how
         // you take the binding off.
         releaseBinding(property, origin);
+        dropValue(property, origin);
+    }
 
+    /// The same for the value alone, whoever keeps writing it.
+    private void dropValue(immutable(Property) property, ValueOrigin origin)
+    {
         size_t index;
         immutable isLocal = origin == ValueOrigin.local;
 
@@ -355,6 +362,9 @@ class CherryObject : DispatcherObject
     * is stored the way an assignment would store it, so validation, coercion and
     * the change notifications all apply -- a bound value is an ordinary value
     * that something else keeps writing.
+    *
+    * While the binding has no value to bring, the property is what it would be
+    * without the binding.
     */
     void setBinding(immutable(Property) property, PropertyBinding binding)
     in {
@@ -371,7 +381,7 @@ class CherryObject : DispatcherObject
         releaseBinding(property, binding.origin);
 
         _bindings[bindingKey(property, binding.origin)] = binding;
-        store(property, binding.origin, binding.read());
+        updateBound(property, binding);
     }
 
    /**
@@ -412,15 +422,29 @@ class CherryObject : DispatcherObject
     }
 
    /*
-    * The way a binding writes the value it just pulled from its source.
+    * Takes over what a binding has to say now.
     *
     * Straight to the store, bypassing the redirection in setValue: this *is*
     * the binding writing, so sending it back round would be the loop the
     * binding guards against.
+    *
+    * One that was taken off while the news of a change went round may still hear
+    * of it, and has nothing to say here any more.
     */
-    package void applyBoundValue(immutable(Property) property, ValueOrigin origin, Value value)
+    package void updateBound(immutable(Property) property, PropertyBinding binding)
     {
-        store(property, origin, value);
+        immutable origin = binding.origin;
+        auto bound = bindingKey(property, origin) in _bindings;
+
+        if (bound is null || *bound !is binding)
+            return;
+
+        Value value;
+
+        if (binding.read(value))
+            store(property, origin, value);
+        else
+            dropValue(property, origin);
     }
 
 protected:
@@ -777,7 +801,8 @@ private:
 
    /*
     * The binding that wrote the value in effect, or null when nothing did or the
-    * value is a plain one.
+    * value is a plain one.  A binding that has no value at the moment counts as
+    * if it had, for it keeps the place.
     *
     * Guarded on the table being non-empty, so an object with no bindings pays
     * one length read on the way past.
@@ -789,11 +814,14 @@ private:
             return null;
 
         ValueOrigin origin;
-        if (findOwnValue(property, origin, limit) is null)
-            return null;
+        findOwnValue(property, origin, limit);
 
-        auto bound = bindingKey(property, origin) in _bindings;
-        return bound is null ? null : *bound;
+        // Without a value the origin is default_, and everything is looked at.
+        for (int place = limit; place >= origin; --place)
+            if (auto bound = bindingKey(property, cast(ValueOrigin) place) in _bindings)
+                return *bound;
+
+        return null;
     }
 
     static uint bindingKey(immutable(Property) property, ValueOrigin origin) pure nothrow
