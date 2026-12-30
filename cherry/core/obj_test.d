@@ -660,3 +660,141 @@ unittest
     assertThrown!Exception(gauge.clearValue(Gauge.levelKey.property));
     assert(gauge.getValue(Gauge.levelKey.property) == Value(7));
 }
+
+/**
+ * A number held between two others, which can change as well.
+ */
+final class Between : CherryObject
+{
+    shared static this()
+    {
+        PropertyMetadata lowMeta;
+        lowMeta.defaultValue = Value(0);
+        lowMeta.onPropertyChanged ~= &limitChanged;
+        lowProperty = Property.register("low", getRtti!int(), getRtti!Between(), lowMeta);
+
+        PropertyMetadata highMeta;
+        highMeta.defaultValue = Value(10);
+        highMeta.onPropertyChanged ~= &limitChanged;
+        highProperty = Property.register("high", getRtti!int(), getRtti!Between(), highMeta);
+
+        PropertyMetadata numberMeta;
+        numberMeta.defaultValue = Value(3);
+        numberMeta.onCoerceValue = &withinLimits;
+        numberProperty = Property.register("number", getRtti!int(), getRtti!Between(), numberMeta);
+    }
+
+    static immutable(Property) lowProperty;
+    static immutable(Property) highProperty;
+    static immutable(Property) numberProperty;
+
+    @property int number() const { return getValue(numberProperty).get!int; }
+
+    void limits(int low, int high)
+    {
+        setValue(lowProperty, Value(low));
+        setValue(highProperty, Value(high));
+    }
+
+private:
+    static Value withinLimits(Object obj, Value value)
+    {
+        auto self = cast(Between) obj;
+        immutable low = self.getValue(lowProperty).get!int;
+        immutable high = self.getValue(highProperty).get!int;
+        immutable number = value.get!int;
+
+        return Value(number < low ? low : number > high ? high : number);
+    }
+
+    static void limitChanged(const(Object) obj, const(Value), const(Value))
+    {
+        (cast(Between) cast() obj).coerceValue(numberProperty);
+    }
+}
+
+unittest
+{
+    // A value that did not fit comes back when there is room for it, whichever was
+    // assigned first.
+    auto b = new Between;
+    int[2][] heard;
+    b.onPropertyChanged ~= (CherryObject, immutable(Property) property, const(Value) was, const(Value) now) {
+        if (property is Between.numberProperty)
+            heard ~= [was.get!int, now.get!int];
+    };
+
+    b.setValue(Between.numberProperty, Value(50));
+    assert(b.number == 10 && heard == [[3, 10]]);
+
+    b.setValue(Between.highProperty, Value(40));
+    assert(b.number == 40 && heard == [[3, 10], [10, 40]]);
+
+    b.setValue(Between.highProperty, Value(100));
+    assert(b.number == 50);
+
+    // With nothing in its way it changes with none of them any more.
+    heard = null;
+    b.setValue(Between.highProperty, Value(200));
+    assert(b.number == 50 && heard.length == 0);
+
+    // The last one given counts, and not one from before.
+    b.setValue(Between.numberProperty, Value(5));
+    b.setValue(Between.highProperty, Value(4));
+    b.setValue(Between.numberProperty, Value(2));
+    b.setValue(Between.highProperty, Value(100));
+    assert(b.number == 2);
+
+    // And one that was taken back does not count at all.
+    b.setValue(Between.numberProperty, Value(500));
+    b.clearValue(Between.numberProperty);
+    b.setValue(Between.highProperty, Value(1000));
+    assert(b.number == 3 && !b.hasLocalValue(Between.numberProperty));
+}
+
+unittest
+{
+    // The default is held to the limits as well, and stays the default.
+    auto b = new Between;
+
+    b.limits(5, 10);
+    assert(b.number == 5);
+    assert(b.valueOrigin(Between.numberProperty) == ValueOrigin.default_);
+    assert(!b.hasLocalValue(Between.numberProperty));
+
+    b.setValue(Between.numberProperty, Value(7));
+    assert(b.number == 7);
+    b.setValue(Between.lowProperty, Value(6));
+    b.clearValue(Between.numberProperty);
+    assert(b.number == 6);
+
+    b.limits(0, 10);
+    assert(b.number == 3);
+}
+
+unittest
+{
+    // Each origin keeps what it gave, and only the one in effect is heard of.
+    auto b = new Between;
+    int told;
+    b.onPropertyChanged ~= (CherryObject, immutable(Property) property, const(Value), const(Value)) {
+        if (property is Between.numberProperty)
+            ++told;
+    };
+
+    b.setValue(Between.numberProperty, ValueOrigin.theme, Value(20));
+    b.setValue(Between.numberProperty, ValueOrigin.template_, Value(30));
+    b.setValue(Between.numberProperty, Value(40));
+    assert(b.number == 10);
+
+    told = 0;
+    b.setValue(Between.highProperty, Value(100));
+    assert(b.number == 40 && told == 1);
+
+    b.clearValue(Between.numberProperty);
+    assert(b.number == 30);
+    b.setValue(Between.highProperty, Value(25));
+    assert(b.number == 25);
+    b.clearValue(Between.numberProperty, ValueOrigin.template_);
+    assert(b.number == 20);
+}

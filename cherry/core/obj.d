@@ -322,6 +322,9 @@ class CherryObject : DispatcherObject
         else
             _layers = _layers[0 .. index] ~ _layers[index + 1 .. $];
 
+        if (_given.length)
+            _given.remove(bindingKey(property, origin));
+
         Value newValue = getValue(property);
 
         if (oldValue != newValue)
@@ -534,6 +537,51 @@ protected:
     {
     }
 
+   /**
+    * Coerces the value of a property anew, to be called when something the
+    * callback goes by has changed: the maximum of a range, for the value in it.
+    *
+    * It starts from what was given and not from what became of it, so a value that
+    * was cut down comes back when there is room for it.  That is what makes the
+    * order in which the two are assigned of no importance.
+    *
+    * The default is coerced too, but not for a property that inherits: there it
+    * would cover what comes from above.
+    */
+    final void coerceValue(immutable(Property) property)
+    in {
+        assert(property !is null);
+    }
+    do {
+        verifyAccess();
+
+        auto metadata = metadataFor(property, this);
+        auto coerce = metadata.onCoerceValue;
+
+        if (coerce is null)
+            return;
+
+        // The weakest first: only the last of them can be the one in effect, and so
+        // there is one change to tell of at most.
+        if (!metadata.inherits)
+        {
+            auto standard = Value(metadata.defaultValue);
+
+            if (coerce(this, standard) == standard)
+                dropValue(property, ValueOrigin.default_);
+            else
+                place(property, *metadata, ValueOrigin.default_, standard);
+        }
+
+        foreach (origin; ValueOrigin.theme .. ValueOrigin.max + 1)
+        {
+            immutable from = cast(ValueOrigin) origin;
+
+            if (auto given = findGivenValue(property, from))
+                place(property, *metadata, from, Value(*given));
+        }
+    }
+
 private:
    /*
     * Core assignment path: type-check, convert, validate, coerce, store,
@@ -560,6 +608,13 @@ private:
                 throw new Exception("The value assigned to property '"
                     ~ property.name ~ "' failed validation.");
 
+        place(property, *metadata, origin, value);
+    }
+
+    /// The rest of it, for a value that is known to be a proper one.
+    void place(immutable(Property) property, ref immutable(PropertyMetadata) metadata,
+               ValueOrigin origin, Value value)
+    {
         // 3. Coerce the value into its final form, and hold it to the same
         //    rule as the caller.  A coerce callback is ordinary code and can
         //    return the wrong type; stored unchecked, that surfaces as a
@@ -567,6 +622,7 @@ private:
         //    connects it to the coercion that caused it.
         if (auto coerce = metadata.onCoerceValue)
         {
+            auto given = value;
             value = coerce(this, value);
 
             if (!property.accepts(value))
@@ -576,6 +632,13 @@ private:
                     ~ property.type.toString() ~ ".");
 
             value = value.convertedTo(property.type);
+
+            // What was given is kept where it became something else; see
+            // coerceValue.
+            if (value != given)
+                _given[bindingKey(property, origin)] = given;
+            else if (_given.length)
+                _given.remove(bindingKey(property, origin));
         }
 
         // 4. Store, and notify only when the effective value actually changed.
@@ -609,7 +672,7 @@ private:
             : getValue(property);
 
         if (oldValue != newValue)
-            notifyChanged(property, *metadata, oldValue, newValue);
+            notifyChanged(property, metadata, oldValue, newValue);
 
         // 5. Tell those who inherit it, whether or not anything changed here:
         //    the value may be one that this object only hands down.
@@ -729,6 +792,20 @@ private:
             origin = ValueOrigin.local;
 
         return assigned;
+    }
+
+    /// What one origin gave, before it was coerced, or null when it gave nothing.
+    const(Value)* findGivenValue(immutable(Property) property, ValueOrigin origin) const
+    {
+        if (_given.length)
+            if (auto given = bindingKey(property, origin) in _given)
+                return given;
+
+        if (origin == ValueOrigin.local)
+            return property.id in _values;
+
+        size_t index;
+        return findLayer(property.id, origin, index) ? &_layers[index].value : null;
     }
 
     /// Whether the object was given a value itself, by whichever origin.
@@ -938,6 +1015,10 @@ private:
     // array and not a table: only an object with a style or a template has any,
     // it has about a dozen, and it reads them far more often than it writes.
     Layer[] _layers;
+
+    // What was given, for the values that were coerced into something else.  Few
+    // are, and getValue has nothing to do with them.  See bindingKey.
+    Value[uint] _given;
 
     Multicast!PropertyChangedHandler _propertyChanged;
 
