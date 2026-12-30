@@ -149,6 +149,20 @@ enum announces(Owner, string name) = isAnnouncedProperty!(Owner, name)
     || ((is(Owner == class) || is(Owner == interface))
         && __traits(hasMember, Owner, "on" ~ capitalised(name) ~ "Changed"));
 
+/**
+ * Marks a class whose objects stay as they are from the moment a property holds
+ * them.
+ *
+ * A path that leads through one has nothing to listen to there: what it leads to is
+ * another only when the object is, and that the property announces.  So nobody has
+ * to be known to such an object, and it can be shared by any number of others
+ * without keeping one of them in memory.
+ *
+ * It holds for the class itself and not for those derived from it, which can add
+ * what does change.
+ */
+enum constant;
+
 private enum isAnnouncedProperty(Owner, string name) =
     is(Owner : CherryObject) && isPropertyOf!(Owner, name);
 

@@ -22,6 +22,7 @@ module cherry.core.juice.convert;
  */
 
 import std.conv : text;
+import std.traits : hasUDA;
 
 import cherry.core.binding;
 import cherry.core.juice.syntax : JUICEException;
@@ -257,10 +258,11 @@ string juiceMissingColon(string file, uint line, string name)
 
 /**
  * Whether what a property gives is a value of its own: nothing inside of it
- * changes unless the property does.  Objects can change by themselves, and so
- * can what is behind a pointer or in an associative array.
+ * changes unless the property does.  Objects can change by themselves, unless
+ * their class is marked as `constant`, and so can what is behind a pointer or in
+ * an associative array.
  */
-enum juiceIsCopy(T) = is(T == immutable)
+enum juiceIsCopy(T) = is(T == immutable) || hasUDA!(T, constant)
     || !(is(T == class) || is(T == interface) || is(T == U*, U) || is(T == V[K], V, K));
 
 /// More of the words for what went wrong.
@@ -302,6 +304,16 @@ unittest
            == "m.juice(7): Juice Error: `Grid.rows` holds `RowDefinition`, and this is a `Button`");
     assert(juiceMissingColon("m.juice", 8, "font")
            == "m.juice(8): Juice Error: `font` is a property, not a class: write `font: {`");
+
+    // What a path may lead through without anything to listen to.
+    static final class Changing { int value; }
+    @constant static class Fixed { int value; }
+    static class Derived : Fixed { int other; }
+
+    static assert(juiceIsCopy!int && juiceIsCopy!string && juiceIsCopy!Fixed);
+    static assert(juiceIsCopy!(immutable Changing));
+    static assert(!juiceIsCopy!Changing && !juiceIsCopy!(int*) && !juiceIsCopy!(int[string]));
+    static assert(!juiceIsCopy!Derived, "it may have added something that does change");
 
     // They are used inside static assert messages, so they have to run while
     // the caller compiles.

@@ -11,8 +11,8 @@ module cherry.ui.media;
  * enough to allow.
  *
  * The rule this package lives by, the same one the controls package has: import
- * downwards only.  Media may import the styled layer and the drawing model; the
- * machinery may not import media.
+ * downwards only.  Media may import the styled layer and the drawing model.
+ * Elements are above it: they have a palette, which is made of brushes.
  */
 
 public import cherry.ui.media.brush;

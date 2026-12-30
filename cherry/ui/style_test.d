@@ -21,6 +21,7 @@ import cherry.ui.controls;
 import cherry.ui.element;
 import cherry.ui.input : MouseButton;
 import cherry.ui.media.brush : Brush, SolidColorBrush;
+import cherry.ui.palette : Palette;
 import cherry.ui.style;
 import cherry.ui.styledelement : StyledElement;
 import cherry.ui.templates;
@@ -364,6 +365,78 @@ unittest
 
 unittest
 {
+    // The colours of a palette, which a style names and does not know.
+    auto page = new Page;
+    page.load!`Page {
+        styles: [
+            Style {
+                target: Button,
+                background: @palette.buttonBackground,
+                foreground: @palette.text,
+                minHeight: 20,
+                template: Template {
+                    Border => border { background: @background, borderBrush: @palette.focus }
+                }
+                State { when: @isMouseOver, background: @palette.buttonBackgroundHot }
+            }
+        ],
+        Button => one { }
+        Button => two { palette: { focus: "#00ff00", buttonBackgroundHot: "#ff0000" } }
+    }`;
+
+    static Palette plain(string window, string button, string hot)
+    {
+        auto palette = new Palette;
+        palette.window = Brush.fromJuice(window);
+        palette.buttonBackground = Brush.fromJuice(button);
+        palette.buttonBackgroundHot = Brush.fromJuice(hot);
+        return palette;
+    }
+
+    // Without one there are no colours, which is what a button without a style has.
+    assert(page.one.palette is null && page.one.background is null);
+    assert(page.one.valueOrigin(Button.backgroundProperty) == ValueOrigin.default_);
+
+    auto w = makeWindow();
+    auto light = plain("#ffffff", "#eeeeee", "#dddddd");
+    w.window.palette = light;
+    w.window.content = page;
+    w.window.updateLayout();
+
+    assert(page.one.palette is light && page.one.background is light.buttonBackground);
+    assert(page.one.foreground is null, "a colour nobody has filled in is none");
+
+    // The second one has two colours of its own, and shares the rest.
+    assert(page.two.background is light.buttonBackground);
+    assert(page.one.part!Border("border").borderBrush is null);
+    assert(page.two.part!Border("border").borderBrush.colorOf == Color.fromJuice("#00ff00"));
+    assert(page.two.palette.window is light.window);
+
+    // Another palette for all of them: nothing is built anew, and what is their own
+    // stays.
+    auto border = page.two.part!Border("border");
+    auto dark = plain("#000000", "#333333", "#444444");
+    w.window.palette = dark;
+
+    assert(page.one.background is dark.buttonBackground && page.two.background is dark.buttonBackground);
+    assert(page.two.part!Border("border") is border);
+    assert(border.background is dark.buttonBackground);
+    assert(border.borderBrush.colorOf == Color.fromJuice("#00ff00"));
+
+    w.platform.host.onMouseMove(5, 5);
+    assert(page.one.background is dark.buttonBackgroundHot);
+    w.platform.host.onMouseMove(5, 25);
+    assert(page.one.background is dark.buttonBackground);
+    assert(page.two.background.colorOf == Color.fromJuice("#ff0000"));
+
+    // Out of the window it has what it had before.
+    page.detach();
+    assert(page.one.palette is null && page.one.background is null);
+    assert(page.two.palette !is null && page.two.palette.window is null);
+}
+
+unittest
+{
     // What stops the build, each beside the nearest thing that does not.
     enum builds(string markup) = __traits(compiles, (new Page).load!(markup));
     enum style(string text) = builds!("Page { Button => one { style: { " ~ text ~ " } } }");
@@ -391,6 +464,9 @@ unittest
     static assert(!style!`content: Border { }`, "there would be one for all the buttons");
     static assert( style!`borderBrush: SolidColorBrush { color: "#ffffff" }`);
     static assert(!style!`borderBrush: SolidColorBrush { color: @padding }`);
+    static assert( style!`background: @palette.accent`);
+    static assert(!style!`background: @palette.acent`);
+    static assert(!style!`padding: @palette.accent`);
     static assert(!style!`Border { }`);
 
     // States.

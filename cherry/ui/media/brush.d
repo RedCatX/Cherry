@@ -6,6 +6,8 @@ module cherry.ui.media.brush;
  * styled layer and the drawing model; nothing in either imports it back.
  *
  * The rule this subpackage lives by, same as controls: import downwards only.
+ * Not in a unittest either: element.d gets here by way of the palette, so a test
+ * that needs an element is somewhere else.
  */
 
 import cherry.core.property;
@@ -482,33 +484,4 @@ unittest
     // The colour's own refusals travel out through it -- at run time here,
     // which is the price of the reference path.
     assertThrown(Brush.fromJuice("crimson"));
-}
-
-unittest
-{
-    // The markup path for both kinds of converter at once: a value type that
-    // folded at compile time, an enum by member name, and -- through the
-    // property below -- a reference type built as the generated code runs.
-    //
-    // Nothing here imports juiceLiteral: the code the compiler writes brings
-    // in what it needs itself, which is the point of the preamble.
-    import cherry.core.juice.compiler : JuiceCompiler;
-    import cherry.platform.render : Thickness;
-    import cherry.ui.controls.stackpanel : Orientation, StackPanel;
-
-    static class Marked : StackPanel
-    {
-        this()
-        {
-            mixin(JuiceCompiler.loadFromText(
-                `Marked { margin: "10,5", orientation: "horizontal", spacing: 12 }`,
-                "t.juice", __LINE__));
-        }
-    }
-
-    auto panel = new Marked;
-
-    assert(panel.margin == Thickness(10, 5));
-    assert(panel.orientation == Orientation.horizontal);
-    assert(panel.spacing == 12);
 }

@@ -527,3 +527,24 @@ unittest
     second.applyTemplate();
     assert(second.part("border").minWidth == 0 && second.part("control").minWidth == 77);
 }
+
+unittest
+{
+    // Both kinds of converter in markup: a value type that is folded at compile
+    // time, and an enum by the name of its member.
+    static class Marked : StackPanel
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Marked { margin: "10,5", orientation: "horizontal", spacing: 12 }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto panel = new Marked;
+
+    assert(panel.margin == Thickness(10, 5));
+    assert(panel.orientation == Orientation.horizontal);
+    assert(panel.spacing == 12);
+}

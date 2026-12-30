@@ -9,6 +9,7 @@ import cherry.core.containers.collection;
 import cherry.platform.render : DrawingContext, Matrix, Rect, Size, Thickness;
 import cherry.ui.event;
 import cherry.ui.layout : LayoutManager;
+import cherry.ui.palette : Palette;
 import cherry.ui.styledelement;
 import cherry.ui.visual;
 
@@ -100,6 +101,14 @@ class Element : Visual
 {
     shared static this()
     {
+        PropertyMetadata paletteMeta;
+        paletteMeta.defaultValue = Value(cast(Palette) null);
+        paletteMeta.inherits = true;
+        paletteMeta.onCoerceValue = &usedPalette;
+        paletteMeta.onCompleteValue = &completePalette;
+
+        paletteProperty = Property.register("palette", getRtti!Palette(), getRtti!Element(), paletteMeta);
+
         // Unset by default.  A size an element was never given is not zero and
         // not any other number: it is a question the layout answers, and only
         // an element that was told otherwise overrides the answer.
@@ -257,6 +266,7 @@ class Element : Visual
         sizeChangedEvent = RoutedEvent.register("onSizeChanged", RoutingStrategy.direct, getRtti!Element());
     }
 
+    static immutable(Property) paletteProperty;
     static immutable(Property) widthProperty;
     static immutable(Property) heightProperty;
     static immutable(Property) marginProperty;
@@ -307,6 +317,26 @@ class Element : Visual
     @property bool isMouseOver() const
     {
         return getValue(isMouseOverProperty).get!bool;
+    }
+
+   /**
+    * The colours to paint with here and in everything inside of this element, or
+    * null as long as nobody has said: the ones of the theme, for whatever is in a
+    * window.
+    *
+    * A palette given to an element is laid over the one from above.  It names the
+    * colours that are to be different, and what comes back from here has the others
+    * as well.  Null takes nothing over and leaves things as they are.
+    */
+    @property Palette palette() const
+    {
+        return getValue(paletteProperty).get!Palette;
+    }
+
+    /// ditto
+    @property void palette(Palette value)
+    {
+        setValue(paletteProperty, Value(value));
     }
 
    /**
@@ -2100,6 +2130,31 @@ package(cherry.ui):
     }
 
 private:
+    /// From now on the palette is seen here, and has to stay as it is.
+    static Value usedPalette(Object, Value value)
+    {
+        if (auto palette = paletteIn(value))
+            palette.use();
+
+        return value;
+    }
+
+    static Value completePalette(const(Value) value, const(Value) under)
+    {
+        auto palette = paletteIn(value);
+        auto below = paletteIn(under);
+
+        if (palette is null)
+            palette = below;
+
+        return palette is null ? Value.init : Value(palette.over(below));
+    }
+
+    static Palette paletteIn(const(Value) value)
+    {
+        return value.empty ? null : value.get!Palette;
+    }
+
     static void enabledChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
     {
         if (auto element = cast(Element) cast() obj)
