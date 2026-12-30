@@ -781,13 +781,27 @@ package:
         // First, so that a renderBounds that invalidates is heard.
         _isReachKnown = true;
 
+        return _reach = findReach((Visual child) => child.updateReach());
+    }
+
+   /*
+    * The same without taking note of it.  In the middle of a layout the last one is
+    * still needed: it is what has to be painted over.
+    */
+    Rect currentReach()
+    {
+        return _isReachKnown ? _reach : findReach((Visual child) => child.currentReach());
+    }
+
+    private Rect findReach(scope Rect delegate(Visual child) reachOf)
+    {
         if (!visible || !(opacity > 0))
-            return _reach = Rect.init;
+            return Rect.init;
 
         auto all = renderBounds;
 
         foreach (i; 0 .. visualChildCount)
-            all = all.unite(visualChild(i).updateReach());
+            all = all.unite(reachOf(visualChild(i)));
 
         if (clipToBounds)
             all = all.intersect(Rect(0, 0, _arrangedRect.width, _arrangedRect.height));
@@ -797,10 +811,9 @@ package:
             all = all.intersect(granted);
 
         if (all.empty)
-            return _reach = Rect.init;
+            return Rect.init;
 
-        return _reach = Rect(all.x + _arrangedRect.x, all.y + _arrangedRect.y,
-                             all.width, all.height);
+        return Rect(all.x + _arrangedRect.x, all.y + _arrangedRect.y, all.width, all.height);
     }
 
    /*

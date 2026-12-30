@@ -118,11 +118,12 @@ final class LayoutManager : DispatcherObject
         {
             _measureQueue = null;
             _arrangeQueue = null;
+            _revealQueue = null;
         }
 
         int turns;
 
-        while (_measureQueue.length || _arrangeQueue.length)
+        while (_measureQueue.length || _arrangeQueue.length || _revealQueue.length)
         {
             if (++turns > maxTurns)
             {
@@ -176,6 +177,16 @@ final class LayoutManager : DispatcherObject
 
             // An arrange that invalidated a measure is picked up by the next
             // turn of this loop, with the measure queue drained again first.
+            if (_measureQueue.length || _arrangeQueue.length)
+                continue;
+
+            // Everything has its place, and only now can be said how far it is to
+            // what somebody wants to see.  Going there places some of it anew.
+            auto reveals = _revealQueue;
+            _revealQueue = null;
+
+            foreach (request; reveals)
+                request.element.reveal(request.region, request.hasRegion);
         }
 
         // Everything now has a size and a place; the surfaces are told which
@@ -226,6 +237,18 @@ package:
         element.verifyAccess();
 
         _arrangeQueue ~= element;
+        schedulePass();
+    }
+
+   /*
+    * Records an element that is to be scrolled to, all of it or one region, once
+    * there is nothing left to lay out.
+    */
+    void enqueueReveal(Element element, Rect region, bool hasRegion)
+    {
+        element.verifyAccess();
+
+        _revealQueue ~= RevealRequest(element, region, hasRegion);
         schedulePass();
     }
 
@@ -285,6 +308,7 @@ private:
     {
         _measureQueue = null;
         _arrangeQueue = null;
+        _revealQueue = null;
         _visualQueue = null;
     }
 
@@ -437,6 +461,15 @@ private:
         bool    hasRegion;
     }
 
+    /// An element that is to be scrolled to.  Without a region it is all of it, and how
+    /// large that is shows when the pass gets there.
+    static struct RevealRequest
+    {
+        Element element;
+        Rect    region;
+        bool    hasRegion;
+    }
+
     /// One surface and everything asked of it this turn.
     static struct RootRegion
     {
@@ -446,6 +479,7 @@ private:
 
     Element[]                   _measureQueue;
     Element[]                   _arrangeQueue;
+    RevealRequest[]             _revealQueue;
     // Never part of the while condition above: a repaint is not layout work
     // and must not keep the pass spinning.
     VisualRequest[]             _visualQueue;

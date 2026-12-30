@@ -9,7 +9,7 @@ import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform : systemWheelStep;
-import cherry.platform.render : Point, Size;
+import cherry.platform.render : Point, Rect, Size;
 import cherry.ui.controls.content;
 import cherry.ui.controls.scrollbar;
 import cherry.ui.controls.scrollpresenter;
@@ -17,6 +17,8 @@ import cherry.ui.controls.stackpanel : Orientation;
 import cherry.ui.element;
 import cherry.ui.event;
 import cherry.ui.input;
+
+import std.math.algebraic : abs;
 
 /// Whether something can be scrolled in one direction, and when the scroll bar for it
 /// is there.
@@ -241,7 +243,10 @@ protected:
     override void onTemplateRemoved()
     {
         if (_presenter !is null)
+        {
             _presenter.onSettled = null;
+            _presenter.onScrollTo = null;
+        }
 
         _presenter = null;
         super.onTemplateRemoved();
@@ -254,6 +259,7 @@ protected:
         if (_presenter !is null)
         {
             _presenter.onSettled = &settle;
+            _presenter.onScrollTo = &show;
             _presenter.offset = offset;
         }
         else
@@ -330,6 +336,28 @@ protected:
     }
 
 private:
+    /// Goes the shortest way to a part of the content.
+    void show(Rect region)
+    {
+        static float distance(float start, float length, float from, float seen)
+        {
+            immutable toStart = start - from;
+            immutable toEnd = start + length - (from + seen);
+
+            // All of it is there, or as much as there is room for.
+            if (toStart >= 0 && toEnd <= 0 || toStart <= 0 && toEnd >= 0)
+                return 0;
+
+            return abs(toStart) < abs(toEnd) ? toStart : toEnd;
+        }
+
+        immutable from = offset;
+        immutable seen = viewport;
+
+        scrollBy(distance(region.x, region.width, from.x, seen.width),
+                 distance(region.y, region.height, from.y, seen.height));
+    }
+
     /// How far one notch goes, and never so far that something is passed over unseen.  A
     /// whole page is a very large number of lines.
     static float notch(uint lines, float seen)

@@ -1321,6 +1321,38 @@ class Element : Visual
     }
 
    /**
+    * Scrolls to this element, or to a region of it in its own space, whatever it is in
+    * that scrolls and however many of those there are.
+    *
+    * It goes the shortest way: something that is seen already moves nothing, and
+    * anything else comes to the edge that is nearer to it.  All of the element is also
+    * what it draws around itself, a frame or a shadow.
+    *
+    * This happens with the next layout, when it is known where everything is, so it can
+    * be asked for an element that has just been added:
+    * ---
+    * list.children.add(row);
+    * row.bringIntoView();
+    * ---
+    */
+    final void bringIntoView()
+    {
+        verifyAccess();
+
+        if (auto manager = layoutManager)
+            manager.enqueueReveal(this, Rect.init, false);
+    }
+
+    /// ditto
+    final void bringIntoView(Rect region)
+    {
+        verifyAccess();
+
+        if (auto manager = layoutManager)
+            manager.enqueueReveal(this, region, true);
+    }
+
+   /**
     * Measures this element as the top of a layout pass -- the highest one that
     * is out of date, with nothing above it left to say how much room there is.
     *
@@ -1926,6 +1958,19 @@ protected:
     }
 
    /**
+    * Scrolls so that a region of this element's own space is seen, as far as there is
+    * room for it, and says what part of this space it takes up then.
+    *
+    * It is asked of everything around an element that is to be brought into view, from
+    * the inside out, before any of it is laid out again.  What does not scroll has
+    * nothing to add to that.
+    */
+    Rect scrollTo(Rect region)
+    {
+        return region;
+    }
+
+   /**
     * Whether everything this element is made of is in place.  One that has still
     * to be built says no, and until it is what belongs to it counts as shown
     * although nobody shows it: it can have the keyboard, say, before the window
@@ -2192,6 +2237,34 @@ package(cherry.ui):
     final @property bool isPlaced() const
     {
         return isShown || (_parent !is null && !_parent.isBuilt);
+    }
+
+   /*
+    * Has everything around this element scroll to it, or to a region of it.  The layout
+    * pass calls this once all of it has a place, and what is hidden has none.
+    */
+    final void reveal(Rect region, bool hasRegion)
+    {
+        for (auto e = this; e !is null; e = e._visualParent)
+            if (!e.visible)
+                return;
+
+        if (!hasRegion)
+        {
+            // And what it draws around itself, such as the frame that says it has the
+            // keyboard.
+            immutable drawn = currentReach();
+
+            region = Rect(0, 0, actualWidth, actualHeight)
+                .unite(Rect(drawn.x - arrangedRect.x, drawn.y - arrangedRect.y, drawn.width, drawn.height));
+        }
+
+        for (auto e = this; e._visualParent !is null; e = e._visualParent)
+        {
+            region.x += e.arrangedRect.x;
+            region.y += e.arrangedRect.y;
+            region = e._visualParent.scrollTo(region);
+        }
     }
 
 package(cherry.ui):

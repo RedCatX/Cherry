@@ -69,6 +69,10 @@ package:
     */
     void delegate(Size extent, Size viewport) onSettled;
 
+    /// Is told which part of the content somebody wants to see, and sets the offset that
+    /// shows it.
+    void delegate(Rect region) onScrollTo;
+
 protected:
     override Size measureOverride(Size availableSize)
     {
@@ -91,14 +95,14 @@ protected:
 
     override Size arrangeOverride(Size finalSize)
     {
-        import std.math.rounding : round;
-
         if (onSettled !is null)
             onSettled(_extent, finalSize);
 
         // At a whole pixel, or every text in it would be blurred while it is scrolled
         // by parts of one.
-        immutable place = Rect(-round(_offset.x), -round(_offset.y),
+        _placed = whole(_offset);
+
+        immutable place = Rect(-_placed.x, -_placed.y,
                                _growsAcross ? larger(_extent.width, finalSize.width) : finalSize.width,
                                _growsDown ? larger(_extent.height, finalSize.height) : finalSize.height);
 
@@ -108,7 +112,42 @@ protected:
         return finalSize;
     }
 
+    override Rect scrollTo(Rect region)
+    {
+        if (onScrollTo is null)
+            return region;
+
+        // The place in the content, which is still where the last layout has put it,
+        // whatever the offset has become since.
+        region.x += _placed.x;
+        region.y += _placed.y;
+
+        onScrollTo(region);
+
+        // And what will be seen of it here, which is all that what is around this can
+        // show.
+        immutable there = whole(_offset);
+        immutable left = within(region.x - there.x, actualWidth);
+        immutable top = within(region.y - there.y, actualHeight);
+
+        return Rect(left, top,
+                    within(region.x + region.width - there.x, actualWidth) - left,
+                    within(region.y + region.height - there.y, actualHeight) - top);
+    }
+
 private:
+    static Point whole(Point place)
+    {
+        import std.math.rounding : round;
+
+        return Point(round(place.x), round(place.y));
+    }
+
+    static float within(float where, float last) pure nothrow @nogc
+    {
+        return larger(0, smaller(where, last));
+    }
+
     static float smaller(float a, float b) pure nothrow @nogc { return a < b ? a : b; }
     static float larger(float a, float b) pure nothrow @nogc { return a > b ? a : b; }
 
@@ -117,4 +156,5 @@ private:
     Size  _extent = Size(0, 0);
     Size  _offered = Size(0, 0);
     Point _offset;
+    Point _placed = Point(0, 0);
 }

@@ -193,6 +193,15 @@ struct Bench
     }
 }
 
+/// So many rows, each as high as half of what is seen in a Bench.
+StackPanel rows(int count)
+{
+    auto column = new StackPanel;
+    foreach (i; 0 .. count)
+        column.children.add(new Sheet(50, 50));
+    return column;
+}
+
 Template over(Looks looks) { return looks.over; }
 Template beside(Looks looks) { return looks.beside; }
 
@@ -613,5 +622,210 @@ unittest
         w.window.updateLayout();
         assert(viewer.actualHeight == 450 && !viewer.isVerticalBarShown);
         assert(!viewer.focusable);
+    });
+}
+
+unittest
+{
+    // An element that is out of sight comes to the nearer edge, one that is seen stays.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto b = Bench(&over, null);
+        auto column = rows(20);
+        b.viewer.content = column;
+        b.lay();
+
+        void check(int row, float offset)
+        {
+            column.childAt(row).bringIntoView();
+            b.lay();
+            assert(b.viewer.offset == Point(0, offset));
+        }
+
+        check(5, 200);
+        check(4, 200);
+        check(5, 200);
+        check(1, 50);
+        check(19, 900);
+        check(0, 0);
+
+        // A part of one.
+        column.childAt(10).bringIntoView(Rect(0, 10, 50, 5));
+        b.lay();
+        assert(b.viewer.offset.y == 415);
+        column.childAt(2).bringIntoView(Rect(0, 10, 50, 5));
+        b.lay();
+        assert(b.viewer.offset.y == 110);
+
+        // One that there is not enough room for shows as much as it can.
+        (cast(Sheet) column.childAt(10)).resize(50, 300);
+        check(10, 500);
+        b.viewer.offset = Point(0, 600);
+        check(10, 600);
+        b.viewer.offset = Point(0, 1000);
+        check(10, 700);
+
+        // It happens when everything has its place, not before.
+        b.viewer.offset = Point(0, 0);
+        auto late = new Sheet(50, 50);
+        column.children.add(late);
+        late.bringIntoView();
+        assert(b.viewer.offset.y == 0);
+        b.lay();
+        assert(b.viewer.offset.y == 1200 && b.sheet is null);
+
+        // And everything has it only when nobody changes anything any more.
+        auto last = new Sheet(50, 50);
+        last.onSizeChanged ~= (Element sender, RoutedEventArgs args) {
+            if (last.actualHeight == 50)
+                (cast(Sheet) column.childAt(0)).resize(50, 80);
+        };
+        column.children.add(last);
+        last.bringIntoView();
+        b.lay();
+        assert(b.viewer.offset.y == 1280);
+        last.detach();
+        (cast(Sheet) column.childAt(0)).resize(50, 50);
+        b.lay();
+        assert(b.viewer.offset.y == 1200);
+
+        // Several at once end with the last, by the way of the others.
+        column.childAt(3).bringIntoView();
+        column.childAt(6).bringIntoView();
+        b.lay();
+        assert(b.viewer.offset.y == 250);
+
+        // What has no place is nowhere to go to.
+        late.visible = false;
+        late.bringIntoView();
+        b.lay();
+        assert(b.viewer.offset.y == 250);
+        late.detach();
+        late.bringIntoView();
+        b.lay();
+        assert(b.viewer.offset.y == 250);
+
+        // Kept at the end it stays there, also by what is seen there.
+        b.viewer.offset = Point(0, float.infinity);
+        b.lay();
+        column.childAt(19).bringIntoView();
+        b.lay();
+        column.children.add(new Sheet(50, 50));
+        b.lay();
+        assert(b.viewer.offset.y == 1200);
+    });
+}
+
+unittest
+{
+    // What an element draws around itself is to be seen as well.  Looking for it is no
+    // reason to forget what was there before.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        static class Framed : Sheet
+        {
+            this() { super(50, 50); }
+
+            override @property Rect renderBounds()
+            {
+                return Rect(-3, -4, actualWidth + 6, actualHeight + 9);
+            }
+        }
+
+        auto b = Bench(&over, null);
+        auto framed = new Framed;
+        framed.margin = Thickness(0, 500, 0, 0);
+        framed.verticalAlignment = VerticalAlignment.top;
+        auto board = new Grid;
+        board.height = 1000;
+        board.children.add(framed);
+        b.viewer.content = board;
+        b.lay();
+
+        framed.bringIntoView();
+        b.lay();
+        assert(b.viewer.offset.y == 455);
+        b.viewer.offset = Point(0, 1000);
+        framed.bringIntoView();
+        b.lay();
+        assert(b.viewer.offset.y == 496);
+        framed.bringIntoView(Rect(0, 0, 50, 50));
+        b.lay();
+        assert(b.viewer.offset.y == 496);
+
+        // Ten pixels down, all of it inside of what is seen.
+        framed.margin = Thickness(0, 510, 0, 0);
+        framed.bringIntoView();
+        b.window.platform.invalidatedRegions = null;
+        b.lay();
+        assert(b.viewer.offset.y == 496);
+        assert(b.window.platform.invalidatedUnion == Rect(-3, 0, 206, 69).intersect(Rect(0, 0, 200, 100)));
+    });
+}
+
+unittest
+{
+    // To the side as well, and past whatever is around the presenter.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto far = new Sheet(50, 50);
+        far.margin = Thickness(400, 300, 0, 0);
+        far.horizontalAlignment = HorizontalAlignment.left;
+        far.verticalAlignment = VerticalAlignment.top;
+        auto board = new Grid;
+        board.children.add(far);
+
+        auto b = Bench(&over, null);
+        b.viewer.padding = Thickness(10, 20, 10, 20);
+        b.viewer.content = board;
+        b.lay();
+        far.bringIntoView();
+        b.lay();
+        assert(b.viewer.offset == Point(0, 290), "it goes only where it may");
+
+        b.viewer.horizontalBar = ScrollBarMode.hidden;
+        b.lay();
+        far.bringIntoView();
+        b.lay();
+        assert(b.viewer.offset == Point(270, 290));
+        assert(far.toRootSpace(Point(0, 0)) == Point(140, 30));
+    });
+}
+
+unittest
+{
+    // One in another: both go there, and the outer one no further than to what can be seen.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto inner = Bench.dressed(&over);
+        auto list = rows(10);
+        inner.content = list;
+        inner.height = 80;
+
+        auto column = rows(10);
+        column.children.insert(inner, 6);
+
+        auto b = Bench(&over, null);
+        b.viewer.content = column;
+        b.lay();
+
+        list.childAt(4).bringIntoView();
+        b.lay();
+        assert(inner.offset.y == 170 && b.viewer.offset.y == 280);
+        assert(list.childAt(4).toRootSpace(Point(0, 0)).y == 50);
+
+        // Two in the same turn, the second when the first has moved both.
+        b.viewer.offset = Point(0, 0);
+        inner.offset = Point(0, 0);
+        b.lay();
+        list.childAt(9).bringIntoView();
+        list.childAt(0).bringIntoView();
+        b.lay();
+        assert(inner.offset.y == 0 && b.viewer.offset.y == 280);
+        assert(list.childAt(0).toRootSpace(Point(0, 0)).y == 20);
+
+        // Higher than there is room for, only what is seen of it counts outside.
+        (cast(Sheet) list.childAt(9)).resize(50, 400);
+        b.viewer.offset = Point(0, 0);
+        b.lay();
+        list.childAt(9).bringIntoView();
+        b.lay();
+        assert(inner.offset.y == 450 && b.viewer.offset.y == 280);
     });
 }
