@@ -81,6 +81,129 @@ private struct ValueStorage
     }
 }
 
+/*
+ * A number out of a Value, whatever type it was stored as.
+ *
+ * What makes 1, 1L and 1.0f one number: they are read into this and compared
+ * here, not byte by byte.  An integer keeps all of its 64 bits rather than
+ * going through a floating type, and one that is not negative is always kept
+ * as unsigned, so that two integers compare without asking which of them was
+ * signed.
+ */
+private struct Number
+{
+    enum Kind { negative, unsigned, floating }
+
+    this(long value) pure nothrow @nogc
+    {
+        kind = value < 0 ? Kind.negative : Kind.unsigned;
+        integer = cast(ulong) value;
+    }
+
+    this(ulong value) pure nothrow @nogc
+    {
+        kind = Kind.unsigned;
+        integer = value;
+    }
+
+    this(real value) pure nothrow @nogc
+    {
+        kind = Kind.floating;
+        floating = value;
+    }
+
+    /// The number as D's own conversion to T would give it.
+    T to(T)() const pure nothrow @nogc
+    {
+        final switch (kind)
+        {
+            case Kind.negative: return cast(T) cast(long) integer;
+            case Kind.unsigned: return cast(T) integer;
+            case Kind.floating: return cast(T) floating;
+        }
+    }
+
+   /*
+    * Which of two numbers is greater, by magnitude.
+    *
+    * An integer against a floating number is compared as real, which with DMD
+    * has 64 bits of mantissa and holds every long, ulong and double exactly.
+    * Two rules depart from IEEE, both for the same reason: a Value is compared
+    * to decide whether something changed and to find it again in a container,
+    * and neither survives a value that is not equal to itself.
+    *
+    *   - NaN equals NaN.  Otherwise a property set to NaN would report a
+    *     change on every assignment for as long as the program ran, and a
+    *     Value could be put into a container and never found.
+    *   - -0.0 equals 0.0, which is what IEEE says and what the bytes deny.
+    *
+    * .NET settled on the same two for Equals and CompareTo, and for the same
+    * reasons.  Comparing a Value against a bare float still answers as that
+    * float's own == would, which is IEEE: that asks a different question, about
+    * a number rather than about a stored value.
+    */
+    static int compare(Number a, Number b) pure nothrow @nogc
+    {
+        if (a.kind != Kind.floating && b.kind != Kind.floating)
+        {
+            if (a.kind != b.kind)
+                return a.kind == Kind.negative ? -1 : 1;
+
+            // Two negative numbers keep their order as raw bits: the greater
+            // one is the one nearer to all ones, which is -1.
+            return a.integer < b.integer ? -1 : (a.integer > b.integer ? 1 : 0);
+        }
+
+        immutable x = a.to!real;
+        immutable y = b.to!real;
+
+        if (x < y)
+            return -1;
+        if (x > y)
+            return 1;
+        if (x == y)
+            return 0;   // including -0.0 against 0.0
+
+        // What is left involves a NaN.  Placing every NaN before every number
+        // is arbitrary, but it is total, which is what a sorted container
+        // needs -- and two NaNs come out equal.  `x != x` is the NaN test,
+        // without reaching for std.math.
+        immutable xIsNaN = x != x;
+        immutable yIsNaN = y != y;
+
+        if (xIsNaN && yIsNaN)
+            return 0;
+
+        return xIsNaN ? -1 : 1;
+    }
+
+   /*
+    * Equal numbers hash alike whatever type they came from, so every one of
+    * them goes through the same double, with -0.0 taken for 0.0 and every NaN
+    * for one.  Narrowing can only make two unequal numbers collide, which a
+    * hash is allowed to do; it can never split two equal ones.
+    */
+    hash_t toHash() const pure nothrow @nogc
+    {
+        import core.internal.hash : hashOf;
+
+        immutable value = to!double;
+
+        if (value != value)
+            return hashOf(double.nan);
+
+        return hashOf(value == 0 ? 0.0 : value);
+    }
+
+    Kind kind;
+
+    union
+    {
+        ulong integer;
+        real  floating;
+    }
+}
+
 struct Value
 {
     /*this(T)(ref return scope T other)
@@ -236,13 +359,29 @@ struct Value
             alias StoredType = Unqualified!T;
     }
 
+   /**
+    * The stored value as an S.
+    *
+    * Throws ValueTypeMismatchException unless what is stored may be assigned to
+    * an S.  A number of another type is converted the way the assignment would
+    * convert it in D: an int read as a float is that number, not its bytes.
+    */
     @property returnT!(S) get(S)() const
     {
         alias returnT!(S) T;
 
         auto ti = getRtti!T;
-        if (!ti.isAssignableFrom(cast(immutable(Rtti))(typeinfo)))
-            throw new ValueTypeMismatchException(typeinfo, ti);
+
+        // The very type it was stored as, which is nearly always the case.
+        if (ti !is typeinfo)
+        {
+            if (!ti.isAssignableFrom(typeinfo))
+                throw new ValueTypeMismatchException(typeinfo, ti);
+
+            // An enum takes nothing but itself, so its bytes are already right.
+            static if (__traits(isArithmetic, T) && !is(T == enum))
+                return number.to!T;
+        }
 
         static if ( is(T == U[], U) )
         {
@@ -292,22 +431,96 @@ struct Value
     }
 
    /**
-    * Equality.  When compared against a concrete type, the stored value is
-    * extracted and compared directly.  When compared against another Value,
-    * the comparison is dispatched based on the stored type.
+    * The same value, held as the given type holds it: an int asked for as a
+    * float becomes that float.
+    *
+    * Only numbers change, and only for a type they may be assigned to; anything
+    * else comes back as it is.  This is get with the type known at run time,
+    * and what a property uses to keep its value in the type it was declared
+    * with.
+    */
+    Value convertedTo(immutable(Rtti) type) const
+    {
+        auto result = Value(this);
+
+        immutable toInteger = type.type == Rtti.Type.Integer;
+        immutable toFloat = type.type == Rtti.Type.Float;
+
+        if (type is typeinfo || !(toInteger || toFloat) || !isArithmetic
+            || !type.isAssignableFrom(typeinfo))
+        {
+            return result;
+        }
+
+        immutable value = number;
+
+        result._typeinfo = cast(Rtti) type;
+        result._value = ValueStorage.init;
+
+        auto p = result._value.data.ptr;
+
+        if (toFloat)
+        {
+            switch (type.size)
+            {
+                case 4:  *cast(float*) p = value.to!float; break;
+                case 8:  *cast(double*) p = value.to!double; break;
+                default: *cast(real*) p = value.to!real; break;
+            }
+        }
+        else if (type.isSameUnqualifiedType(getRtti!bool))
+        {
+            *cast(bool*) p = value.to!bool;
+        }
+        else
+        {
+            // Signed or not makes no difference to the bits that are kept.
+            switch (type.size)
+            {
+                case 1:  *cast(ubyte*) p = value.to!ubyte; break;
+                case 2:  *cast(ushort*) p = value.to!ushort; break;
+                case 4:  *cast(uint*) p = value.to!uint; break;
+                default: *cast(ulong*) p = value.to!ulong; break;
+            }
+        }
+
+        return result;
+    }
+
+   /**
+    * Equality.  Two numbers are equal when they are the same number, whatever
+    * types they are stored as: Value(1) == Value(1.0f), and Value(1) == 1.0f.
+    * Otherwise the types have to agree.  See Rtti.isNumeric for what counts as
+    * a number; bool, characters and enums do not.
     */
     bool opEquals(R)(auto ref const R rhs) const
     {
         static if (is(Unqual!R == Value))
             return valueEquals(rhs);
         else
+        {
+            static if (isNumeric!R && !is(R == enum))
+            {
+                if (typeinfo.isNumeric)
+                {
+                    // A bare NaN equals nothing, itself included.
+                    static if (__traits(isFloating, R))
+                        if (rhs != rhs)
+                            return false;
+
+                    return Number.compare(number, numberOf(rhs)) == 0;
+                }
+            }
+
             return get!(Unqual!R) == rhs;
+        }
     }
 
    /**
-    * Ordering.  Defined for Value-to-Value comparisons between numeric types
-    * and for comparisons against a concrete numeric/string type.  Comparing
-    * Values of differing types throws ValueTypeMismatchException.
+    * Ordering.  Defined between two numbers of any types, NaN coming before
+    * every one of them, and against a concrete type the stored value may be
+    * read as.  Comparing Values that are not numbers and whose types differ
+    * throws ValueTypeMismatchException.
     */
     int opCmp(R)(auto ref const R rhs) const
     {
@@ -315,6 +528,12 @@ struct Value
             return valueCompare(rhs);
         else
         {
+            static if (isNumeric!R && !is(R == enum))
+            {
+                if (typeinfo.isNumeric)
+                    return Number.compare(number, numberOf(rhs));
+            }
+
             auto lhs = get!(Unqual!R);
             return lhs < rhs ? -1 : (lhs > rhs ? 1 : 0);
         }
@@ -324,25 +543,23 @@ struct Value
     {
         import core.internal.hash : hashOf;
 
+        // Equal numbers of different types have to hash alike.
+        if (typeinfo.isNumeric)
+            return number.toHash();
+
         final switch (typeinfo.type)
         {
             case Rtti.Type.Null:
             case Rtti.Type.Void:
                 return 0;
 
-            case Rtti.Type.Integer:
+            case Rtti.Type.Integer:     // bool and the characters
+            case Rtti.Type.Float:       // answered above
             case Rtti.Type.Enum:
             case Rtti.Type.Struct:
             case Rtti.Type.Pointer:
             case Rtti.Type.Function:
                 return hashOf(rawBytes());
-
-            case Rtti.Type.Float:
-                // Hashed through the same normalisation equality uses, or -0.0
-                // and 0.0 would compare equal and hash apart.  Narrowing to
-                // double can only make two unequal reals collide, which a hash
-                // is allowed to do; it can never split two equal ones.
-                return hashOf(cast(double) normalizeFloat(readFloat()));
 
             case Rtti.Type.StaticArray:
                 return hashOf((cast(const(ubyte)[]) _value.heap)[0 .. typeinfo.size]);
@@ -438,54 +655,48 @@ private:
     }
 
    /*
-    * Float comparison, answered the same way by equality, ordering and
-    * hashing.  Two rules depart from IEEE, both for the same reason: a Value
-    * is compared to decide whether something changed and to find it again in
-    * a container, and neither survives a value that is not equal to itself.
-    *
-    *   - NaN equals NaN.  Otherwise a property set to NaN would report a
-    *     change on every assignment for as long as the program ran, and a
-    *     Value could be put into a container and never found.
-    *   - -0.0 equals 0.0, which is what IEEE says and what the bytes deny.
-    *
-    * .NET settled on the same two for Equals and CompareTo, and for the same
-    * reasons.  Comparing a Value against a bare float still goes through that
-    * float's own ==, which is IEEE: that asks a different question, about a
-    * number rather than about a stored value.
+    * Whether what is stored can be read as a number at all: the numbers proper,
+    * and what D converts to one -- bool, a character, an enum made of either.
     */
-    static bool floatEquals(real a, real b)
+    @property bool isArithmetic() const
     {
-        // `a != a` is the NaN test, without reaching for std.math.
-        return a == b || (a != a && b != b);
+        immutable type = storageType.type;
+        return type == Rtti.Type.Integer || type == Rtti.Type.Float;
     }
 
-    static int floatCompare(real a, real b)
+   /// The stored type, or for an enum the type its members are made of.
+    @property immutable(Rtti) storageType() const
     {
-        if (a < b)
-            return -1;
-        if (a > b)
-            return 1;
-        if (a == b)
-            return 0;   // including -0.0 against 0.0
-
-        // What is left involves a NaN.  Placing every NaN before every number
-        // is arbitrary, but it is total, which is what a sorted container
-        // needs -- and two NaNs come out equal, as floatEquals says they are.
-        immutable aIsNaN = a != a;
-        immutable bIsNaN = b != b;
-
-        if (aIsNaN && bIsNaN)
-            return 0;
-
-        return aIsNaN ? -1 : 1;
+        auto ti = typeinfo;
+        return ti.type == Rtti.Type.Enum
+            ? (cast(immutable(RttiEnumType)) ti).innerType
+            : ti;
     }
 
-    static real normalizeFloat(real v)
+    /// What is stored, as a number.  Only for a value that isArithmetic.
+    @property Number number() const
     {
-        if (v != v)
-            return real.nan;    // every NaN hashes as one
+        auto ti = storageType;
 
-        return v == 0 ? 0.0L : v;   // and -0.0 hashes as 0.0
+        if (ti.type == Rtti.Type.Float)
+            return Number(readFloat());
+
+        assert(ti.type == Rtti.Type.Integer, "not a number: " ~ typeinfo.toString());
+
+        return (cast(immutable(RttiIntegerType)) ti).signed
+            ? Number(readSigned())
+            : Number(readUnsigned());
+    }
+
+    /// ditto, for a number at hand.
+    static Number numberOf(R)(const R value)
+    {
+        static if (__traits(isFloating, R))
+            return Number(cast(real) value);
+        else static if (isSigned!R)
+            return Number(cast(long) value);
+        else
+            return Number(cast(ulong) value);
     }
 
    /*
@@ -493,6 +704,16 @@ private:
     */
     bool valueEquals(ref const Value other) const
     {
+        immutable numeric = typeinfo.isNumeric;
+
+        // Not `'a' == 97`, nor `true == 1`: if those held, 97 and 'a' would be
+        // one value to a property that shows whatever it is given.
+        if (numeric != other.typeinfo.isNumeric)
+            return false;
+
+        if (numeric)
+            return Number.compare(number, other.number) == 0;
+
         if (!typeinfo.isSameType(other.typeinfo))
             return false;
 
@@ -502,15 +723,13 @@ private:
             case Rtti.Type.Void:
                 return true;
 
-            case Rtti.Type.Integer:
+            case Rtti.Type.Integer:     // bool and the characters
+            case Rtti.Type.Float:       // answered above
             case Rtti.Type.Enum:
             case Rtti.Type.Struct:
             case Rtti.Type.Pointer:
             case Rtti.Type.Function:
                 return rawBytes() == other.rawBytes();
-
-            case Rtti.Type.Float:
-                return floatEquals(readFloat(), other.readFloat());
 
             case Rtti.Type.StaticArray:
                 return (cast(const(ubyte)[]) _value.heap)[0 .. typeinfo.size]
@@ -533,34 +752,24 @@ private:
     }
 
    /*
-    * Type-dispatched ordering between two Values.  Only numeric types are
-    * ordered; other same-typed values report equal-or-unordered.
+    * Type-dispatched ordering between two Values.  Numbers are ordered by
+    * magnitude, bool and the characters by their code; other same-typed values
+    * report equal-or-unordered.
     */
     int valueCompare(ref const Value other) const
     {
-        if (!typeinfo.isSameType(other.typeinfo))
-            throw new ValueTypeMismatchException(typeinfo, other.typeinfo);
+        immutable numeric = typeinfo.isNumeric;
 
-        switch (typeinfo.type)
+        if (numeric != other.typeinfo.isNumeric
+            || (!numeric && !typeinfo.isSameType(other.typeinfo)))
         {
-            case Rtti.Type.Integer:
-                if ((cast(immutable(RttiIntegerType)) typeinfo).signed)
-                {
-                    immutable a = readSigned(), b = other.readSigned();
-                    return a < b ? -1 : (a > b ? 1 : 0);
-                }
-                else
-                {
-                    immutable a = readUnsigned(), b = other.readUnsigned();
-                    return a < b ? -1 : (a > b ? 1 : 0);
-                }
-
-            case Rtti.Type.Float:
-                return floatCompare(readFloat(), other.readFloat());
-
-            default:
-                return valueEquals(other) ? 0 : -1;
+            throw new ValueTypeMismatchException(typeinfo, other.typeinfo);
         }
+
+        if (numeric || typeinfo.type == Rtti.Type.Integer)
+            return Number.compare(number, other.number);
+
+        return valueEquals(other) ? 0 : -1;
     }
 
    /*
@@ -902,4 +1111,114 @@ unittest
     assert(Value(1.0L + real.epsilon).opCmp(Value(1.0L)) > 0);
     assert(Value(1.0L) == Value(1.0L));
     assert(Value(1.0L).opCmp(Value(1.0L)) == 0);
+}
+
+unittest
+{
+    // A number is one number whatever type holds it.
+    assert(Value(1) == Value(1.0f));
+    assert(Value(1.0f) == Value(1));
+    assert(Value(1) == Value(1L) && Value(1L) == Value(1.0));
+    assert(Value(cast(ubyte) 200) == Value(200));
+    assert(Value(0.5f) == Value(0.5));
+    assert(Value(1) != Value(1.5f));
+
+    // 0.1 is not one of those: rounding it to float gives another number.
+    assert(Value(0.1f) != Value(0.1));
+
+    // Equal values hash alike, or a container would lose them.
+    assert(Value(1).toHash() == Value(1.0f).toHash());
+    assert(Value(1L).toHash() == Value(1.0).toHash());
+    assert(Value(0).toHash() == Value(-0.0f).toHash());
+
+    int[Value] seen;
+    seen[Value(3)] = 1;
+    seen[Value(3.0f)] += 1;
+    assert(seen.length == 1 && seen[Value(3L)] == 2);
+
+    // Signed against unsigned goes by magnitude, not by bits.
+    assert(Value(-1) != Value(uint.max));
+    assert(Value(-1L) != Value(ulong.max));
+    assert(Value(-1) < Value(0u));
+    assert(Value(ulong.max) > Value(long.max));
+
+    // And an integer is compared to its last digit: long.max is one less than
+    // the double nearest to it.
+    assert(Value(long.max) != Value(cast(double) long.max));
+    assert(Value(long.max) < Value(cast(double) long.max));
+    assert(Value(long.max) != Value(long.max - 1));
+
+    assert(Value(1) < Value(2.5f));
+    assert(Value(2.5f) > Value(1));
+    assert(Value(-3) < Value(-2) && Value(-2) < Value(-1.5));
+
+    // The same against a bare number, either way round.
+    assert(Value(1) == 1.0f && Value(1.0f) == 1);
+    assert(Value(1.5f) != 1 && Value(1.5f) > 1 && Value(1) < 1.5);
+    assert(Value(double.nan) != double.nan, "a bare NaN keeps to IEEE");
+}
+
+unittest
+{
+    // Reading converts, the way the assignment would in D.  It used to copy
+    // the bytes, so an int 1 read as a float was 1.4e-45.
+    assert(Value(1).get!float == 1.0f);
+    assert(Value(1).get!double == 1.0);
+    assert(Value(1.5f).get!double == 1.5);
+    assert(Value(-1).get!long == -1L);
+    assert(Value(uint.max).get!long == 4_294_967_295L);
+    assert(Value('a').get!int == 97);
+    assert(Value(true).get!int == 1);
+
+    enum Corner { near = 3, far = 7 }
+    assert(Value(Corner.far).get!int == 7);
+    assert(Value(Corner.far).get!float == 7.0f);
+    assert(Value(Corner.far).get!Corner == Corner.far);
+
+    // What does not fit is still refused rather than cut to size.
+    import std.exception : assertThrown;
+
+    assertThrown!ValueTypeMismatchException(Value(300).get!ubyte);
+    assertThrown!ValueTypeMismatchException(Value(1.5f).get!int);
+    assertThrown!ValueTypeMismatchException(Value(Corner.far).get!byte);
+    assertThrown!ValueTypeMismatchException(Value("1").get!int);
+}
+
+unittest
+{
+    // bool, a character and an enum are not numbers, though each is stored as
+    // one: a property that shows what it is given shows `true`, 1 and 'a'
+    // differently, and has to hear about the change.
+    enum Fruit { apple, pear }
+    enum Tool { hammer, saw }
+
+    assert(Value(true) != Value(1));
+    assert(Value('a') != Value(97));
+    assert(Value(Fruit.pear) != Value(1));
+    assert(Value(Fruit.pear) != Value(Tool.saw));
+
+    assert(Value(true) == Value(true) && Value('a') == Value('a'));
+    assert(Value(Fruit.pear) == Value(Fruit.pear));
+    assert(Value(false) < Value(true) && Value('a') < Value('b'));
+}
+
+unittest
+{
+    // convertedTo is get for a type known only at run time.
+    auto asFloat = Value(100).convertedTo(getRtti!float);
+    assert(asFloat.typeinfo is getRtti!float);
+    assert(asFloat.get!float == 100.0f);
+
+    auto asLong = Value(-1).convertedTo(getRtti!long);
+    assert(asLong.typeinfo is getRtti!long && asLong.get!long == -1);
+
+    assert(Value(7).convertedTo(getRtti!real).get!real == 7.0L);
+    assert(Value(cast(byte) -5).convertedTo(getRtti!short).get!short == -5);
+    assert(Value(cast(ubyte) 2).convertedTo(getRtti!bool).get!bool);
+
+    // Only numbers change, and only where they fit.
+    assert(Value("text").convertedTo(getRtti!float).get!string == "text");
+    assert(Value(1.5f).convertedTo(getRtti!int).typeinfo is getRtti!float);
+    assert(Value(3).convertedTo(getRtti!string).typeinfo is getRtti!int);
+    assert(Value.init.convertedTo(getRtti!float).empty);
 }

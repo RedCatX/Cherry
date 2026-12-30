@@ -204,6 +204,20 @@ class Rtti
         return true;
     }
 
+   /**
+    * Whether a value of this type is a number: something with a magnitude that
+    * another numeric type can hold and be compared with.
+    *
+    * The integers and the floating types are.  bool and the characters are
+    * not, although they are stored as integers: `true` is not one of
+    * something, and a letter is not its code.  Nor is an enum, whose members
+    * are names -- two enums may give the same number to different things.
+    */
+    @property bool isNumeric() pure const nothrow
+    {
+        return false;
+    }
+
     protected bool canImplicitCastQualifiersToThis(Qualifier q) pure const nothrow
     {
         // Nothing is reachable through this type, so the source's qualifier
@@ -297,7 +311,9 @@ class RttiIntegerType : Rtti
         if (other.type == Rtti.Type.Integer && other.size <= this.size)
             return true;
 
-        if (other.type == Rtti.Type.Enum && 
+        // The same rule for what an enum is made of: one that does not fit
+        // would lose its upper bytes on the way in.
+        if (other.type == Rtti.Type.Enum && other.size <= this.size &&
             (cast(immutable(RttiEnumType))(other)).innerType.type == Rtti.Type.Integer)
         {
             return true;
@@ -312,19 +328,26 @@ class RttiIntegerType : Rtti
             && ((cast(immutable(RttiIntegerType))other).signed == signed);
     }
 
-    @property bool signed() pure const nothrow 
-    { 
-        return _signed; 
+    @property bool signed() pure const nothrow
+    {
+        return _signed;
+    }
+
+    override @property bool isNumeric() pure const nothrow
+    {
+        return _numeric;
     }
 
     // Protected constructor, use getRtti to create instance of RttiIntegerType
-    protected immutable this(const string name, size_t size, const(void)* initPtr, bool signed, Rtti.Qualifier qualifiers, immutable(Rtti) unqualified = null)
+    protected immutable this(const string name, size_t size, const(void)* initPtr, bool signed, bool numeric, Rtti.Qualifier qualifiers, immutable(Rtti) unqualified = null)
     {
         super(name, size, initPtr, Rtti.Type.Integer, qualifiers, unqualified);
         _signed = signed;
+        _numeric = numeric;
     }
 
     private bool _signed;
+    private bool _numeric;
 }
 
 class RttiFloatType : Rtti
@@ -333,6 +356,12 @@ class RttiFloatType : Rtti
     {
         return false;
     }
+
+    override @property bool isNumeric() pure const nothrow
+    {
+        return true;
+    }
+
     override bool isAssignableFrom(immutable(Rtti) other) const
     {
         if (!other)
@@ -1006,7 +1035,7 @@ private auto makeRtti(T)()
     }
     else static if (__traits(isIntegral, T))
     {
-        return new immutable(RttiIntegerType)(fullyQualifiedName!T, T.sizeof, typeid(T).initializer.ptr, isSigned!T, qualifiers, canonicalOf!T());
+        return new immutable(RttiIntegerType)(fullyQualifiedName!T, T.sizeof, typeid(T).initializer.ptr, isSigned!T, isNumeric!T, qualifiers, canonicalOf!T());
     }
     else static if (__traits(isFloating, T))
     {
