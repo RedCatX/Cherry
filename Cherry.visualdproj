@@ -827,6 +827,8 @@
      <File path="cherry\ui\controls\package.d" />
      <File path="cherry\ui\controls\panel.d" />
      <File path="cherry\ui\controls\polygon.d" />
+     <File path="cherry\ui\controls\radiobutton.d" />
+     <File path="cherry\ui\controls\radiobutton_test.d" />
      <File path="cherry\ui\controls\rangebase.d" />
      <File path="cherry\ui\controls\repeatbutton.d" />
      <File path="cherry\ui\controls\scrollbar.d" />
