@@ -539,6 +539,71 @@ struct Value
         }
     }
 
+   /**
+    * What is stored, in words: a text as it is, a number or a character written
+    * out, a member of an enum by its name, an object as it describes itself.
+    *
+    * An empty Value gives an empty string.  Of anything else no more can be said
+    * than what type it is.
+    */
+    string toString() const
+    {
+        import std.conv : text, to;
+
+        auto ti = typeinfo;
+
+        final switch (ti.type)
+        {
+            case Rtti.Type.Null:
+            case Rtti.Type.Void:
+                return null;
+
+            case Rtti.Type.Integer:
+                if (ti.isNumeric)
+                    return number.kind == Number.Kind.negative
+                        ? text(readSigned()) : text(number.to!ulong);
+                if (ti.isSameUnqualifiedType(getRtti!bool))
+                    return get!bool ? "true" : "false";
+
+                return text(cast(dchar) readUnsigned());
+
+            case Rtti.Type.Float:
+                return ti.size == 4 ? text(cast(float) readFloat()) : text(cast(double) readFloat());
+
+            case Rtti.Type.Enum:
+                auto members = cast(immutable(RttiEnumType)) ti;
+
+                foreach (i, name; members.names)
+                    if ((cast(const(ubyte)*) members.values[i])[0 .. ti.size] == rawBytes())
+                        return name;
+
+                return isArithmetic ? number.to!long.to!string : ti.toString();
+
+            case Rtti.Type.DynamicArray:
+                auto element = (cast(immutable(RttiArrayType)) ti).elementType;
+
+                if (element.isSameUnqualifiedType(getRtti!char))
+                    return (cast(const(char)[]) arrayBytes()).idup;
+                if (element.isSameUnqualifiedType(getRtti!wchar))
+                    return (cast(const(wchar)[]) arrayBytes()).to!string;
+                if (element.isSameUnqualifiedType(getRtti!dchar))
+                    return (cast(const(dchar)[]) arrayBytes()).to!string;
+
+                return ti.toString();
+
+            case Rtti.Type.Class:
+                auto o = cast(Object) _value.obj;
+                return o is null ? null : o.toString();
+
+            case Rtti.Type.StaticArray:
+            case Rtti.Type.AssociativeArray:
+            case Rtti.Type.Struct:
+            case Rtti.Type.Function:
+            case Rtti.Type.Pointer:
+                return ti.toString();
+        }
+    }
+
     hash_t toHash() const
     {
         import core.internal.hash : hashOf;
@@ -1221,4 +1286,25 @@ unittest
     assert(Value(1.5f).convertedTo(getRtti!int).typeinfo is getRtti!float);
     assert(Value(3).convertedTo(getRtti!string).typeinfo is getRtti!int);
     assert(Value.init.convertedTo(getRtti!float).empty);
+}
+
+unittest
+{
+    // In words.
+    enum Side { near, far }
+    enum Flags { a = 1, b = 2 }
+    static struct Pair { int x, y; }
+    static class Named { override string toString() const { return "a name"; } }
+
+    assert(Value("text").toString() == "text" && Value("text"w).toString() == "text");
+    assert(Value("text"d.dup).toString() == "text");
+    assert(Value(42).toString() == "42" && Value(cast(byte) -3).toString() == "-3");
+    assert(Value(ulong.max).toString() == "18446744073709551615");
+    assert(Value(0.5f).toString() == "0.5" && Value(0.1).toString() == "0.1");
+    assert(Value(true).toString() == "true" && Value('x').toString() == "x");
+    assert(Value(Side.far).toString() == "far");
+    assert(Value(cast(Flags) 3).toString() == "3");
+    assert(Value(new Named).toString() == "a name");
+    assert(Value.init.toString() == "" && Value(cast(Named) null).toString() == "");
+    assert(Value(Pair(1, 2)).toString().length > 0);
 }
