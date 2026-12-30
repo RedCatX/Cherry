@@ -445,3 +445,13 @@ unittest
         assert(!code.canFind(`"this"`) && !code.canFind(`"__obj`), code);
     }
 }
+
+unittest
+{
+    // What the parser refuses is said like everything else that is wrong: by the
+    // build, with the line of the markup.
+    import std.algorithm.searching : canFind, startsWith;
+
+    immutable code = JuiceCompiler.loadFromText("Board {\n title: \"a\"\n width: 1 }", "t.juice");
+    assert(code.startsWith("static assert(false, ") && code.canFind("t.juice(3)"), code);
+}

@@ -65,9 +65,17 @@ struct JuiceCompiler
 
     static string loadFromText(string text, string filename, uint startLine = 1)
     {
-        auto compiler = JuiceCompiler(text, filename, startLine);
-        compiler.run();
-        return compiler._output.join("\n");
+        try
+        {
+            auto compiler = JuiceCompiler(text, filename, startLine);
+            compiler.run();
+            return compiler._output.join("\n");
+        }
+        catch (JUICEException error)
+        {
+            // Said in the way everything else is that goes wrong with markup.
+            return "static assert(false, " ~ dStringLiteral(error.msg) ~ ");";
+        }
     }
 
     @disable this();
