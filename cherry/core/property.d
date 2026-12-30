@@ -590,6 +590,7 @@ final immutable class Property
 
         if ( typeMetadata.defaultValueWasSet )
 		{
+		    typeMetadata.defaultValue = typeMetadata.defaultValue.convertedTo(_type);
 		    validateDefaultValue(typeMetadata.defaultValue, _type, _onValidateValue, buildFullName(_ownerType));
 		}
 
@@ -601,6 +602,33 @@ final immutable class Property
 		}
 
         PropertyRegistry.get().overrideMetadata(this, forType, typeMetadata);
+    }
+
+   /**
+    * Whether the property can hold a value: the type rule in one place, for
+    * defaults and assignments alike.
+    *
+    * An empty Value fits any property: it is not a value of the wrong type but
+    * the absence of one, and a property may be left without a value whatever
+    * its type.  It is how a layout property says "no size of my own; size me to
+    * my content".
+    *
+    * A property *declared* as Value takes anything, and that is not a hole in
+    * the check but the point of the type: Value is what this framework has
+    * instead of `object`, so naming it as a property's type is how a property
+    * says it holds whatever it is given -- WPF spells the same thing
+    * `typeof(object)`, and ContentControl.Content is the reason either exists.
+    *
+    * That clause comes last so it costs nothing: a property that does fit its
+    * value has already returned by then, and what reaches here would otherwise
+    * be on its way to an exception.
+    *
+    * A number may be accepted in another type than the property's own.  It is
+    * then kept as the property's type: see Value.convertedTo.
+    */
+    bool accepts(ref const Value value)
+    {
+        return fits(_type, value);
     }
 
    /**
@@ -707,6 +735,7 @@ private:
         // surfaces at the registration site, not at first use.
         if ( defaultMetadata.defaultValueWasSet() )
         {
+            defaultMetadata.defaultValue = defaultMetadata.defaultValue.convertedTo(type);
             validateDefaultValue(defaultMetadata.defaultValue, type, validateValueCallback, fullName);
         }
 
@@ -723,12 +752,28 @@ private:
         _id = PropertyRegistry.get().add(this, fullName);
     }
 
+    static bool fits(immutable(Rtti) propertyType, ref const Value value)
+    {
+        return value.empty
+            || propertyType.isAssignableFrom(value.typeinfo)
+            || propertyType.isSameUnqualifiedType(getRtti!Value());
+    }
+
     static Value makeDefaultValue(immutable(Rtti) propertyType)
     {
+        // A property that holds anything starts out holding nothing.  Going by
+        // the type's initializer would make that a Value inside a Value, which
+        // is something, and does not read as empty.
+        if (propertyType.isSameUnqualifiedType(getRtti!Value()))
+            return Value.init;
+
         if (propertyType.type == Rtti.Type.Class ||
 			propertyType.type == Rtti.Type.Pointer)
 		{
-            return Value(propertyType, null);
+            // What is passed is where the reference lies, and the reference
+            // there is null.
+            void* nothing = null;
+            return Value(propertyType, &nothing);
 		}
 
         if (propertyType.initPtr == null)
@@ -763,11 +808,7 @@ private:
 									 ValidateValueCallback validateValueCallback,
 									 string propertyName)
 	{
-        // An empty Value carries no type because it stands for the absence of
-        // a value, and absence fits a property of any type.  A property whose
-        // default is empty starts out unset -- which is how a layout property
-        // says "no size of my own; size me to my content".
-        if ( !defaultValue.empty && !propertyType.isAssignableFrom(defaultValue.typeinfo) )
+        if ( !fits(propertyType, defaultValue) )
 		{
             throw new Exception("Failed to assign default value for " ~ propertyName ~ " property: types mismatch.");
 		}
@@ -967,11 +1008,12 @@ private:
 
     __gshared PropertyRegistry _instance;
     static bool                _instantiated;
+
     ulong[string]              _propertyByName;
     PropertyContainer[]        _properties;
 }
 
-unittest 
+unittest
 {
     class Test : CherryObject
 	{
@@ -1079,4 +1121,69 @@ unittest
     assertThrown(host.setValue(attachedKey.property, Value(7)));
     host.setValue(attachedKey, Value(7));
     assert(host.getValue(attachedKey.property).get!int == 7);
+}
+
+unittest
+{
+    // A property that holds an object and names no default starts out null.
+    // Registering one used to crash the program.
+    static class Holder : CherryObject
+    {
+    }
+
+    static class Held
+    {
+    }
+
+    auto heldProperty = Property.register("held", getRtti!Held(), getRtti!Holder());
+
+    auto holder = new Holder;
+    assert(holder.getValue(heldProperty).get!Held is null);
+
+    auto held = new Held;
+    holder.setValue(heldProperty, Value(held));
+    assert(holder.getValue(heldProperty).get!Held is held);
+
+    // And one that holds anything starts out holding nothing, and may be given
+    // a default of any type.
+    auto anyProperty = Property.register("any", getRtti!Value(), getRtti!Holder());
+    assert(holder.getValue(anyProperty).empty);
+
+    PropertyMetadata wordMeta;
+    wordMeta.defaultValue = Value("word");
+
+    auto wordProperty = Property.register("word", getRtti!Value(), getRtti!Holder(), wordMeta);
+    assert(holder.getValue(wordProperty).get!string == "word");
+}
+
+unittest
+{
+    // A number is kept in the type the property was declared with, wherever it
+    // comes from.
+    static class Scale : CherryObject
+    {
+    }
+
+    static class FineScale : Scale
+    {
+    }
+
+    PropertyMetadata meta;
+    meta.defaultValue = Value(2);
+
+    auto stepProperty = Property.register("step", getRtti!float(), getRtti!Scale(), meta);
+    assert(stepProperty.defaultMetadata.defaultValue.typeinfo is getRtti!float);
+
+    PropertyMetadata fineMeta;
+    fineMeta.defaultValue = Value(1);
+    stepProperty.overrideMetadata(getRtti!FineScale(), fineMeta);
+
+    assert((new Scale).getValue(stepProperty).get!float == 2.0f);
+    assert((new FineScale).getValue(stepProperty).get!float == 1.0f);
+
+    auto scale = new Scale;
+    scale.setValue(stepProperty, Value(100));
+
+    auto stored = scale.getValue(stepProperty);
+    assert(stored.typeinfo is getRtti!float && stored.get!float == 100.0f);
 }

@@ -333,42 +333,23 @@ protected:
 
 private:
    /*
-    * The type rule in one place.  An empty Value fits any property: it is not
-    * a value of the wrong type but the absence of one, and a property may be
-    * left without a value whatever its type.
-    *
-    * A property *declared* as Value takes anything, and that is not a hole in
-    * the check but the point of the type: Value is what this framework has
-    * instead of `object`, so naming it as a property's type is how a property
-    * says it holds whatever it is given -- WPF spells the same thing
-    * `typeof(object)`, and ContentControl.Content is the reason either exists.
-    * Every other declared type is checked exactly as before.
-    *
-    * The clause comes last so it costs nothing: a property that does fit its
-    * value has already returned by then, and what reaches here would otherwise
-    * be on its way to an exception.
-    */
-    static bool fits(immutable(Property) property, ref const Value value)
-    {
-        return value.empty
-            || property.type.isAssignableFrom(value.typeinfo)
-            || property.type.isSameUnqualifiedType(getRtti!Value());
-    }
-
-   /*
-    * Core assignment path: type-check, validate, coerce, store, notify.
-    * Bypasses the read-only guard; external code reaches it only through
-    * the ReadOnlyPropertyKey overload of setValue.
+    * Core assignment path: type-check, convert, validate, coerce, store,
+    * notify.  Bypasses the read-only guard; external code reaches it only
+    * through the ReadOnlyPropertyKey overload of setValue.
     */
     void setValueCore(immutable(Property) property, Value value)
     {
         immutable metadata = resolveMetadata(property);
 
-        // 1. The value must be assignable to the property's declared type.
-        if (!fits(property, value))
+        // 1. The value must be assignable to the property's declared type, and
+        //    from here on it is of that type: a number given as an int to a
+        //    float property is a float to everybody below.
+        if (!property.accepts(value))
             throw new Exception("A value of type " ~ value.typeinfo.toString()
                 ~ " cannot be assigned to property '" ~ property.name
                 ~ "' of type " ~ property.type.toString() ~ ".");
+
+        value = value.convertedTo(property.type);
 
         // 2. Let a validator reject the incoming value.
         if (auto validate = property.onValidateValue)
@@ -385,11 +366,13 @@ private:
         {
             value = coerce(this, value);
 
-            if (!fits(property, value))
+            if (!property.accepts(value))
                 throw new Exception("The coerce callback for property '"
                     ~ property.name ~ "' returned a value of type "
                     ~ value.typeinfo.toString() ~ ", which cannot be assigned to "
                     ~ property.type.toString() ~ ".");
+
+            value = value.convertedTo(property.type);
         }
 
         // 4. Store, and notify only when the effective value actually changed.
