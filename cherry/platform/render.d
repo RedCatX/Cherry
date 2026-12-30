@@ -1232,7 +1232,7 @@ interface DrawingContext
     *
     * Every corner gets the same radius.  Four different ones -- and a border
     * whose thickness varies from side to side -- need a geometry with an
-    * even-odd fill, which is its own piece of work and arrives with Border.
+    * even-odd fill, which is its own piece of work and not here yet.
     */
     void fillRoundedRectangle(Rect rect, float radiusX, float radiusY, Paint paint);
 

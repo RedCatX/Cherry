@@ -811,6 +811,7 @@
    </Folder>
    <Folder name="ui">
     <Folder name="controls">
+     <File path="cherry\ui\controls\border.d" />
      <File path="cherry\ui\controls\button.d" />
      <File path="cherry\ui\controls\buttonbase.d" />
      <File path="cherry\ui\controls\content.d" />

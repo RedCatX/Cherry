@@ -15,6 +15,7 @@ module cherry.ui.controls;
  * banner in stackpanel.d spells it out.
  */
 
+public import cherry.ui.controls.border;
 public import cherry.ui.controls.button;
 public import cherry.ui.controls.buttonbase;
 public import cherry.ui.controls.content;
