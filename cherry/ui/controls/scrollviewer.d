@@ -54,9 +54,9 @@ enum ScrollBarMode
  * from that of the content; whatever scrolls, the wheel, a scroll bar or the program,
  * does it by changing that.  What is inside knows nothing about it.
  *
- * **What it looks like is up to its template.**  There has to be a ScrollPresenter in it
- * for the content.  The scroll bars follow by bindings, and what the user does with one
- * comes back by itself, so they need no names:
+ * **What it looks like is up to its template**, and the theme has one.  There has to be a
+ * ScrollPresenter in it for the content, or nothing scrolls.  The scroll bars follow by
+ * bindings, and what the user does with one comes back by itself, so they need no names:
  * ---
  * Template {
  *     target: ScrollViewer,

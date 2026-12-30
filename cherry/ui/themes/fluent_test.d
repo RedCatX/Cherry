@@ -8,12 +8,13 @@ import cherry.core.threading : Dispatcher;
 import cherry.core.threading.testing : withDispatcher;
 import cherry.platform : SystemColors;
 import cherry.platform.eventloop : ManualEventLoop;
-import cherry.platform.render : Color, GradientPaint, Point, Rect, SolidPaint, Thickness;
+import cherry.platform.render : Color, GradientPaint, Point, Rect, Size, SolidPaint, Thickness;
 import cherry.ui.controls.border : Border;
 import cherry.ui.controls.button : Button;
 import cherry.ui.controls.polygon : Polygon;
 import cherry.ui.controls.repeatbutton : RepeatButton;
 import cherry.ui.controls.scrollbar : ScrollBar;
+import cherry.ui.controls.scrollviewer : ScrollBarMode, ScrollViewer;
 import cherry.ui.controls.stackpanel : Orientation;
 import cherry.ui.controls.thumb : Thumb;
 import cherry.ui.controls.track : Track;
@@ -291,5 +292,105 @@ unittest
     inFluent((TestWindow w) {
         check(w, Orientation.vertical);
         check(w, Orientation.horizontal);
+    });
+}
+
+unittest
+{
+    // The scroll bars of a viewer lie over its content, which does not notice them.
+    inFluent((TestWindow w) {
+        auto host = w.platform.host;
+        auto palette = w.window.palette;
+
+        auto sheet = new Border;
+        sheet.width = 50;
+        sheet.height = 40;
+
+        auto viewer = new ScrollViewer;
+        viewer.horizontalBar = ScrollBarMode.asNeeded;
+        viewer.content = sheet;
+        w.window.content = viewer;
+        w.window.updateLayout();
+
+        auto down = viewer.part!ScrollBar("down");
+        auto across = viewer.part!ScrollBar("across");
+
+        void resize(float width, float height)
+        {
+            sheet.width = width;
+            sheet.height = height;
+            w.window.updateLayout();
+        }
+
+        assert(!down.visible && !across.visible);
+        assert(viewer.viewport == Size(200, 100));
+
+        resize(50, 300);
+        assert(down.visible && !across.visible && viewer.viewport == Size(200, 100));
+        assert(down.arrangedRect == Rect(188, 0, 12, 100));
+
+        resize(400, 40);
+        assert(!down.visible && across.visible && viewer.viewport == Size(200, 100));
+        assert(across.arrangedRect == Rect(0, 88, 200, 12));
+
+        // Both of them, and the corner is free.
+        resize(400, 300);
+        assert(down.visible && across.visible && viewer.viewport == Size(200, 100));
+        assert(down.arrangedRect == Rect(188, 0, 12, 88));
+        assert(across.arrangedRect == Rect(0, 88, 188, 12));
+
+        // They say where it is, and it goes where they say.
+        viewer.offset = Point(20, 30);
+        assert(down.value == 30 && down.maximum == 200 && down.viewport == 100);
+        assert(across.value == 20 && across.maximum == 200 && across.viewport == 200);
+        w.window.updateLayout();
+        click(w, 194, 80);
+        assert(viewer.offset == Point(20, 46) && down.value == 46);
+        click(w, 180, 94);
+        assert(viewer.offset == Point(36, 46) && across.value == 36);
+
+        // What a control can have around it.
+        viewer.padding = Thickness(10);
+        viewer.borderThickness = Thickness(1);
+        w.window.updateLayout();
+        assert(viewer.viewport == Size(178, 78));
+        assert(down.actualWidth == 12 && down.actualHeight == 86);
+
+        // The ring is for those who use the keyboard, and within: outside there is often
+        // nothing but the edge of the window.
+        auto ring = viewer.part!Border("ring");
+        viewer.isTabStop = true;
+        click(w, 50, 50);
+        assert(viewer.isFocused && !ring.visible);
+        viewer.unfocus();
+        host.onKeyDown(Key.tab, ModifierKeys.none, false);
+        w.window.updateLayout();
+        assert(viewer.isFocused && ring.visible && ring.borderBrush is palette.focus);
+        assert(ring.arrangedRect == Rect(0, 0, 200, 100));
+        assert(w.window.hitTest(Point(1, 50)) !is ring);
+    });
+}
+
+unittest
+{
+    // Dark or light can be changed with everything as it is.
+    inFluent((TestWindow w) {
+        auto sheet = new Border;
+        sheet.height = 300;
+        auto viewer = new ScrollViewer;
+        viewer.content = sheet;
+        w.window.content = viewer;
+        viewer.offset = Point(0, 50);
+        w.window.updateLayout();
+
+        auto down = viewer.part!ScrollBar("down");
+        immutable was = w.window.palette.isDark;
+        Theme.mode = was ? ThemeMode.light : ThemeMode.dark;
+        scope (exit) Theme.mode = was ? ThemeMode.dark : ThemeMode.light;
+        w.window.updateLayout();
+
+        assert(w.window.palette.isDark != was);
+        assert(viewer.part!ScrollBar("down") is down && viewer.offset == Point(0, 50));
+        assert(down.background is w.window.palette.scrollBarBackground);
     });
 }

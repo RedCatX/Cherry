@@ -38,6 +38,8 @@ import cherry.ui.controls.grid : Grid;
 import cherry.ui.controls.polygon : Polygon;
 import cherry.ui.controls.repeatbutton : RepeatButton;
 import cherry.ui.controls.scrollbar : ScrollBar;
+import cherry.ui.controls.scrollpresenter : ScrollPresenter;
+import cherry.ui.controls.scrollviewer : ScrollViewer;
 import cherry.ui.controls.stackpanel : Orientation;
 import cherry.ui.controls.thumb : Thumb;
 import cherry.ui.controls.track : Track;
@@ -324,6 +326,58 @@ class FluentTheme : Theme
                 State {
                     when: @{ isMouseOver || isDragging },
                     background: @palette.scrollBarBackgroundHot
+                }
+            }
+
+            // The scroll bars lie over the content, which so has all the room there is and
+            // stays as it is when they come and go.
+            Style {
+                target: ScrollViewer,
+
+                template: Template {
+                    Grid {
+                        Border {
+                            background: @background,
+                            borderBrush: @borderBrush,
+                            borderThickness: @borderThickness,
+                            cornerRadius: @cornerRadius,
+
+                            Grid {
+                                ScrollPresenter { margin: @padding }
+
+                                ScrollBar => down {
+                                    horizontalAlignment: "right",
+                                    visible: @isVerticalBarShown,
+                                    maximum: @{ extent.height - viewport.height },
+                                    viewport: @{ viewport.height },
+                                    value: @{ offset.y }
+                                }
+                                ScrollBar => across {
+                                    orientation: "horizontal",
+                                    verticalAlignment: "bottom",
+                                    visible: @isHorizontalBarShown,
+                                    maximum: @{ extent.width - viewport.width },
+                                    viewport: @{ viewport.width },
+                                    value: @{ offset.x }
+                                }
+                            }
+                        }
+
+                        // Inside, unlike the one of a button: it often fills the window.
+                        Border => ring {
+                            borderBrush: @palette.focus,
+                            borderThickness: 2,
+                            cornerRadius: 4,
+                            isHitTestVisible: false,
+                            visible: false
+                        }
+                    }
+
+                    State { when: @isFocusVisible, ring.visible: true }
+
+                    // Neither goes into the corner if both are there.
+                    State { when: @isHorizontalBarShown, down.margin: "0,0,0,12" }
+                    State { when: @isVerticalBarShown, across.margin: "0,0,12,0" }
                 }
             }
         }}, __FILE__, line));
