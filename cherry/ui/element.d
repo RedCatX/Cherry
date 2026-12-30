@@ -1095,6 +1095,12 @@ class Element : Visual
         if (!_arrangeDirty && finalRect == _arrangeSlot)
             return;
 
+        // Clean, and only the place is another one.  The children are placed in the
+        // space of this element, which comes along, so they stay as they are.  This
+        // is what scrolling is, and what happens to every row below one that grew.
+        immutable isMoveOnly = !_arrangeDirty && finalRect.width == _arrangeSlot.width
+                                              && finalRect.height == _arrangeSlot.height;
+
         // Cleared before the work and not after it.  Arranging a child raises
         // its onSizeChanged, and the handler may take a sibling out or give
         // one another size; that invalidates this element while it is still
@@ -1155,7 +1161,8 @@ class Element : Visual
         // is leaving still has to be repainted, and that is the whole of what
         // makes something vanish from the screen rather than merely stop being
         // drawn into it.
-        immutable arranged = visible ? arrangeOverride(arrangeSize) : Size(0, 0);
+        immutable arranged = isMoveOnly ? previous
+                           : visible    ? arrangeOverride(arrangeSize) : Size(0, 0);
 
         immutable vacated = _arrangedRect;
 
@@ -1836,6 +1843,9 @@ protected:
    /**
     * Places the children and reports the size actually taken.  The default
     * hands every child the whole rectangle, to match measureOverride.
+    *
+    * What comes of it may depend on finalSize and on what the children measured,
+    * and never on where this element is: when only that has changed, nobody asks.
     */
     Size arrangeOverride(Size finalSize)
     {
