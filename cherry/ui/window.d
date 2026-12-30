@@ -404,7 +404,15 @@ private:
     */
     public override bool focusAsRoot(Element target)
     {
-        return giveFocus(target, s_keyboardLast);
+        if (!giveFocus(target, s_keyboardLast))
+            return false;
+
+        // It may be out of sight, and nobody looked for it there: not with the mouse,
+        // which goes only to what is seen and leaves it where it is.
+        if (s_keyboardLast && currentFocus is target)
+            target.bringIntoView();
+
+        return true;
     }
 
     /// The same, and whether it is to be seen on the element that it has it.

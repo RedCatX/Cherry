@@ -12,11 +12,11 @@ import cherry.core.threading.testing : withDispatcher;
 import cherry.platform : systemWheelStep;
 import cherry.platform.eventloop : ManualEventLoop;
 import cherry.platform.render : Point, Rect, Size, Thickness;
-import cherry.platform.window : ModifierKeys, MouseButton, PlatformWindowHost;
+import cherry.platform.window : Key, ModifierKeys, MouseButton, PlatformWindowHost;
 import cherry.ui.controls;
 import cherry.ui.element;
 import cherry.ui.event : RoutedEventArgs;
-import cherry.ui.input : onMouseWheel;
+import cherry.ui.input : onGotFocus, onMouseWheel;
 import cherry.ui.templates : Template;
 import cherry.ui.testing : makeWindow, TestWindow;
 
@@ -190,6 +190,14 @@ struct Bench
     {
         input.onMouseWheel(right, down, modifiers, x, y);
         lay();
+    }
+
+    /// Whether anybody had a use for the key.
+    bool press(Key key, ModifierKeys modifiers = ModifierKeys.none)
+    {
+        immutable handled = input.onKeyDown(key, modifiers, false);
+        lay();
+        return handled;
     }
 }
 
@@ -827,5 +835,56 @@ unittest
         list.childAt(9).bringIntoView();
         b.lay();
         assert(inner.offset.y == 450 && b.viewer.offset.y == 280);
+    });
+}
+
+unittest
+{
+    // What gets the keyboard by the keyboard is scrolled to, and what is clicked is not.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto b = Bench(&over, null);
+        auto column = rows(20);
+        foreach (i; 0 .. 20)
+            column.childAt(i).focusable = true;
+        b.viewer.content = column;
+        b.lay();
+
+        foreach (i; 0 .. 3)
+            assert(b.press(Key.tab));
+        assert(column.childAt(2).isFocused && b.viewer.offset.y == 50);
+        b.press(Key.tab, ModifierKeys.shift);
+        b.press(Key.tab, ModifierKeys.shift);
+        b.press(Key.tab, ModifierKeys.shift);
+        assert(column.childAt(19).isFocused && b.viewer.offset.y == 900);
+
+        // Tab comes round to the one there is, wherever that has gone.
+        foreach (i; 0 .. 19)
+            column.childAt(i).isTabStop = false;
+        b.viewer.offset = Point(0, 0);
+        b.press(Key.tab);
+        assert(column.childAt(19).isFocused && b.viewer.offset.y == 900);
+
+        // Back in the window everything is as it was left.
+        b.viewer.offset = Point(0, 0);
+        b.input.onFocusChanged(false);
+        b.input.onFocusChanged(true);
+        b.lay();
+        assert(column.childAt(19).isFocused && b.viewer.offset.y == 0);
+
+        // Whoever hands the keyboard on is not the one to be seen.
+        column.childAt(18).isTabStop = true;
+        column.childAt(18).onGotFocus ~= (Element sender, RoutedEventArgs args) {
+            column.childAt(10).focus();
+        };
+        b.press(Key.tab, ModifierKeys.shift);
+        assert(column.childAt(10).isFocused && b.viewer.offset.y == 450);
+
+        b.viewer.offset = Point(0, 25);
+        b.lay();
+        b.input.onMouseMove(50, 10);
+        b.input.onMouseDown(MouseButton.left, 50, 10);
+        assert(column.childAt(0).focus());
+        b.lay();
+        assert(b.viewer.offset.y == 25);
     });
 }
