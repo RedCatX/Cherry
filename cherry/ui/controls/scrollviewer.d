@@ -77,6 +77,12 @@ enum ScrollBarMode
  * Scroll bars that lie over the content, as here, cost nothing when they come and go.
  * Beside it they take room from it, and all of it has to be measured again.
  *
+ * **The keyboard** scrolls it from anywhere inside: the arrows by a line, Page Up and
+ * Page Down by what is seen at once, Home and End to where it begins and ends.  It gets
+ * the keyboard itself by a click on something that has no use for it, but Tab passes it
+ * by.  If there is nothing in it that Tab stops on, a long text for one, set `isTabStop`,
+ * or those who have no mouse cannot read on.
+ *
  * It scrolls only if it is smaller than its content, and so not in a StackPanel, where
  * everything is as high as it wants to be.
  */
@@ -125,9 +131,9 @@ class ScrollViewer : ContentControl
         isHorizontalBarShownKey = Property.registerReadOnly("isHorizontalBarShown",
             getRtti!bool(), getRtti!ScrollViewer(), shownMeta);
 
-        PropertyMetadata focusableMeta;
-        focusableMeta.defaultValue = Value(false);
-        focusableProperty.overrideMetadata(getRtti!ScrollViewer(), focusableMeta);
+        PropertyMetadata tabStopMeta;
+        tabStopMeta.defaultValue = Value(false);
+        isTabStopProperty.overrideMetadata(getRtti!ScrollViewer(), tabStopMeta);
 
         ScrollBar.scrollEvent.registerClassHandler(getRtti!ScrollViewer(), &barScrolled);
     }
@@ -335,7 +341,62 @@ protected:
             args.handled = true;
     }
 
+    override void handleMouseDown(RoutedEventArgs args)
+    {
+        super.handleMouseDown(args);
+
+        auto mouse = cast(MouseEventArgs) args;
+
+        // Whoever clicks on it expects the keys to scroll it.  One that shows everything
+        // leaves that to whatever it is in.
+        if (mouse !is null && mouse.button == MouseButton.left && farthest != Point(0, 0) && focus())
+            args.handled = true;
+    }
+
+    override void handleKeyDown(RoutedEventArgs args)
+    {
+        super.handleKeyDown(args);
+
+        // As with the wheel, a key that has nothing left to do here is for whatever this
+        // is in.
+        auto pressed = cast(KeyEventArgs) args;
+        if (pressed !is null && scrollBy(pressed.key, pressed.modifiers))
+            args.handled = true;
+    }
+
 private:
+    bool scrollBy(Key key, ModifierKeys modifiers)
+    {
+        immutable isEnd = key == Key.home || key == Key.end;
+
+        // Many are used to Ctrl with these two.  All the others mean something else with
+        // it, if they mean anything.
+        if (modifiers != ModifierKeys.none && !(isEnd && modifiers == ModifierKeys.control))
+            return false;
+
+        immutable seen = viewport;
+
+        // Along the content, which is down, unless it can only go to the side.
+        bool scrollAlong(float pages)
+        {
+            return verticalBar != ScrollBarMode.off ? scrollBy(0, pages * seen.height)
+                                                    : scrollBy(pages * seen.width, 0);
+        }
+
+        switch (key)
+        {
+            case Key.left:     return scrollBy(-notch(1, seen.width), 0);
+            case Key.right:    return scrollBy(notch(1, seen.width), 0);
+            case Key.up:       return scrollBy(0, -notch(1, seen.height));
+            case Key.down:     return scrollBy(0, notch(1, seen.height));
+            case Key.pageUp:   return scrollAlong(-1);
+            case Key.pageDown: return scrollAlong(1);
+            case Key.home:     return scrollAlong(-float.infinity);
+            case Key.end:      return scrollAlong(float.infinity);
+            default:           return false;
+        }
+    }
+
     /// Goes the shortest way to a part of the content.
     void show(Rect region)
     {

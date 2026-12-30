@@ -16,7 +16,7 @@ import cherry.platform.window : Key, ModifierKeys, MouseButton, PlatformWindowHo
 import cherry.ui.controls;
 import cherry.ui.element;
 import cherry.ui.event : RoutedEventArgs;
-import cherry.ui.input : onGotFocus, onMouseWheel;
+import cherry.ui.input : onGotFocus, onKeyDown, onMouseWheel;
 import cherry.ui.templates : Template;
 import cherry.ui.testing : makeWindow, TestWindow;
 
@@ -198,6 +198,14 @@ struct Bench
         immutable handled = input.onKeyDown(key, modifiers, false);
         lay();
         return handled;
+    }
+
+    void click(int x, int y)
+    {
+        input.onMouseMove(x, y);
+        input.onMouseDown(MouseButton.left, x, y);
+        input.onMouseUp(MouseButton.left, x, y);
+        lay();
     }
 }
 
@@ -629,7 +637,6 @@ unittest
         w.window.content = column;
         w.window.updateLayout();
         assert(viewer.actualHeight == 450 && !viewer.isVerticalBarShown);
-        assert(!viewer.focusable);
     });
 }
 
@@ -886,5 +893,109 @@ unittest
         assert(column.childAt(0).focus());
         b.lay();
         assert(b.viewer.offset.y == 25);
+    });
+}
+
+unittest
+{
+    // The keys.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto b = Bench(&over, null);
+        auto field = new Sheet(500, 450);
+        field.focusable = true;
+        b.viewer.content = field;
+        b.viewer.horizontalBar = ScrollBarMode.asNeeded;
+        b.lay();
+        assert(!b.press(Key.down), "nobody has the keyboard");
+        field.focus();
+
+        void check(Key key, float x, float y, ModifierKeys modifiers = ModifierKeys.none)
+        {
+            immutable before = b.viewer.offset;
+            immutable handled = b.press(key, modifiers);
+            assert(b.viewer.offset == Point(x, y));
+            assert(handled == (before != b.viewer.offset), "one that did nothing is for others");
+        }
+
+        check(Key.up, 0, 0);
+        check(Key.down, 0, 16);
+        check(Key.right, 16, 16);
+        check(Key.pageDown, 16, 116);
+        check(Key.left, 0, 116);
+        check(Key.left, 0, 116);
+        check(Key.up, 0, 100);
+        check(Key.pageUp, 0, 0);
+        check(Key.end, 0, 350);
+        check(Key.down, 0, 350);
+        check(Key.pageDown, 0, 350);
+        check(Key.end, 0, 350);
+        check(Key.home, 0, 0);
+        check(Key.end, 0, 350, ModifierKeys.control);
+        check(Key.home, 0, 0, ModifierKeys.control);
+
+        check(Key.down, 0, 0, ModifierKeys.control);
+        check(Key.down, 0, 0, ModifierKeys.shift);
+        check(Key.pageDown, 0, 0, ModifierKeys.alt);
+        check(Key.end, 0, 0, ModifierKeys.shift);
+        check(Key.a, 0, 0);
+
+        // Along the content is to the side if it goes nowhere else.
+        b.viewer.verticalBar = ScrollBarMode.off;
+        b.lay();
+        check(Key.pageDown, 200, 0);
+        check(Key.end, 300, 0);
+        check(Key.home, 0, 0);
+        check(Key.down, 0, 0);
+
+        // At the end it does not hold on to a place beyond it.
+        b.viewer.verticalBar = ScrollBarMode.asNeeded;
+        b.lay();
+        check(Key.end, 0, 350);
+        field.resize(500, 600);
+        b.lay();
+        assert(b.viewer.offset.y == 350);
+
+        // Whoever wants a key for itself has it.
+        field.onKeyDown ~= (Element sender, RoutedEventArgs args) { args.handled = true; };
+        b.press(Key.home);
+        assert(b.viewer.offset.y == 350);
+    });
+}
+
+unittest
+{
+    // A click on what has no use for it gives the viewer the keyboard, if it scrolls.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto inner = Bench.dressed(&over);
+        auto text = new Sheet(50, 200);
+        inner.content = text;
+        inner.height = 80;
+
+        auto column = rows(10);
+        column.children.insert(inner, 0);
+
+        auto b = Bench(&over, null);
+        b.viewer.content = column;
+        b.lay();
+        b.press(Key.tab);
+        assert(!inner.isFocused && !b.viewer.isFocused, "Tab passes them by");
+
+        b.click(50, 40);
+        assert(inner.isFocused && !inner.isFocusVisible);
+        b.press(Key.end);
+        assert(inner.offset.y == 120 && b.viewer.offset.y == 0);
+        b.press(Key.end);
+        assert(b.viewer.offset.y == 480, "at its end it is the turn of the one around it");
+
+        b.viewer.offset = Point(0, 0);
+        text.resize(50, 60);
+        b.viewer.focus();
+        b.lay();
+        b.click(50, 40);
+        assert(b.viewer.isFocused, "nothing to scroll in the inner one");
+
+        inner.isTabStop = true;
+        b.press(Key.tab);
+        assert(inner.isFocused);
     });
 }
