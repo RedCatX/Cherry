@@ -99,6 +99,19 @@ enum ModifierKeys
 }
 
 /**
+ * How a key repeats while it is held down, which people set to suit their
+ * hands: how long until the first repeat and how long between two of them, both
+ * in milliseconds.
+ */
+struct KeyRepeat
+{
+    /// What Windows starts out with.
+    int delay = 500;
+    /// ditto
+    int interval = 33;
+}
+
+/**
  * Receives normalized notifications from a platform window.  Implemented by
  * the framework's Window; platform code is a dumb driver that only reports
  * what happened -- all policy (closing behavior, routing, hit-testing)

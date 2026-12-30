@@ -143,6 +143,23 @@ protected:
         raiseEvent(new RoutedEventArgs(clickEvent));
     }
 
+   /**
+    * Called when something has taken hold of the button, and when it has let go
+    * again, whether that came to a click or not.  In between the button may be
+    * dragged off and back, which is what isPressed tells.
+    *
+    * A click that comes with the press has been made by then.  If it ended the
+    * hold, only the second of the two is called.
+    */
+    void onHoldStarted()
+    {
+    }
+
+    /// ditto
+    void onHoldEnded()
+    {
+    }
+
     override void handleMouseDown(RoutedEventArgs args)
     {
         super.handleMouseDown(args);
@@ -321,6 +338,9 @@ private:
             scope (failure) letGo();
             click();
         }
+
+        if (_heldBy == by)
+            onHoldStarted();
     }
 
    /*
@@ -354,6 +374,7 @@ private:
             releaseMouseCapture();
 
         setPressed(false);
+        onHoldEnded();
     }
 
     void setPressed(bool value)

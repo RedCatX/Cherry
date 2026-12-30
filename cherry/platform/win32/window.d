@@ -23,6 +23,29 @@ private enum LPARAM KEY_WAS_DOWN = 1 << 30;
 private enum ushort KEY_HELD = 0x8000;
 
 /**
+ * How the user has the keyboard repeat, from the two sliders of the control
+ * panel.
+ *
+ * The delay is one of four steps of a quarter of a second.  The speed is one of
+ * 32 steps and only roughly defined, from two and a half repeats a second to
+ * thirty; WPF makes the same line of it.
+ */
+KeyRepeat systemKeyRepeat() nothrow @nogc
+{
+    KeyRepeat repeat;
+
+    int delay;
+    if (SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, &delay, 0) && delay >= 0 && delay <= 3)
+        repeat.delay = (delay + 1) * 250;
+
+    DWORD speed;
+    if (SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0, &speed, 0) && speed <= 31)
+        repeat.interval = 33 + (31 - cast(int) speed) * (400 - 33) / 31;
+
+    return repeat;
+}
+
+/**
  * Which Key each Windows virtual-key code means, or Key.unknown for the ones
  * this framework does not model.
  *

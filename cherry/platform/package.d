@@ -17,7 +17,7 @@ version (Windows)
     import cherry.platform.win32.eventloop : Win32EventLoop;
     import cherry.platform.win32.render : D2DWindowRenderer;
     import cherry.platform.win32.text : DWriteTextService, win32SystemTextFormat = systemTextFormat;
-    import cherry.platform.win32.window : Win32Window;
+    import cherry.platform.win32.window : Win32Window, win32SystemKeyRepeat = systemKeyRepeat;
 }
 
 /**
@@ -153,6 +153,25 @@ TextFormat systemTextFormat()
     }
 }
 
+/**
+ * How the user has the keyboard repeat a key that is held down, and so how fast
+ * anything else ought to repeat while it is held.
+ *
+ * Like systemTextFormat it only reads a setting, so a control may ask while
+ * registering its properties.
+ */
+KeyRepeat systemKeyRepeat()
+{
+    version (Windows)
+    {
+        return win32SystemKeyRepeat();
+    }
+    else
+    {
+        return KeyRepeat.init;
+    }
+}
+
 private TextService s_textService;
 
 unittest
@@ -175,4 +194,12 @@ unittest
     textService = null;
     assert(textService !is null && textService !is fake,
            "handing the slot back gets the platform's own again");
+}
+
+unittest
+{
+    // Whatever the user has chosen, it is something a hand can live with.
+    immutable repeat = systemKeyRepeat();
+    assert(repeat.delay >= 250 && repeat.delay <= 1000);
+    assert(repeat.interval >= 33 && repeat.interval <= 400);
 }
