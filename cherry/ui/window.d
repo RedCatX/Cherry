@@ -15,6 +15,7 @@ import cherry.core.multicast;
 import cherry.core.obj : ValueOrigin;
 import cherry.core.property;
 import cherry.core.rtti;
+import cherry.core.threading : DispatcherPriority;
 import cherry.core.value;
 import cherry.platform;
 import cherry.ui.controls.content : ContentControl;
@@ -1277,6 +1278,34 @@ private:
             return;
 
         _platform.invalidate(region);
+
+        // What is under the mouse can only be something else now where something
+        // is drawn anew.
+        if (_pointed !is null && region.contains(Point(_lastMouseX, _lastMouseY)))
+            lookUnderMouse();
+    }
+
+   /*
+    * Finds out what is under a mouse that stands still while the window changes,
+    * once the pass under way is over: hearing of it may change the tree again.
+    */
+    void lookUnderMouse()
+    {
+        if (_lookingUnderMouse || dispatcher.hasShutdownStarted)
+            return;
+
+        _lookingUnderMouse = true;
+
+        dispatcher.invokeAsync({
+            _lookingUnderMouse = false;
+
+            // It may have left in the meantime.
+            if (_destroyed || _pointed is null)
+                return;
+
+            _pointed = hitElement(_lastMouseX, _lastMouseY);
+            settleMouseOver();
+        }, DispatcherPriority.input);
     }
 
     static void titleChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
@@ -1325,6 +1354,8 @@ private:
     Element        _mouseOver;
     // Whether the elements are being told right now.
     bool           _settlingMouseOver;
+    // Whether what is under the mouse is about to be looked up again.
+    bool           _lookingUnderMouse;
     // Whoever asked for every mouse event to come to it.  One at a time: the
     // pointer is one thing.
     Element        _mouseCaptor;
@@ -1358,6 +1389,8 @@ private:
 
 version (unittest)
 {
+    import cherry.core.threading : Dispatcher;
+    import cherry.core.threading.testing : runQueued, withDispatcher;
     import cherry.ui.testing : TestPlatformWindow;
 }
 
@@ -3016,6 +3049,70 @@ unittest
     right.enabled = false;
     w.platform.host.onMouseWheel(0, 1, ModifierKeys.none, 150, 20);
     assert(source is host, "a disabled one is not asked, and what it is in is");
+}
+
+unittest
+{
+    // What moves under a mouse that stands still is told of the mouse.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        string[] log;
+
+        auto w = makeWindow();
+        auto host = new TestContainer;
+        auto first = new Zone("first", &log, Rect(0, 0, 100, 50));
+        auto second = new Zone("second", &log, Rect(0, 50, 100, 50));
+        host.children.add(first);
+        host.children.add(second);
+        w.window.content = host;
+        runQueued(d);
+
+        w.platform.host.onMouseMove(20, 30);
+        assert(log == ["enter:first"]);
+
+        log = null;
+        host.margin = Thickness(0, -50, 0, 0);
+        w.window.updateLayout();
+        assert(log.length == 0, "not in the middle of the pass");
+        runQueued(d);
+        assert(log == ["leave:first", "enter:second"]);
+        assert(second.isMouseOver && !first.isMouseOver);
+
+        // It is gone, and the mouse is on what was behind it.
+        log = null;
+        host.children.remove(second);
+        runQueued(d);
+        assert(log == ["leave:second"] && host.isMouseOver);
+
+        // Something comes to the place where it is.
+        log = null;
+        host.children.add(second);
+        runQueued(d);
+        assert(log == ["enter:second"]);
+
+        // Nothing is looked up for a change somewhere else, or once the mouse is
+        // not in the window any more.
+        log = null;
+        first.width = 60;
+        w.window.updateLayout();
+        assert(!w.window._lookingUnderMouse);
+
+        host.margin = Thickness(0);
+        w.window.updateLayout();
+        assert(w.window._lookingUnderMouse);
+        w.platform.host.onMouseLeave();
+        assert(log == ["leave:second"]);
+        runQueued(d);
+        assert(log == ["leave:second"] && !first.isMouseOver);
+
+        // Nor in a window that has been closed since.
+        w.platform.host.onMouseMove(20, 30);
+        host.margin = Thickness(0, -50, 0, 0);
+        w.window.updateLayout();
+        log = null;
+        w.window.close();
+        runQueued(d);
+        assert(log.length == 0);
+    });
 }
 
 version (Windows) unittest

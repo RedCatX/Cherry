@@ -12,6 +12,7 @@ import core.thread : Thread;
 
 import cherry.platform;
 import cherry.core.threading.dispatcher;
+import cherry.core.threading.frame;
 import cherry.core.threading.operation;
 import cherry.core.threading.queue;
 import cherry.core.threading.types;
@@ -85,6 +86,15 @@ import cherry.core.threading.types;
     {
         auto loop = new ManualEventLoop;
         withDispatcher(loop, (shared(Dispatcher) d) { body(d, loop); });
+    }
+
+    /// Runs everything that is queued, and what that queues, and comes back.  The
+    /// dispatcher goes on after it.
+    package(cherry) void runQueued(shared(Dispatcher) d)
+    {
+        auto frame = new DispatcherFrame;
+        d.invokeAsync({ frame.resume = false; }, DispatcherPriority.systemIdle);
+        (cast(Dispatcher) d).pushFrame(frame);
     }
 
     /// Pumps the loop on this thread until something calls shutdown.
