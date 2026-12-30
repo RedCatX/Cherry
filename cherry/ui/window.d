@@ -667,8 +667,8 @@ private:
     *
     * One per window: there are no focus scopes, so a dialog with two panels
     * each holding their own default button is not something this can express.
-    * The walk prunes the same way the tab walk does -- a layer that is not
-    * there for input does not have a default button in it.
+    * The walk prunes the same way the tab walk does -- a layer the keyboard
+    * passes by does not have a default button in it.
     */
     static Element findAction(Element parent, bool wantsDefault)
     {
@@ -678,7 +678,7 @@ private:
         {
             auto child = view[i];
 
-            if (!child.isHitTestVisible)
+            if (!takesKeys(child))
                 continue;
 
             if (wantsDefault ? child.isDefaultAction : child.isCancelAction)
@@ -695,13 +695,8 @@ private:
     * Every element the walk may stop on, in document order.
     *
     * Written as its own walk rather than a filter over `descendants` because it
-    * has to **prune**: an element that is not there for input takes its
-    * children with it, and a flat filter would keep offering them.
-    *
-    * IsHitTestVisible is that flag, which is a stretch -- it is named for the
-    * mouse -- but it is the only one the framework has, it already means "this
-    * layer is not there for input" and it already takes its subtree with it.
-    * When there is a Visibility and an IsEnabled, this reads all three.
+    * has to **prune**: an element the keyboard passes by takes its children
+    * with it, and a flat filter would keep offering them.
     */
     static void collectTabStops(Element parent, ref Element[] stops)
     {
@@ -711,7 +706,7 @@ private:
         {
             auto child = view[i];
 
-            if (!child.isHitTestVisible)
+            if (!takesKeys(child))
                 continue;
 
             if (child.focusable && child.isTabStop)
@@ -719,6 +714,19 @@ private:
 
             collectTabStops(child, stops);
         }
+    }
+
+   /*
+    * Whether the walks above go into an element at all.
+    *
+    * Not into one that is not on the screen: the keyboard would land where
+    * nobody can see it, and Enter would press a button that is not there.  The
+    * last of the three is a stretch, being named for the mouse, but what it
+    * means is "this layer is not there for input".
+    */
+    static bool takesKeys(const(Element) element)
+    {
+        return element.visible && element.opacity > 0 && element.isHitTestVisible;
     }
 
 private:
@@ -2194,4 +2202,62 @@ unittest
     w.window.content = other;
     assert(field.parent is null && w.window.focusedElement is null);
     assert(w.window.childCount == 1 && other.root is w.window);
+}
+
+unittest
+{
+    // Tab and Enter look past what is not on the screen.
+    static class Action : Element
+    {
+        int entered;
+
+        this()
+        {
+            focusable = true;
+            this.onKeyDown ~= (Element sender, RoutedEventArgs args) {
+                if ((cast(KeyEventArgs) args).key == Key.enter)
+                {
+                    ++entered;
+                    args.handled = true;
+                }
+            };
+        }
+
+        override @property bool isDefaultAction() const { return true; }
+    }
+
+    auto w = makeWindow();
+    auto host = new TestContainer;
+    auto first = new Action;
+    auto second = new Action;
+    host.children.add(first);
+    host.children.add(second);
+    w.window.content = host;
+
+    void onlySecond(string why)
+    {
+        first.entered = second.entered = 0;
+        w.window.clearFocusAsRoot(w.window.focusedElement);
+
+        assert(w.platform.host.onKeyDown(Key.enter, ModifierKeys.none, false));
+        assert(first.entered == 0 && second.entered == 1, why);
+
+        foreach (press; 0 .. 2)
+        {
+            w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
+            assert(w.window.focusedElement is second, why);
+        }
+    }
+
+    first.visible = false;
+    onlySecond("collapsed");
+    first.visible = true;
+
+    first.opacity = 0;
+    onlySecond("transparent");
+    first.opacity = 1;
+
+    w.window.clearFocusAsRoot(second);
+    w.platform.host.onKeyDown(Key.enter, ModifierKeys.none, false);
+    assert(first.entered == 1, "and back in its turn");
 }
