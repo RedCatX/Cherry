@@ -32,4 +32,5 @@ public import cherry.ui.controls.scrollviewer;
 public import cherry.ui.controls.stackpanel;
 public import cherry.ui.controls.textblock;
 public import cherry.ui.controls.thumb;
+public import cherry.ui.controls.togglebutton;
 public import cherry.ui.controls.track;
