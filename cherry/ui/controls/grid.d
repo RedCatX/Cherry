@@ -670,6 +670,11 @@ protected:
     * question "how big would you like to be?", and a share of an unbounded
     * remainder is not an answer to it -- so under infinity a star sizes itself
     * to its content, which is also what keeps this method's answer finite.
+    *
+    * **What a star takes is not what it asks for.** It takes a share of whatever
+    * there is, and that is settled when the grid is arranged; what it needs is no
+    * more than its content.  A grid that asked for all it was offered would fill the
+    * window from the middle of a button that is meant to sit in a corner.
     */
     override Size measureOverride(Size availableSize)
     {
@@ -685,6 +690,7 @@ protected:
         divideRemainder(rows, availableSize.height);
 
         measureChildren(columns, rows);
+        shrinkToContent(columns, rows, availableSize);
 
         // Floored, because a gap negative enough to out-pull the tracks is a
         // direction rather than a length, and a size is not negative.  Only the
@@ -884,6 +890,26 @@ private:
         */
         void giveToContent(size_t index, size_t span, float wanted, float available)
         {
+            give(index, span, wanted, i => growsFromContent(i, available));
+        }
+
+        /// The same for the tracks that take a share of the remainder.
+        void giveToStars(size_t index, size_t span, float wanted, float available)
+        {
+            give(index, span, wanted, i => sharesRemainder(i, available));
+        }
+
+        /// Leaves of a star no more than the least it may be.
+        void shrinkStars(float available)
+        {
+            foreach (i; 0 .. count)
+                if (sharesRemainder(i, available))
+                    sizes[i] = minAt(i);
+        }
+
+        private void give(size_t index, size_t span, float wanted,
+                          scope bool delegate(size_t index) takes)
+        {
             // The gaps inside the span are already part of what the child has.
             float have = span > 1 ? spacing * (span - 1) : 0;
             size_t growing = 0;
@@ -892,7 +918,7 @@ private:
             {
                 have += sizes[i];
 
-                if (growsFromContent(i, available))
+                if (takes(i))
                     ++growing;
             }
 
@@ -907,7 +933,7 @@ private:
 
             foreach (i; index .. index + span)
             {
-                if (growsFromContent(i, available))
+                if (takes(i))
                     sizes[i] = clampLength(sizes[i] + share, minAt(i), maxAt(i));
             }
         }
@@ -1003,6 +1029,34 @@ private:
 
             if (growsTall)
                 rows.giveToContent(ri, rs, wanted.height, availableSize.height);
+        }
+    }
+
+   /*
+    * Brings the stars from the share they were measured with down to what the
+    * children in them have asked for.
+    *
+    * Only for the answer: arranging divides the room anew.
+    */
+    void shrinkToContent(ref Axis columns, ref Axis rows, Size availableSize)
+    {
+        columns.shrinkStars(availableSize.width);
+        rows.shrinkStars(availableSize.height);
+
+        auto view = logicalChildren;
+
+        foreach (i; 0 .. view.length)
+        {
+            auto child = view[i];
+
+            immutable ci = trackIndex(getColumn(child), columns.count);
+            immutable ri = trackIndex(getRow(child), rows.count);
+            immutable wanted = child.desiredSize;
+
+            columns.giveToStars(ci, trackSpan(getColumnSpan(child), ci, columns.count),
+                                wanted.width, availableSize.width);
+            rows.giveToStars(ri, trackSpan(getRowSpan(child), ri, rows.count),
+                             wanted.height, availableSize.height);
         }
     }
 
@@ -1892,9 +1946,7 @@ unittest
     one.measure(Size(500, 400));
     assert(one.desiredSize.width == 40, "one track buys no gaps, not four billion of them");
 
-    // Nor does the implicit one.  Said as a difference rather than as a number,
-    // because the number is the whole offer: the implicit track is a star, and
-    // a star takes what it is given.
+    // Nor does the implicit one.
     auto bare = new Grid;
     bare.children.add(new Filler);
 
@@ -1906,7 +1958,44 @@ unittest
     bare.measure(Size(500, 400));
 
     assert(bare.desiredSize == without, "one track, no gaps, whatever the gap is set to");
-    assert(without.width == 500, "and a star takes the room it was offered");
+}
+
+unittest
+{
+    // A star asks for what is in it and not for the share it could take.
+    auto grid = new Grid;
+    grid.columnSpacing = 10;
+    grid.addColumn(GridLength.star(1)).minWidth = 40;
+    grid.addColumn(GridLength.star(3));
+    grid.addColumn(GridLength.autoSize);
+    cell(grid, new Box(25, 10), 0, 0);
+    cell(grid, new Box(70, 20), 1, 0);
+    cell(grid, new Box(30, 5), 2, 0);
+
+    grid.measure(Size(500, 400));
+    assert(grid.desiredSize == Size(40 + 70 + 30 + 20, 20));
+
+    // Whoever covers several of them shares his needs out among the stars alone.
+    Grid.setColumnSpan(cell(grid, new Box(240, 5), 0, 0), 3);
+    grid.measure(Size(500, 400));
+    assert(grid.desiredSize == Size(240, 20));
+
+    // So a grid that does not stretch is as big as its content, and one that does
+    // still has the room for the stars to divide.
+    auto host = new Grid;
+    auto corner = new Grid;
+    corner.horizontalAlignment = HorizontalAlignment.right;
+    corner.verticalAlignment = VerticalAlignment.top;
+    corner.children.add(new Box(60, 20));
+    host.children.add(corner);
+
+    layOut(host, Size(500, 400));
+    assert(corner.arrangedRect == Rect(440, 0, 60, 20));
+
+    corner.horizontalAlignment = HorizontalAlignment.stretch;
+    host.invalidateArrange();
+    layOut(host, Size(500, 400));
+    assert(corner.arrangedRect == Rect(0, 0, 500, 20));
 }
 
 unittest
