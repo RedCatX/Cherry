@@ -956,6 +956,8 @@ class Element : Visual
             return;
         }
 
+        prepareToMeasure();
+
         immutable m = margin;
 
         // A margin wider than the room on offer would leave a negative amount,
@@ -1720,6 +1722,14 @@ protected:
             manager.enqueueVisual(this, region);
         else
             manager.enqueueVisual(this);
+    }
+
+   /**
+    * Called before the element is measured, unless it is collapsed: the time for
+    * one that is made of others to see to it that they are there.
+    */
+    void prepareToMeasure()
+    {
     }
 
    /**

@@ -838,6 +838,7 @@
     <File path="cherry\ui\package.d" />
     <File path="cherry\ui\style.d" />
     <File path="cherry\ui\styledelement.d" />
+    <File path="cherry\ui\templates.d" />
     <File path="cherry\ui\visual.d" />
     <File path="cherry\ui\window.d" />
    </Folder>

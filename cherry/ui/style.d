@@ -107,6 +107,13 @@ struct Watched(T)
         return _subject.get(property, _part);
     }
 
+    /// A part of the template, to read a property of that one.
+    auto opIndex(P)(P part)
+    if (is(P.PartType : CherryObject))
+    {
+        return Watched!(P.PartType)(*_subject, part.index);
+    }
+
 package:
     this(ref Subject subject, size_t part = 0)
     {
@@ -203,7 +210,7 @@ protected:
         verifyAccess();
 
         if (_inUse)
-            throw new Exception("A style cannot be changed once a control uses it.");
+            throw new Exception("A style or template cannot be changed once a control uses it.");
     }
 
 private:
@@ -213,7 +220,7 @@ private:
 
         if (property.isReadOnly)
             throw new Exception("Property '" ~ property.name
-                ~ "' is read-only and cannot be set by a style.");
+                ~ "' is read-only and cannot be set by a style or template.");
 
         if (!maySetStyle && property.type.isSameUnqualifiedType(getRtti!Style()))
             throw new Exception("A style cannot set the style of a control.");
@@ -458,17 +465,21 @@ package mixin template NamedSetters(T, Control)
 
 /*
  * A property as the names in a class show it: `width` is one when there is a
- * `widthProperty` beside it.
+ * `widthProperty` beside it.  One whose name is a keyword of D is written with an
+ * underscore and has none in the other name: `template_`, `templateProperty`.
  */
 package enum isPropertyOf(T, string name) =
-    __traits(compiles, { immutable(Property) p = __traits(getMember, T, name ~ "Property"); });
+    __traits(compiles, { immutable(Property) p = __traits(getMember, T, keyOf!name); });
+
+/// ditto
+private enum keyOf(string name) = (name[$ - 1] == '_' ? name[0 .. $ - 1] : name) ~ "Property";
 
 /// ditto
 package template propertyOf(T, string name)
 {
     @property immutable(Property) propertyOf()
     {
-        return __traits(getMember, T, name ~ "Property");
+        return __traits(getMember, T, keyOf!name);
     }
 }
 

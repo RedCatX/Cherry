@@ -125,10 +125,16 @@ class StyledElement : CherryObject
     }
 
 package(cherry.ui):
-    /// Notes down whom the element has been made for, before it gets its place.
-    final void madeFor(StyledElement owner)
+   /*
+    * Notes down whom the element has been made for, before it gets its place.
+    * The template that made it wants to hear of its properties, too, and knows
+    * it by a number.
+    */
+    final void madeFor(StyledElement owner, Styling maker = null, size_t part = 0)
     {
         _templateOwner = owner;
+        _maker = maker;
+        _part = cast(uint) part;
     }
 
 protected:
@@ -190,6 +196,8 @@ protected:
 
         if (_styling !is null)
             _styling.propertyChanged(property);
+        if (_maker !is null)
+            _maker.propertyChanged(property, _part);
     }
 
 private:
@@ -275,7 +283,10 @@ private:
         return false;
     }
 
+    // Whom it was made for, and the template at work there; see madeFor.
     StyledElement _templateOwner;
+    Styling       _maker;
+    uint          _part;
 
     // For those below, and null until somebody asks for it.
     Styles  _styles;

@@ -320,3 +320,209 @@ unittest
     form.first.enabled = false;
     assert(!form.second.enabled && !form.second.isEnabled);
 }
+
+version (unittest)
+{
+    import cherry.core.property : Property, PropertyMetadata;
+    import cherry.core.rtti : getRtti;
+    import cherry.ui.controls.border : Border;
+    import cherry.ui.controls.grid : RowDefinition;
+    import cherry.ui.style : StyleFor;
+    import cherry.ui.templates : TemplateFor;
+
+    import std.exception : assertThrown;
+
+    private size_t fills(RecordingContext context)
+    {
+        import std.algorithm.searching : count;
+
+        return context.entries.count!(e => e.kind == RecordingContext.Kind.fillRectangle);
+    }
+
+    /// A control that works with one of its parts, if the template has it.
+    private final class Gauge : Control
+    {
+        shared static this()
+        {
+            PropertyMetadata meta;
+            meta.defaultValue = Value(0.0f);
+            levelProperty = Property.register("level", getRtti!float(), getRtti!Gauge(), meta);
+        }
+
+        static immutable(Property) levelProperty;
+
+        @property float level() const { return getValue(levelProperty).get!float; }
+        @property void level(float value) { setValue(levelProperty, Value(value)); }
+
+        Border   needle;
+        string[] log;
+
+        protected override void onTemplateRemoved()
+        {
+            super.onTemplateRemoved();
+            log ~= "removed";
+        }
+
+        protected override void onTemplateApplied()
+        {
+            super.onTemplateApplied();
+            log ~= "applied";
+            needle = part!Border("needle");
+        }
+    }
+
+    private TemplateFor!Gauge gaugeLook()
+    {
+        auto look = new TemplateFor!Gauge;
+
+        auto frame = look.add!Border("frame");
+        frame.background = b => b.background;
+        frame.padding = b => b.padding;
+
+        auto row = frame.add!StackPanel;
+        auto needle = row.add!Border("needle");
+        needle.width = b => b.level;
+        needle.height = 10;
+
+        look.when(b => b.isMouseOver)[needle].height = 20;
+        return look;
+    }
+}
+
+unittest
+{
+    // A control is built from its template when it is first laid out, and is as
+    // big as the parts are.  They follow it from then on.
+    auto w = makeWindow();
+    auto gauge = new Gauge;
+    gauge.horizontalAlignment = HorizontalAlignment.left;
+    gauge.verticalAlignment = VerticalAlignment.top;
+    gauge.padding = Thickness(5);
+    gauge.level = 30;
+    gauge.template_ = gaugeLook();
+    w.window.content = gauge;
+
+    assert(gauge.part("frame") is null && gauge.log.length == 0);
+    w.window.updateLayout();
+    assert(gauge.log == ["removed", "applied"]);
+    assert(gauge.actualWidth == 40 && gauge.actualHeight == 20);
+    assert(gauge.needle.arrangedRect == Rect(0, 0, 30, 10));
+
+    auto frame = gauge.part!Border("frame");
+    assert(gauge.visualChildCount == 1 && gauge.visualChild(0) is frame);
+    assert(gauge.childCount == 0 && frame.parent is null && frame.visualParent is gauge);
+    assert(gauge.part!StackPanel("frame") is null && gauge.part("hand") is null);
+
+    gauge.level = 50;
+    gauge.padding = Thickness(1);
+    w.window.updateLayout();
+    assert(gauge.actualWidth == 52);
+
+    // It is not painted twice: that is for the parts to do now.
+    gauge.background = new SolidColorBrush(Color.white);
+    gauge.borderThickness = Thickness(3);
+    auto context = new RecordingContext;
+    gauge.renderSubtree(context);
+    assert(fills(context) == 1);
+
+    // The mouse is on a part, and so on the control.
+    w.platform.host.onMouseMove(3, 3);
+    assert(gauge.isMouseOver && gauge.needle.isMouseOver);
+    w.window.updateLayout();
+    assert(gauge.needle.actualHeight == 20);
+
+    Element pressed;
+    w.window.onMouseDown ~= (Element sender, RoutedEventArgs args) { pressed = args.source; };
+    w.platform.host.onMouseDown(MouseButton.left, 3, 3);
+    assert(pressed is gauge && gauge.isFocused);
+}
+
+unittest
+{
+    // Another template takes the place of the first at the next layout, and with
+    // none the control draws itself again.
+    auto w = makeWindow();
+    auto gauge = new Gauge;
+    gauge.template_ = gaugeLook();
+    w.window.content = gauge;
+    w.window.updateLayout();
+    auto frame = gauge.part("frame");
+    gauge.log = null;
+
+    auto bare = new TemplateFor!Control;
+    bare.add!StackPanel("panel");
+    gauge.template_ = bare;
+    assert(gauge.part("frame") is frame, "not before that");
+    w.window.updateLayout();
+    assert(gauge.log == ["removed", "applied"] && gauge.needle is null);
+    assert(gauge.part("frame") is null && gauge.part("panel") !is null);
+    assert(frame.visualParent is null && frame.templateOwner is null);
+
+    gauge.template_ = null;
+    gauge.background = new SolidColorBrush(Color.white);
+    w.window.updateLayout();
+    assert(gauge.visualChildCount == 0 && gauge.part("panel") is null);
+
+    auto context = new RecordingContext;
+    gauge.renderSubtree(context);
+    assert(fills(context) == 1);
+
+    // A template may well have nothing in it.
+    gauge.template_ = new TemplateFor!Gauge;
+    gauge.applyTemplate();
+    assert(gauge.visualChildCount == 0);
+
+    // One for something else is refused, and so is one that shows nothing.
+    assertThrown(gauge.template_ = new TemplateFor!ContentControl);
+    auto wrong = new TemplateFor!Gauge;
+    wrong.add!RowDefinition;
+    gauge.template_ = wrong;
+    assertThrown(gauge.applyTemplate());
+    gauge.template_ = null;
+}
+
+unittest
+{
+    // A style gives a template to everything of a class, and in a state another
+    // one: that is how a scroll bar will be laid on its side.
+    auto w = makeWindow();
+    auto panel = new StackPanel;
+    auto first = new Gauge;
+    auto second = new Gauge;
+    panel.children.add(first);
+    panel.children.add(second);
+    w.window.content = panel;
+
+    auto flat = new TemplateFor!Gauge;
+    flat.add!Border("flat");
+
+    auto style = new StyleFor!Gauge;
+    style.template_ = gaugeLook();
+    style.when(b => b.level > 100).template_ = flat;
+    w.window.styles.add(style);
+    w.window.updateLayout();
+    assert(first.needle !is null && second.needle !is null && first.needle !is second.needle);
+
+    first.level = 200;
+    w.window.updateLayout();
+    assert(first.part("flat") !is null && second.part("flat") is null);
+    first.level = 100;
+    w.window.updateLayout();
+    assert(first.needle !is null && first.needle.width == 100);
+
+    // Styles from outside do not reach into the template, except for controls.
+    auto borders = new StyleFor!Border;
+    borders.minWidth = 77;
+    auto controls = new StyleFor!Control;
+    controls.minWidth = 77;
+    w.window.styles.add(borders);
+    w.window.styles.add(controls);
+
+    auto nested = new TemplateFor!Gauge;
+    auto row = nested.add!StackPanel;
+    row.add!Border("border");
+    row.add!Control("control");
+    second.template_ = nested;
+    second.applyTemplate();
+    assert(second.part("border").minWidth == 0 && second.part("control").minWidth == 77);
+}

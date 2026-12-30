@@ -3,7 +3,8 @@ module cherry.ui.controls.control;
 /*
  * A module constructor here is safe for the reason stackpanel.d's banner spells
  * out: the imports of this package run one way.  This one imports the element
- * tree, the media package, Border and TextBlock; none of them imports a control.
+ * tree, the templates, the media package, Border and TextBlock; none of them
+ * imports a control.
  *
  * One thing is different here.  Window is a ContentControl and so a Control:
  * cherry.ui.window imports this module, and has a constructor of its own.  An
@@ -23,20 +24,22 @@ import cherry.ui.event : RoutedEventArgs;
 import cherry.ui.input : MouseButton, MouseEventArgs;
 import cherry.ui.media.brush : SolidColorBrush;
 import cherry.ui.media.pen : Pen;
+import cherry.ui.templates : Parts, Template;
 
 /**
  * The base of the things a user works with: something with a surface of its
  * own -- a fill, a border, room kept clear inside it -- around whatever it
  * contains.
  *
- * **It draws itself today, and that is the part that will go.** In WPF a
- * Control has no appearance at all: it has a Template, and the theme puts a
- * Border and a ContentPresenter inside it.  Until templates exist somebody has
- * to paint, and it is cheaper and clearer for the control to do it than to
- * invent half a template: it has the properties of a Border and paints with
- * Border's own code.  When templates arrive, onRender here goes away and these
- * same properties get bound to a Border inside the default template -- the
- * properties are the part that stays.
+ * **What it looks like is up to its template.** That is a description of the
+ * elements to build it from, and it can be replaced: `template_` is a property,
+ * and so a style can give it to every button of a window.  The control does not
+ * know what it is made of.  The properties here are what the template takes from
+ * it -- a fill, a border, the padding -- and a template need not take them all.
+ *
+ * Without one the control draws itself: the surface a Border would paint, with
+ * the content inside it and a ring for the keyboard.  With one it draws nothing,
+ * the ring included, for which a template has `isFocusVisible`.
  *
  * **It has a font and a colour for text, and writes nothing.** They are for the
  * text in it: what is set here is inherited by whatever the control contains, so
@@ -82,14 +85,106 @@ class Control : Element
 
         focusPenProperty = Property.register("focusPen",
             getRtti!Pen(), getRtti!Control(), penMeta);
+
+        PropertyMetadata templateMeta;
+        templateMeta.defaultValue = Value(cast(Template) null);
+        templateMeta.affectsMeasure = true;
+        templateMeta.onCoerceValue = &fittingTemplate;
+
+        templateProperty = Property.register("template",
+            getRtti!Template(), getRtti!Control(), templateMeta);
     }
 
+    static immutable(Property) templateProperty;
     static immutable(Property) horizontalContentAlignmentProperty;
     static immutable(Property) verticalContentAlignmentProperty;
     static immutable(Property) focusPenProperty;
 
     mixin BorderProperties;
     mixin TextProperties;
+
+   /**
+    * What the control is built from, or null for one that draws itself.
+    *
+    * It has to be for the class of this control or for one above it.  The parts
+    * are built when the control is next measured, in place of those there were.
+    *
+    * With an underscore because `template` is a keyword of D.
+    */
+    @property Template template_() const
+    {
+        return getValue(templateProperty).get!Template;
+    }
+
+    /// ditto
+    @property void template_(Template value)
+    {
+        setValue(templateProperty, Value(value));
+    }
+
+   /**
+    * Builds the control from its template now, if that has not been done yet.
+    *
+    * Laying the control out does the same.  This is for whoever wants to get at
+    * a part before that.
+    */
+    final void applyTemplate()
+    {
+        auto wanted = template_;
+
+        // Whoever hears of a part that comes or goes may ask for it again.
+        if (_changesParts || wanted is builtFrom)
+            return;
+
+        // Everything that can fail comes first, and the old parts stay then.
+        auto parts = wanted is null ? null : wanted.build(this);
+        auto top = parts is null ? null : cast(Element) parts.top;
+
+        if (parts !is null && top is null && parts.top !is null)
+            throw new Exception("The part at the top of a template has to be an Element.");
+        if (top !is null)
+            verifyAdoptable(top, Link.visual);
+
+        {
+            // What is in the control keeps the keyboard and the mouse meanwhile.
+            _changesParts = true;
+            scope (exit) _changesParts = false;
+
+            onTemplateRemoved();
+
+            auto former = _parts;
+            _parts = null;
+            replaceChild(_top, top, Link.visual);
+            _parts = parts;
+
+            if (former !is null)
+                former.drop();
+
+            onTemplateApplied();
+        }
+
+        // Some of it may have no place to be shown any more.
+        root.settleInputAsRoot(this);
+    }
+
+   /**
+    * The part of the template with this name, or null when it has none, or none
+    * that is a P.  Null as well before the control has been built: see
+    * applyTemplate.
+    *
+    * A control that needs a part to work asks for it here, in onTemplateApplied,
+    * and does without if it is not there.
+    */
+    final P part(P : Element = Element)(string name)
+    {
+        return _parts is null ? null : cast(P) _parts.find(name);
+    }
+
+    /// The part at the top of the template, or without one what is in the control.
+    override @property ChildrenView visualChildren()
+    {
+        return _parts is null ? logicalChildren : _top.view;
+    }
 
    /**
     * What the ring showing the keyboard is drawn with, or unset for the plain
@@ -148,8 +243,72 @@ class Control : Element
 
 protected:
    /**
+    * Called when the parts of the template are about to go, or the control is
+    * about to stop drawing itself: whoever has put something into a part takes
+    * it out here.
+    *
+    * An override calls super.
+    */
+    void onTemplateRemoved()
+    {
+    }
+
+   /**
+    * Called when the control has been built from another template and the parts
+    * are in place, or when it has none any more.  Here is where to look for the
+    * parts the control works with; see part.
+    *
+    * An override calls super.
+    */
+    void onTemplateApplied()
+    {
+    }
+
+    /// The first part that is a P and that the test lets through, or null.
+    final P findPart(P : Element)(scope bool delegate(P) test)
+    {
+        return _parts is null ? null : _parts.find!P(test);
+    }
+
+    /// Whether the control is made of parts, and so does not draw itself.
+    final @property bool isTemplated() const pure nothrow @nogc
+    {
+        return _parts !is null;
+    }
+
+    override void prepareToMeasure()
+    {
+        super.prepareToMeasure();
+        applyTemplate();
+    }
+
+    override @property bool isBuilt() const
+    {
+        return !_changesParts && template_ is builtFrom;
+    }
+
+    /// A control in a template is one like any other, and has the look they have.
+    override @property bool isOpenToStyles() const
+    {
+        return true;
+    }
+
+    /// What the template takes from the control goes on to the parts.
+    override void propertyChangedInternal(immutable(Property) property,
+                                          ref immutable(PropertyMetadata) metadata,
+                                          const(Value) oldValue,
+                                          const(Value) newValue)
+    {
+        super.propertyChangedInternal(property, metadata, oldValue, newValue);
+
+        if (_parts !is null)
+            _parts.ownerChanged(property);
+    }
+
+   /**
     * Offers the content what is left after the border and the padding, and
-    * asks for that much back plus the two of them.
+    * asks for that much back plus the two of them.  With a template both are its
+    * business, and the part at the top is offered everything.
     *
     * Here and not in ContentControl, although a Control keeps no children
     * itself: whatever a derived one keeps, this is where it goes -- in a single
@@ -158,17 +317,18 @@ protected:
     */
     override Size measureOverride(Size availableSize)
     {
+        if (isTemplated)
+            return super.measureOverride(availableSize);
+
         immutable inset = contentInset;
 
         immutable inner = Size(atLeastZero(availableSize.width - inset.horizontal),
                                atLeastZero(availableSize.height - inset.vertical));
 
         Size content;
-        auto view = logicalChildren;
 
-        foreach (i; 0 .. view.length)
+        foreach (child; visualChildren)
         {
-            auto child = view[i];
             child.measure(inner);
 
             immutable wanted = child.desiredSize;
@@ -185,6 +345,9 @@ protected:
     /// alignment has it.
     override Size arrangeOverride(Size finalSize)
     {
+        if (isTemplated)
+            return super.arrangeOverride(finalSize);
+
         immutable inset = contentInset;
 
         immutable inner = Rect(inset.left, inset.top,
@@ -194,11 +357,8 @@ protected:
         immutable across = horizontalContentAlignment;
         immutable down = verticalContentAlignment;
 
-        auto view = logicalChildren;
-
-        foreach (i; 0 .. view.length)
+        foreach (child; visualChildren)
         {
-            auto child = view[i];
             immutable wanted = child.desiredSize;
             Rect place = inner;
 
@@ -226,10 +386,13 @@ protected:
 
    /**
     * Paints the surface of the control, as a Border would, and the ring for the
-    * keyboard over it.
+    * keyboard over it.  With a template there is nothing to paint.
     */
     override void onRender(DrawingContext context)
     {
+        if (isTemplated)
+            return;
+
         paintBorder(context, Size(actualWidth, actualHeight),
                     background, borderBrush, borderThickness, cornerRadius);
 
@@ -243,8 +406,7 @@ protected:
     *
     * Its own method rather than part of onRender, because a control that draws
     * something else entirely still wants this and should not have to reproduce
-    * it -- and because when templates arrive this is the piece that becomes an
-    * adorner rather than moving into one.
+    * it.
     *
     * Inside the border and inset by one, which is where every toolkit puts it:
     * a ring on the border itself reads as part of the border, and a ring
@@ -312,6 +474,24 @@ protected:
     }
 
 private:
+    /// Refuses a template for something else before anything has changed.
+    static Value fittingTemplate(Object obj, Value value)
+    {
+        auto wanted = value.empty ? null : value.get!Template;
+
+        if (wanted !is null && !wanted.target.isBaseOf(typeid(obj)))
+            throw new Exception("A template for " ~ wanted.target.name
+                ~ " cannot be given to " ~ typeid(obj).name ~ ".");
+
+        return Value(wanted);
+    }
+
+    /// The template the parts were built from, or null if there are none.
+    @property const(Template) builtFrom() const
+    {
+        return _parts is null ? null : _parts.source;
+    }
+
    /*
     * The ring nobody chose: a hairline of black dots.
     *
@@ -336,6 +516,11 @@ private:
     }
 
     Pen _defaultFocusPen;
+
+    // What the template has built, and the part at the top of it as a child.
+    Parts     _parts;
+    OnlyChild _top;
+    bool      _changesParts;
 }
 
 /*

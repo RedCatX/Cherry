@@ -8,5 +8,6 @@ public import cherry.ui.layout;
 public import cherry.ui.media;
 public import cherry.ui.style;
 public import cherry.ui.styledelement;
+public import cherry.ui.templates;
 public import cherry.ui.visual;
 public import cherry.ui.window;
