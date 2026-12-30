@@ -508,3 +508,19 @@ unittest
     immutable code = JuiceCompiler.loadFromText("Board {\n title: \"a\"\n width: 1 }", "t.juice");
     assert(code.startsWith("static assert(false, ") && code.canFind("t.juice(3)"), code);
 }
+
+unittest
+{
+    // A number keeps its sign, by itself, in an array and where it is converted.
+    static class Below : Board
+    {
+        this()
+        {
+            mixin(JuiceCompiler.loadFromText(
+                `Below { width: -3, leaves: [ Leaf { n: -4 }, Leaf { n: +5 } ] }`, "t.juice", __LINE__));
+        }
+    }
+
+    auto below = new Below;
+    assert(below.width == -3 && below.leaves[0].n == -4 && below.leaves[1].n == 5);
+}

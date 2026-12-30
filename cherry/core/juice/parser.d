@@ -1685,10 +1685,20 @@ private:
         _exprNames = null;
         doExpression();
 
-        if (_value.type == ValueToken.Type.expression)
+        switch (_value.type)
         {
-            _value.text = _exprText;
-            _value.names = _exprNames;
+            case ValueToken.Type.expression:
+                _value.names = _exprNames;
+                goto case;
+
+            // A sign in front of a number has become a part of it by now.
+            case ValueToken.Type.integerLiteral:
+            case ValueToken.Type.floatLiteral:
+                _value.text = _exprText;
+                break;
+
+            default:
+                break;
         }
     }
 
@@ -3093,6 +3103,7 @@ unittest
     assert(p.event == ParserEvent.value);
     assert(p.value.type == ValueToken.Type.integerLiteral);
     assert(p.value.get!int() == -93);
+    assert(p.value.text == "-93");
     p.next();
     assert(p.event == ParserEvent.property);
     assert(p.property == "boolval");
