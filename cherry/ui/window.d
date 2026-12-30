@@ -801,13 +801,14 @@ private:
     */
     bool moveFocus(bool backwards)
     {
+        auto current = currentFocus;
+
         Element[] stops;
         collectTabStops(this, stops);
+        stops = onePerGroup(stops, current);
 
         if (stops.length == 0)
             return false;
-
-        auto current = currentFocus;
 
         ptrdiff_t index = -1;
         foreach (i, stop; stops)
@@ -919,6 +920,42 @@ private:
 
             collectTabStops(child, stops);
         }
+    }
+
+   /*
+    * The same without those that somebody else in their group stands for: the one that has
+    * the keyboard, so that the walk goes on from there, or the one it is to come to.
+    */
+    static Element[] onePerGroup(Element[] stops, Element current)
+    {
+        Element[TabGroup] chosen;
+        auto groups = new TabGroup[](stops.length);
+
+        foreach (i, stop; stops)
+        {
+            auto group = stop.tabGroup;
+            if (!group)
+                continue;
+
+            groups[i] = group;
+
+            auto known = group in chosen;
+            if (known is null)
+                chosen[group] = stop;
+            else if (stop is current
+                     || (*known !is current && stop.isTabEntry && !(*known).isTabEntry))
+                *known = stop;
+        }
+
+        if (chosen.length == 0)
+            return stops;
+
+        Element[] kept;
+        foreach (i, stop; stops)
+            if (!groups[i] || chosen[groups[i]] is stop)
+                kept ~= stop;
+
+        return kept;
     }
 
    /*
@@ -2457,6 +2494,65 @@ unittest
     // A layer out of the way takes its children with it -- that is what makes
     // it a layer and not a flag on one element.
     assert(!insideHidden.isFocused);
+}
+
+unittest
+{
+    // A group is one stop, however many are in it and wherever they are: the one that says
+    // so, or the first.
+    static class Stop : Element
+    {
+        this(string name, bool isEntry = false)
+        {
+            _name = name;
+            _isEntry = isEntry;
+            focusable = true;
+        }
+
+        override @property TabGroup tabGroup() { return TabGroup(null, _name); }
+        override @property bool isTabEntry() const { return _isEntry; }
+
+        string _name;
+        bool _isEntry;
+    }
+
+    auto w = makeWindow();
+    auto a1 = new Stop("a"), a2 = new Stop("a", true), a3 = new Stop("a");
+    auto b1 = new Stop("b"), b2 = new Stop("b");
+    auto alone = new Stop("");
+
+    auto panel = new TestContainer, host = new TestContainer;
+    foreach (stop; [a1, a2, b1])
+        panel.children.add(stop);
+    host.children.add(panel);
+    foreach (stop; [alone, b2, a3])
+        host.children.add(stop);
+    w.window.content = host;
+
+    Element tab(ModifierKeys modifiers = ModifierKeys.none)
+    {
+        w.platform.host.onKeyDown(Key.tab, modifiers, false);
+        return w.window.focusedElement;
+    }
+
+    assert(tab is a2 && tab is b1 && tab is alone && tab is a2, "round without the others");
+    assert(tab(ModifierKeys.shift) is alone && tab(ModifierKeys.shift) is b1);
+
+    // From one that Tab would not have come to it goes on from there.
+    a3.focus();
+    assert(tab is b1);
+    a3.focus();
+    assert(tab(ModifierKeys.shift) is alone);
+    b2.focus();
+    assert(tab is a2);
+
+    // What the keyboard passes by does not stand for anybody.
+    a2.enabled = false;
+    b2.unfocus();
+    assert(tab is a1);
+    w.window.focusedElement.unfocus();
+    panel.visible = false;
+    assert(tab is alone && tab is b2 && tab is a3 && tab is alone);
 }
 
 unittest

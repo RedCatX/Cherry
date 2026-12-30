@@ -61,6 +61,22 @@ enum Link
 }
 
 /**
+ * What the elements have in common that are one stop for the Tab key: something they are
+ * all in, a name, or both.  Without either it is none; see Element.tabGroup.
+ */
+struct TabGroup
+{
+    Element owner;
+    string  name;
+
+    /// Whether it is one at all.
+    bool opCast(T : bool)() const pure nothrow @nogc
+    {
+        return owner !is null || name.length > 0;
+    }
+}
+
+/**
  * Base class for every node of the element tree.
  *
  * The tree models containment -- the analogue of Delphi's TControl.Parent, not
@@ -1511,6 +1527,27 @@ class Element : Visual
     * needs to know.  Overridden and changed like the two above.
     */
     @property bool takesEnter() const
+    {
+        return false;
+    }
+
+   /**
+    * The group this element is in for the Tab key, or none if it is a stop of its own.
+    *
+    * All in the window that answer the same are one stop between them, wherever they are,
+    * and it is up to them how the keyboard gets from one to the other: with the arrows,
+    * mostly.  Tab comes to the one that answers yes to isTabEntry, or to the first of them
+    * if none does, and it goes on from whichever has the keyboard.
+    *
+    * Both are asked at every Tab, once of each element that is a stop.
+    */
+    @property TabGroup tabGroup()
+    {
+        return TabGroup.init;
+    }
+
+    /// ditto
+    @property bool isTabEntry() const
     {
         return false;
     }
