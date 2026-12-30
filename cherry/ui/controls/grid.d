@@ -299,7 +299,7 @@ private:
         auto former = _owner;
 
         _owner = value;
-        inheritanceParentChanged(former);
+        logicalParentChanged(former);
     }
 
     static immutable(ReadOnlyPropertyKey) actualLengthKey;
@@ -2259,4 +2259,21 @@ unittest
     grid.clearColumns();
 
     assert(track.heard == [1, 2, 0]);
+}
+
+unittest
+{
+    // The definitions are in the grid as far as styles are concerned, too.
+    import cherry.ui.style : StyleFor;
+
+    auto low = new StyleFor!RowDefinition;
+    low.minLength = 12;
+
+    auto grid = new Grid;
+    grid.styles.add(low);
+    auto row = grid.addRow(GridLength.autoSize);
+    auto column = grid.addColumn(GridLength.autoSize);
+
+    assert(row.minLength == 12);
+    assert(column.minLength == 0);
 }

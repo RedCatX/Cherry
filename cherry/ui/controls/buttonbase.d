@@ -55,8 +55,8 @@ enum ClickMode
  * added to a button's MouseDown does not run at all unless it was added with
  * handledEventsToo.  WPF's ButtonBase behaves the same way and answers it the
  * same way: watch IsPressed and IsMouseOver, or use Click.  Both are
- * properties, so both report through onPropertyChanged, which is where a style
- * trigger will hang when there are styles.
+ * properties, so both report through onPropertyChanged, and a style can have a
+ * state for either.
  *
  * **The keyboard works the way Windows does**, which is not the way the mouse
  * does: Space presses on the way down and clicks on the way up, so it can be

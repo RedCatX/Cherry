@@ -97,9 +97,10 @@ class Element : Visual
         // No affectsRender, deliberately.  Most elements on the chain look
         // exactly the same hovered as not -- every container between the
         // pointer and the window is on it -- and a flag here would ask each of
-        // them for a repaint on every crossing.  A control that does change
-        // appearance says so itself from its handler, and when there are styles
-        // a trigger will say it instead.
+        // them for a repaint on every crossing.  What does change is redrawn on
+        // account of that change: a style that has another background for it
+        // sets the background, and a control that draws itself another way says
+        // so from its handler.
         PropertyMetadata mouseOverMeta;
         mouseOverMeta.defaultValue = Value(false);
 
@@ -1876,15 +1877,15 @@ protected:
     * last thing a container does about a new child.
     *
     * The child and everything in it hear which inherited values have changed
-    * with the new place and whether they are still enabled there, and then the
-    * child's onAttached is called.
+    * with the new place, get the styles meant for them there and hear whether
+    * they are still enabled, and then the child's onAttached is called.
     */
     final void announceAttached(Element child)
     in {
         assert(child !is null);
     }
     do {
-        child.inheritanceParentChanged(null);
+        child.logicalParentChanged(null);
         child.enabledMayHaveChanged();
 
         // A handler of one of those changes may have taken it out again, and
@@ -1901,7 +1902,7 @@ protected:
         assert(child !is null);
     }
     do {
-        child.inheritanceParentChanged(this);
+        child.logicalParentChanged(this);
         child.enabledMayHaveChanged();
         root.detachedAsRoot(child);
         child.onDetached(this);

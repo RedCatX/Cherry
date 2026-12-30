@@ -1,29 +1,36 @@
 module cherry.ui.styledelement;
 
 /*
- * No module constructor here, ever.
+ * This module must import nothing of cherry.ui but style.d, which imports none
+ * of it.
  *
  * Everything in cherry.ui sits on top of this module, and element.d -- which
- * has one -- is in an import cycle with layout.d.  A second constructor
- * reachable from that cycle aborts every binary built against the framework
+ * has a module constructor -- is in an import cycle with layout.d.  There is a
+ * constructor here as well, for the `style` property.  If an import led from
+ * here into that cycle, every binary built against the framework would abort
  * before main(), with a cyclic-dependency error that names neither the import
- * nor the property behind it.  layout.d and event.d carry the same banner.
- *
- * A property registered on StyledElement therefore has to be registered from
- * element.d's constructor, or this module has to stay out of the cycle.  The
- * second is what visual.d does, and the note there explains how.
+ * nor the property behind it.  visual.d keeps out of it the same way.
  */
 
 import cherry.core.obj;
+import cherry.core.property;
+import cherry.core.rtti;
+import cherry.core.value;
+import cherry.ui.style;
 
 /**
  * The layer that carries what an object is *told* to look like: styles,
  * resources, the data context, bindings -- and the logical tree those walk.
  *
- * None of that exists yet.  What is here today is the seam they all need, and
- * the one member already built on it: property value inheritance walks the
- * logical parent, and so will resource lookup upwards and DataContext
- * downwards when they arrive.
+ * Two of them are here: property value inheritance and the lookup of styles
+ * both walk the logical parent.  Resource lookup upwards and DataContext
+ * downwards will as well when they arrive.
+ *
+ * **Which style an element has**: its own `style` if it was given one, and
+ * otherwise the one that the nearest element above it has among its `styles`
+ * for the class of this one or a class it is derived from.  One style at a
+ * time: they are not laid over one another, and whoever wants to add to a
+ * style bases another one on it.
  *
  * **Why this sits below Visual** (Avalonia's placement, not WPF's): neither
  * walk needs the walker to be visual.  A resource dictionary on a style, a
@@ -40,6 +47,49 @@ import cherry.core.obj;
  */
 class StyledElement : CherryObject
 {
+    shared static this()
+    {
+        PropertyMetadata styleMeta;
+        styleMeta.defaultValue = Value(cast(Style) null);
+        styleMeta.onCoerceValue = &fittingStyle;
+        styleMeta.onPropertyChanged ~= &styleChanged;
+
+        styleProperty = Property.register("style",
+            getRtti!Style(), getRtti!StyledElement(), styleMeta);
+    }
+
+    static immutable(Property) styleProperty;
+
+   /**
+    * The style of this element, or null to have the one that is meant for its
+    * class where it is.
+    *
+    * It has to be for the class of this element or for one above it.
+    */
+    @property Style style() const
+    {
+        return getValue(styleProperty).get!Style;
+    }
+
+    /// ditto
+    @property void style(Style value)
+    {
+        setValue(styleProperty, Value(value));
+    }
+
+   /**
+    * The styles for everything inside of this element, by class.  The element
+    * itself does not take part: a style for windows among the styles of a window
+    * is for the windows in it, of which there are none.
+    */
+    final @property Styles styles()
+    {
+        if (_styles is null)
+            _styles = new Styles(&restyleBelow);
+
+        return _styles;
+    }
+
    /**
     * The node above this one in the logical tree, or null at its top.
     *
@@ -75,6 +125,123 @@ protected:
     {
         return logicalParent;
     }
+
+   /**
+    * To be called when the object has got another logicalParent, once the tree
+    * is whole again.  It and everything below it hear which inherited values
+    * have changed with the new place, and get the styles that are meant for them
+    * there.
+    *
+    * Params:
+    *     former = the logicalParent before, or null if there was none
+    */
+    final void logicalParentChanged(StyledElement former)
+    {
+        inheritanceParentChanged(former);
+
+        // Most trees are put together before they come into a window, and in
+        // most places there is no style to be found on the way up.
+        if (hasStylesFrom(former) || hasStylesFrom(logicalParent))
+            restyle();
+    }
+
+    /// The states of a style depend on properties, and so may its values.
+    override void propertyChangedInternal(immutable(Property) property,
+                                          ref immutable(PropertyMetadata) metadata,
+                                          const(Value) oldValue,
+                                          const(Value) newValue)
+    {
+        super.propertyChangedInternal(property, metadata, oldValue, newValue);
+
+        if (_styling !is null)
+            _styling.propertyChanged(property);
+    }
+
+private:
+    /// Refuses a style for something else before anything has changed.
+    static Value fittingStyle(Object obj, Value value)
+    {
+        if (value.empty)
+            return Value(cast(Style) null);
+
+        auto style = value.get!Style;
+
+        if (style !is null && !style.target.isBaseOf(typeid(obj)))
+            throw new Exception("A style for " ~ style.target.name
+                ~ " cannot be given to " ~ typeid(obj).name ~ ".");
+
+        return value;
+    }
+
+    static void styleChanged(const(Object) obj, const(Value) oldValue, const(Value) newValue)
+    {
+        if (auto element = cast(StyledElement) cast() obj)
+            element.settleStyle();
+    }
+
+   /*
+    * Puts the style to work that the element should have now, if that is not
+    * the one it has.  It goes by what is there and not by what has just changed,
+    * so calling it once too often does nothing.
+    */
+    void settleStyle()
+    {
+        auto wanted = style;
+        if (wanted is null)
+            wanted = styleFromAbove();
+
+        if (_styling is null)
+        {
+            if (wanted is null)
+                return;
+
+            _styling = new Styling(this, ValueOrigin.style);
+        }
+
+        if (_styling.style !is wanted)
+            _styling.change(wanted);
+    }
+
+    /// The same for this element and everything below it.
+    void restyle()
+    {
+        settleStyle();
+        restyleBelow();
+    }
+
+    /// ditto
+    void restyleBelow()
+    {
+        eachInheritanceChild((CherryObject child) {
+            if (auto element = cast(StyledElement) child)
+                element.restyle();
+        });
+    }
+
+    Style styleFromAbove()
+    {
+        for (auto above = logicalParent; above !is null; above = above.logicalParent)
+            if (above._styles !is null)
+                if (auto found = above._styles.find(typeid(this)))
+                    return found;
+
+        return null;
+    }
+
+    static bool hasStylesFrom(StyledElement element)
+    {
+        for (; element !is null; element = element.logicalParent)
+            if (element._styles !is null && !element._styles.empty)
+                return true;
+
+        return false;
+    }
+
+    // For those below, and null until somebody asks for it.
+    Styles  _styles;
+
+    // The style at work here, and null until there has been one.
+    Styling _styling;
 }
 
 unittest
@@ -88,10 +255,6 @@ unittest
     // walk belongs to this layer rather than to the element tree that currently
     // supplies it -- and it is written here without importing element.d, which
     // would put this module in the import cycle the banner above is about.
-    import cherry.core.property;
-    import cherry.core.rtti;
-    import cherry.core.value;
-
     static class Node : StyledElement
     {
         Node above;
@@ -129,4 +292,186 @@ unittest
     assert(leaf.getValue(sizeProperty).get!int == 30);
     inner.clearValue(sizeProperty);
     assert(leaf.getValue(sizeProperty).get!int == 10, "cut off from root");
+}
+
+version (unittest)
+{
+    /// Enough of a tree to look for styles in.
+    private class Branch : StyledElement
+    {
+        shared static this()
+        {
+            PropertyMetadata meta;
+            meta.defaultValue = Value(0);
+            colorProperty = Property.register("color", getRtti!int(), getRtti!Branch(), meta);
+
+            PropertyMetadata inheritedMeta;
+            inheritedMeta.defaultValue = Value(0);
+            inheritedMeta.inherits = true;
+            inkProperty = Property.register("ink", getRtti!int(), getRtti!Branch(), inheritedMeta);
+        }
+
+        static immutable(Property) colorProperty;
+        static immutable(Property) inkProperty;
+
+        @property int color() const { return getValue(colorProperty).get!int; }
+        @property void color(int value) { setValue(colorProperty, Value(value)); }
+        @property int ink() const { return getValue(inkProperty).get!int; }
+        @property void ink(int value) { setValue(inkProperty, Value(value)); }
+
+        void add(Branch child)
+        {
+            child._above = this;
+            _below ~= child;
+            child.logicalParentChanged(null);
+        }
+
+        void drop()
+        {
+            import std.algorithm.searching : countUntil;
+
+            auto former = _above;
+            immutable i = former._below.countUntil!(b => b is this);
+
+            former._below = former._below[0 .. i] ~ former._below[i + 1 .. $];
+            _above = null;
+            logicalParentChanged(former);
+        }
+
+        override @property inout(StyledElement) logicalParent() inout { return _above; }
+
+        protected override void eachInheritanceChild(scope void delegate(CherryObject child) visit)
+        {
+            foreach (child; _below)
+                visit(child);
+        }
+
+        Branch   _above;
+        Branch[] _below;
+    }
+
+    private class Twig : Branch
+    {
+    }
+
+    private final class Leaf : Twig
+    {
+    }
+
+    /// A style that says nothing but a colour.
+    private Style colored(T)(int color)
+    {
+        auto style = new StyleFor!T;
+        style.color = color;
+        return style;
+    }
+}
+
+unittest
+{
+    // Its own style first, and then the nearest one from above: for its class,
+    // or for the closest class it is derived from.
+    auto root = new Branch;
+    auto inner = new Branch;
+    auto leaf = new Leaf;
+    root.add(inner);
+    inner.add(leaf);
+    assert(leaf.color == 0);
+
+    root.styles.add(colored!Branch(1));
+    assert(leaf.color == 1 && inner.color == 1);
+    assert(root.color == 0, "they are for what is inside");
+
+    root.styles.add(colored!Twig(2));
+    assert(leaf.color == 2 && inner.color == 1);
+
+    inner.styles.add(colored!Branch(3));
+    assert(leaf.color == 3, "nearer, although for a class further off");
+
+    leaf.style = colored!Leaf(4);
+    assert(leaf.color == 4);
+    leaf.color = 5;
+    leaf.style = colored!Twig(6);
+    assert(leaf.color == 5 && leaf.valueOrigin(Branch.colorProperty) == ValueOrigin.local);
+    leaf.clearValue(Branch.colorProperty);
+    assert(leaf.color == 6);
+
+    // And back the same way.
+    leaf.style = null;
+    assert(leaf.color == 3);
+    inner.styles.clear();
+    assert(leaf.color == 2);
+    root.styles.remove(1);
+    assert(leaf.color == 1);
+
+    // Another one for the same class counts instead of the first.
+    root.styles.add(colored!Branch(7));
+    assert(leaf.color == 7);
+    root.styles[1] = colored!Branch(8);
+    assert(leaf.color == 8);
+}
+
+unittest
+{
+    // The styles are those of the place: a branch gets them as it comes, with
+    // everything on it, and leaves them behind as it goes.
+    auto root = new Branch;
+    root.styles.add(colored!Leaf(1));
+
+    auto branch = new Branch;
+    auto leaf = new Leaf;
+    branch.add(leaf);
+    assert(leaf.color == 0);
+
+    root.add(branch);
+    assert(leaf.color == 1);
+
+    branch.drop();
+    assert(leaf.color == 0);
+
+    auto other = new Branch;
+    other.styles.add(colored!Leaf(2));
+    other.add(branch);
+    assert(leaf.color == 2);
+}
+
+unittest
+{
+    // What a style gives an element that others inherit reaches them, and what
+    // they inherit can switch a state of theirs.
+    auto root = new Branch;
+    auto leaf = new Leaf;
+    root.add(leaf);
+
+    auto dark = new StyleFor!Branch;
+    dark.ink = 9;
+    root.style = dark;
+    assert(leaf.ink == 9 && leaf.valueOrigin(Branch.inkProperty) == ValueOrigin.inherited);
+
+    auto readable = new StyleFor!Leaf;
+    readable.when(b => b.ink > 5).color = 1;
+    leaf.style = readable;
+    assert(leaf.color == 1);
+
+    root.style = null;
+    assert(leaf.ink == 0 && leaf.color == 0);
+}
+
+unittest
+{
+    // A style for something else is refused, and the one before it stays.
+    import std.exception : assertThrown;
+
+    auto twig = new Twig;
+    twig.style = colored!Twig(1);
+
+    assertThrown(twig.style = colored!Leaf(2));
+    assert(twig.color == 1);
+    assertThrown(twig.styles.add(cast(Style) null));
+
+    // A style has no business with who has which style.
+    assertThrown((new StyleFor!Twig).set(StyledElement.styleProperty, Value(colored!Twig(3))));
+
+    twig.clearValue(StyledElement.styleProperty);
+    assert(twig.color == 0);
 }

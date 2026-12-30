@@ -898,3 +898,56 @@ unittest
     w.window.content = null;
     assert(!ok.isDefaulted);
 }
+
+unittest
+{
+    // Buttons that change with what is done to them, from one style in the
+    // window and with no class of their own.
+    import cherry.platform.render : Color;
+    import cherry.ui.media : SolidColorBrush;
+    import cherry.ui.style : StyleFor;
+
+    auto plain = new SolidColorBrush(Color.white);
+    auto hot = new SolidColorBrush(Color.rgb(0.9, 0.9, 1));
+    auto pressed = new SolidColorBrush(Color.rgb(0.8, 0.8, 1));
+    auto off = new SolidColorBrush(Color.rgb(0.5, 0.5, 0.5));
+
+    auto style = new StyleFor!Button;
+    style.background = plain;
+    style.padding = Thickness(20);
+    style.when(b => b.isMouseOver).background = hot;
+    style.when(b => b.isPressed).background = pressed;
+    style.when(b => !b.isEnabled).foreground = off;
+
+    auto w = makeWindow();
+    auto host = new TestContainer;
+    auto button = new Button;
+    host.children.add(button);
+    w.window.styles.add(style);
+    w.window.content = host;
+    w.window.updateLayout();
+    auto input = w.platform.host;
+
+    assert(button.background is plain && button.padding == Thickness(20));
+
+    input.onMouseMove(50, 20);
+    assert(button.background is hot);
+    input.onMouseDown(MouseButton.left, 50, 20);
+    assert(button.background is pressed && !button.isVisualValid);
+    input.onMouseUp(MouseButton.left, 50, 20);
+    assert(button.background is hot);
+    input.onMouseLeave();
+    assert(button.background is plain);
+
+    // The text in it follows, by inheritance.
+    auto label = cast(TextBlock) button.content;
+    auto usual = label.foreground;
+    host.enabled = false;
+    assert(label.foreground is off);
+    host.enabled = true;
+    assert(label.foreground is usual);
+
+    // Taken out of the window it is an ordinary button again.
+    host.children.remove(button);
+    assert(button.background is null && button.padding != Thickness(20));
+}
