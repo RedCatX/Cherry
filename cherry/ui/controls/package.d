@@ -23,6 +23,7 @@ public import cherry.ui.controls.contentpresenter;
 public import cherry.ui.controls.control;
 public import cherry.ui.controls.grid;
 public import cherry.ui.controls.panel;
+public import cherry.ui.controls.polygon;
 public import cherry.ui.controls.rangebase;
 public import cherry.ui.controls.repeatbutton;
 public import cherry.ui.controls.scrollbar;
