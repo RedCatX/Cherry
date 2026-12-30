@@ -289,6 +289,11 @@ class CherryObject : DispatcherObject
             return;
         }
 
+        immutable reachesOthers = isInherited(property);
+        Former former;
+        if (reachesOthers)
+            former = Former(findValueBelow(property));
+
         // Read through getValue rather than the table, so an inherited value or
         // a computed read-only one is what gets compared -- the removal only
         // uncovers whatever was underneath.
@@ -303,6 +308,9 @@ class CherryObject : DispatcherObject
 
         if (oldValue != newValue)
             notifyChanged(property, *metadataFor(property, this), oldValue, newValue);
+
+        if (reachesOthers && former.differs(findValueBelow(property)))
+            tellBelow(property, former);
     }
 
    /**
@@ -416,16 +424,52 @@ protected:
     * object has no inheritance context.  A layer with a tree overrides this to
     * return the node above; plain property-bearing objects do not inherit.
     *
-    * `const` and not `inout`: the only reader is findInheritedValue, which is
-    * `const` and does not write through the result, so a mutable answer would
-    * be a qualifier every override has to carry for nobody's benefit.
+    * A layer that overrides it overrides eachInheritanceChild along with it,
+    * and calls inheritanceParentChanged whenever the answer changes.
+    *
+    * `const` and not `inout`: whoever asks only reads through the result, so a
+    * mutable answer would be a qualifier every override has to carry for
+    * nobody's benefit.
     * Unattributed for the same reason -- a layer answering this from a lookup
     * rather than from a field cannot honour `pure nothrow @nogc`, and the
-    * reader does not need it.
+    * readers do not need it.
     */
     @property const(CherryObject) inheritanceParent() const
     {
         return null;
+    }
+
+   /**
+    * The same link seen from above: visits the objects this one is the
+    * inheritanceParent of.
+    *
+    * It is how a change reaches those who inherit the value.  Reading walks up
+    * and needs nothing from here, so an object left out still gets the right
+    * value when it asks -- it is only never told that the value has changed.
+    *
+    * What is visited may change the tree, so an override walks a snapshot.
+    */
+    void eachInheritanceChild(scope void delegate(CherryObject child) visit)
+    {
+    }
+
+   /**
+    * To be called when the object has got another inheritanceParent, once the
+    * tree is whole again: what it and everyone below it inherit may be
+    * something else now, and this tells those for whom it is.
+    *
+    * Params:
+    *     former = the inheritanceParent before, or null if there was none
+    */
+    final void inheritanceParentChanged(const(CherryObject) former)
+    {
+        foreach (property; inheritedProperties())
+        {
+            auto before = Former(former is null ? null : former.findValueBelow(property));
+
+            if (before.differs(findInheritedValue(property)))
+                inheritedValueChanged(property, before);
+        }
     }
 
    /**
@@ -499,6 +543,11 @@ private:
         }
 
         // 4. Store, and notify only when the effective value actually changed.
+        immutable reachesOthers = isInherited(property);
+        Former former;
+        if (reachesOthers)
+            former = Former(findValueBelow(property));
+
         Value oldValue = getValue(property);
 
         if (origin == ValueOrigin.local)
@@ -524,11 +573,57 @@ private:
 
         if (oldValue != newValue)
             notifyChanged(property, *metadata, oldValue, newValue);
+
+        // 5. Tell those who inherit it, whether or not anything changed here:
+        //    the value may be one that this object only hands down.
+        if (reachesOthers && former.differs(findValueBelow(property)))
+            tellBelow(property, former);
     }
 
    /*
-    * The one place a property change is announced, shared by assignment and by
-    * clearValue so the two cannot drift apart.
+    * Tells everyone below that a value they may be inheriting has changed.
+    *
+    * What it was before travels along, because it can no longer be read.  What
+    * it is now is read by each of them in turn: a handler on the way may change
+    * it again, and the last thing anybody hears has to be the truth.
+    */
+    void tellBelow(immutable(Property) property, ref const(Former) former)
+    {
+        eachInheritanceChild((CherryObject child) {
+            // Unless somebody told before it has taken it out in the meantime.
+            if (child.inheritanceParent is this)
+                child.inheritedValueChanged(property, former);
+        });
+    }
+
+    /// ditto
+    void inheritedValueChanged(immutable(Property) property, ref const(Former) former)
+    {
+        // A value of its own covers the change, for it and for all below it.
+        if (hasOwnValue(property))
+            return;
+
+        auto metadata = metadataFor(property, this);
+
+        if (metadata.inherits && metadata.onGetReadOnlyValue is null)
+        {
+            Value oldValue = former.existed ? Value(former.value) : Value(metadata.defaultValue);
+            Value newValue = getValue(property);
+
+            if (oldValue != newValue)
+                notifyChanged(property, *metadata, oldValue, newValue);
+
+            // One that a handler has just given it has been told of already.
+            if (hasOwnValue(property))
+                return;
+        }
+
+        tellBelow(property, former);
+    }
+
+   /*
+    * The one place a property change is announced, shared by assignment, by
+    * clearValue and by inheritance so that they cannot drift apart.
     */
     void notifyChanged(immutable(Property) property,
                        ref immutable(PropertyMetadata) metadata,
@@ -575,6 +670,13 @@ private:
         return assigned;
     }
 
+    /// Whether the object was given a value itself, by whichever origin.
+    bool hasOwnValue(immutable(Property) property) const
+    {
+        ValueOrigin origin;
+        return findOwnValue(property, origin) !is null;
+    }
+
    /*
     * The value of the nearest ancestor that was given one, by whichever origin:
     * a colour a style puts on a window reaches the text in it the same way an
@@ -582,17 +684,44 @@ private:
     */
     const(Value)* findInheritedValue(immutable(Property) property) const
     {
-        ValueOrigin origin;
-
-        // Recursive because a const class reference cannot be rebound in a loop.
         auto ancestor = inheritanceParent;
-        if (ancestor is null)
-            return null;
+        return ancestor is null ? null : ancestor.findValueBelow(property);
+    }
 
-        if (auto own = ancestor.findOwnValue(property, origin))
-            return own;
+   /*
+    * What an object right below this one inherits, or null when nobody from
+    * here up was given a value.  Recursive because a const class reference
+    * cannot be rebound in a loop.
+    */
+    const(Value)* findValueBelow(immutable(Property) property) const
+    {
+        ValueOrigin origin;
+        auto own = findOwnValue(property, origin);
 
-        return ancestor.findInheritedValue(property);
+        return own !is null ? own : findInheritedValue(property);
+    }
+
+   /*
+    * An inherited value as it was before a change, and whether there was one.
+    */
+    struct Former
+    {
+        this(const(Value)* found)
+        {
+            if (found !is null)
+            {
+                existed = true;
+                value = Value(*found);
+            }
+        }
+
+        bool differs(const(Value)* now) const
+        {
+            return existed ? now is null || value != *now : now !is null;
+        }
+
+        bool  existed;
+        Value value;
     }
 
    /*

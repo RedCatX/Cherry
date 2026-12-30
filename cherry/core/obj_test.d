@@ -369,9 +369,9 @@ final class Leaf : CherryObject
 
     static immutable(Property) toneProperty;
 
-    this(CherryObject above = null)
+    this(Leaf above = null)
     {
-        _above = above;
+        hangUnder(above);
     }
 
     @property int tone() const
@@ -379,14 +379,57 @@ final class Leaf : CherryObject
         return getValue(toneProperty).get!int;
     }
 
+    /// Moves the leaf, and what hangs under it, from one place to another.
+    void hangUnder(Leaf above)
+    {
+        import std.algorithm.mutation : remove;
+
+        auto former = _above;
+
+        if (former !is null)
+            former._below = former._below.dup.remove!(leaf => leaf is this);
+
+        _above = above;
+
+        if (above !is null)
+            above._below = above._below ~ this;
+
+        inheritanceParentChanged(former);
+    }
+
+    /// Writes down every change of the tone it hears about.
+    void listen()
+    {
+        onPropertyChanged ~= (CherryObject sender, immutable(Property) property,
+                              const(Value) oldValue, const(Value) newValue) {
+            assert(sender is this && property is toneProperty);
+            heard ~= [oldValue.get!int, newValue.get!int];
+
+            if (meanwhile !is null)
+                meanwhile();
+        };
+    }
+
+    int[2][] heard;
+
+    /// What else happens when it hears of one.
+    void delegate() meanwhile;
+
 protected:
     override @property const(CherryObject) inheritanceParent() const
     {
         return _above;
     }
 
+    override void eachInheritanceChild(scope void delegate(CherryObject child) visit)
+    {
+        foreach (leaf; _below)
+            visit(leaf);
+    }
+
 private:
-    CherryObject _above;
+    Leaf   _above;
+    Leaf[] _below;
 }
 
 unittest
@@ -490,4 +533,107 @@ unittest
 
     bottom.setValue(Leaf.toneProperty, ValueOrigin.theme, Value(3));
     assert(bottom.tone == 3 && bottom.valueOrigin(Leaf.toneProperty) == ValueOrigin.theme);
+}
+
+unittest
+{
+    // A change is heard by everyone whose value it changes, however far below,
+    // and by nobody else.
+    auto top = new Leaf;
+    auto middle = new Leaf(top);
+    auto bottom = new Leaf(middle);
+    auto aside = new Leaf(top);
+    aside.setValue(Leaf.toneProperty, Value(9));
+    auto underAside = new Leaf(aside);
+
+    foreach (leaf; [top, middle, bottom, aside, underAside])
+        leaf.listen();
+
+    top.setValue(Leaf.toneProperty, Value(1));
+    assert(top.heard == [[0, 1]] && middle.heard == [[0, 1]] && bottom.heard == [[0, 1]]);
+    assert(aside.heard is null && underAside.heard is null, "covered by a value of its own");
+
+    // The same value put in between changes nothing for anybody.
+    middle.setValue(Leaf.toneProperty, Value(1));
+    assert(middle.heard.length == 1 && bottom.heard.length == 1);
+
+    // And then covers what comes from above, until it is taken away.
+    top.setValue(Leaf.toneProperty, Value(2));
+    assert(top.heard.length == 2 && middle.heard.length == 1 && bottom.heard.length == 1);
+
+    middle.clearValue(Leaf.toneProperty);
+    assert(middle.heard[1] == [1, 2] && bottom.heard[1] == [1, 2]);
+
+    top.clearValue(Leaf.toneProperty);
+    assert(bottom.heard[2] == [2, 0], "back to the default");
+
+    // What a style gives travels the same way.
+    top.setValue(Leaf.toneProperty, ValueOrigin.style, Value(5));
+    assert(bottom.heard[3] == [0, 5]);
+
+    // Covered by an assigned value where it is, it is covered below as well.
+    top.setValue(Leaf.toneProperty, Value(6));
+    top.setValue(Leaf.toneProperty, ValueOrigin.style, Value(7));
+    assert(bottom.heard.length == 5 && bottom.heard[4] == [5, 6]);
+}
+
+unittest
+{
+    // Going from one place in a tree to another changes what is inherited, and
+    // everyone who goes along is told once.
+    auto warm = new Leaf;
+    auto cold = new Leaf;
+    warm.setValue(Leaf.toneProperty, Value(1));
+    cold.setValue(Leaf.toneProperty, Value(2));
+
+    auto branch = new Leaf;
+    auto twig = new Leaf(branch);
+    branch.listen();
+    twig.listen();
+
+    branch.hangUnder(warm);
+    assert(branch.heard == [[0, 1]] && twig.heard == [[0, 1]]);
+
+    branch.hangUnder(cold);
+    assert(branch.heard[1] == [1, 2] && twig.heard[1] == [1, 2]);
+
+    branch.hangUnder(null);
+    assert(branch.heard[2] == [2, 0] && twig.heard[2] == [2, 0]);
+
+    // To a place that gives the same as the last one: nothing to tell.
+    branch.hangUnder(new Leaf);
+    assert(branch.heard.length == 3 && twig.heard.length == 3);
+}
+
+unittest
+{
+    // A handler may do anything, and still the last thing everybody hears is
+    // the value they have.
+    auto top = new Leaf;
+    auto first = new Leaf(top);
+    auto second = new Leaf(top);
+    auto under = new Leaf(first);
+
+    foreach (leaf; [first, second, under])
+        leaf.listen();
+
+    // Changing the value again, from inside the news of it.
+    first.meanwhile = () { first.meanwhile = null; top.setValue(Leaf.toneProperty, Value(2)); };
+    top.setValue(Leaf.toneProperty, Value(1));
+
+    foreach (leaf; [first, second, under])
+        assert(leaf.tone == 2 && leaf.heard[$ - 1][1] == 2);
+
+    // Taking a value of one's own: the news stops there, and those below hear
+    // of that value instead.
+    first.meanwhile = () { first.meanwhile = null; first.setValue(Leaf.toneProperty, Value(8)); };
+    top.setValue(Leaf.toneProperty, Value(3));
+    assert(under.tone == 8 && under.heard[$ - 1][1] == 8);
+    assert(second.heard[$ - 1] == [2, 3]);
+
+    // Taking out one whose turn has not come.
+    first.clearValue(Leaf.toneProperty);
+    first.meanwhile = () { first.meanwhile = null; second.hangUnder(null); };
+    top.setValue(Leaf.toneProperty, Value(4));
+    assert(second.tone == 0 && second.heard[$ - 1][1] == 0);
 }

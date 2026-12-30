@@ -941,6 +941,14 @@ protected:
 
 			    _properties ~= PropertyContainer( property: prop );
 			    _propertyByName[fullName] = id;
+
+			    // An attached property says it in its default metadata, which
+			    // no override ever announces.
+			    if (prop._defaultMetadata.inherits)
+			    {
+				    _properties[id].flags |= Property.Flags.isPotentiallyInherited;
+				    atomicOp!"+="(s_revision, 1);
+			    }
 		    }
 		    else
 			    throw new Exception(fullName ~ ": too many properties registered.");
@@ -990,9 +998,6 @@ protected:
 		    typeMetadata.merge(getMetadata(property.id, forType.baseClass));
         
 		    _properties[property.id].metadataMap[forType.name] = typeMetadata;
-
-		    // After the entry is in place: whoever sees the new number finds it.
-		    atomicOp!"+="(s_revision, 1);
 		}
 
 		if (typeMetadata.inherits)
@@ -1004,6 +1009,24 @@ protected:
 		{
 			setFlag(property.id, Property.Flags.isDefaultValueChanged, true);
 		}
+
+		// Last of all: whoever sees the new number finds everything in place.
+		atomicOp!"+="(s_revision, 1);
+	}
+
+    /// Every property that is inherited by the objects of any class at all.
+    immutable(Property)[] findInherited() const
+	{
+        immutable(Property)[] found;
+
+        synchronized ( PropertyRegistry.classinfo )
+		{
+            foreach (ref entry; _properties)
+                if (entry.flags & Property.Flags.isPotentiallyInherited)
+                    found ~= entry.property;
+		}
+
+        return found;
 	}
 
 private:
@@ -1021,8 +1044,8 @@ private:
     __gshared PropertyRegistry _instance;
     static bool                _instantiated;
 
-    // Goes up with every override, which is the only thing that can change an
-    // answer already given.
+    // Goes up with every override and with every property that is inherited:
+    // the only things that can change an answer already given.
     shared static uint         s_revision;
 
     ulong[string]              _propertyByName;
@@ -1091,6 +1114,51 @@ do {
         table.slots.length = id + 1;
 
     return table.slots[id] = PropertyRegistry.get().findMetadata(id, object.rtti);
+}
+
+/*
+ * The properties whose value on one object may be the value of others below it.
+ *
+ * A handful out of all there are, and everything a tree does about inheritance
+ * is done for these alone.  Kept per thread like the metadata, and for the same
+ * reason: every write asks whether the property is one of them.
+ */
+private struct InheritedProperties
+{
+    uint                  revision;
+    immutable(Property)[] all;
+    bool[]                byId;
+}
+
+/// ditto
+private InheritedProperties s_inherited;
+
+/// ditto
+package immutable(Property)[] inheritedProperties()
+{
+    immutable revision = atomicLoad(PropertyRegistry.s_revision);
+
+    if (s_inherited.revision != revision)
+    {
+        s_inherited = InheritedProperties(revision, PropertyRegistry.get().findInherited());
+
+        foreach (property; s_inherited.all)
+        {
+            if (property.id >= s_inherited.byId.length)
+                s_inherited.byId.length = property.id + 1;
+
+            s_inherited.byId[property.id] = true;
+        }
+    }
+
+    return s_inherited.all;
+}
+
+/// ditto
+package bool isInherited(immutable(Property) property)
+{
+    inheritedProperties();
+    return property.id < s_inherited.byId.length && s_inherited.byId[property.id];
 }
 
 unittest
@@ -1298,4 +1366,37 @@ unittest
 
     // The same one each time, not a copy.
     assert(metadataFor(depthProperty, low) is metadataFor(depthProperty, new LowShelf));
+}
+
+unittest
+{
+    // Which properties are inherited is known however they came to be: in the
+    // metadata of the class that registers one, in the default metadata of an
+    // attached one, or in an override made later.
+    static class Branch : CherryObject
+    {
+    }
+
+    PropertyMetadata inheriting;
+    inheriting.inherits = true;
+
+    auto plain = Property.register("plainOne", getRtti!int(), getRtti!Branch());
+    auto owned = Property.register("ownedOne", getRtti!int(), getRtti!Branch(), inheriting);
+    auto attached = Property.registerAttached("attachedOne", getRtti!int(), getRtti!Branch(), inheriting);
+
+    assert(!isInherited(plain) && isInherited(owned) && isInherited(attached));
+
+    static class Twig : Branch
+    {
+    }
+
+    plain.overrideMetadata(getRtti!Twig(), inheriting);
+    assert(isInherited(plain));
+
+    size_t listed;
+    foreach (property; inheritedProperties())
+        if (property is plain || property is owned || property is attached)
+            ++listed;
+
+    assert(listed == 3, "each of them once");
 }
