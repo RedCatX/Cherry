@@ -8,8 +8,11 @@ module cherry.ui.controls.radiobutton;
 import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
+import cherry.ui.controls.buttonbase : ClickMode;
 import cherry.ui.controls.togglebutton;
 import cherry.ui.element;
+import cherry.ui.event;
+import cherry.ui.input;
 
 /**
  * One of several of which one is chosen: turned on by a click, and off when another one is
@@ -37,6 +40,10 @@ import cherry.ui.element;
  *
  * Whoever is turned off by another one is so on behalf of the user: what follows a source by
  * `@` is left to it, and `@@` tells it.
+ *
+ * **For the keyboard they are one thing.**  Tab comes to the one that is on, or to the first,
+ * and leaves all of them with the next press.  The arrows go from one to the next, round and
+ * round, and choose as they go.
  *
  * It leaves Enter to the default button and is only as wide as what is in it, as a CheckBox.
  */
@@ -82,6 +89,18 @@ class RadioButton : ToggleButton
         return false;
     }
 
+    /// Those that belong together are one stop.
+    override @property TabGroup tabGroup()
+    {
+        return group.length ? TabGroup(null, group) : TabGroup(parent);
+    }
+
+    /// The one that is on is the one Tab comes to.
+    override @property bool isTabEntry() const
+    {
+        return checked;
+    }
+
 protected:
     override void toggle()
     {
@@ -100,7 +119,54 @@ protected:
         turnOffOthers();
     }
 
+    override void handleKeyDown(RoutedEventArgs args)
+    {
+        super.handleKeyDown(args);
+
+        // What is typed into something inside of it comes past here as well.
+        auto pressed = cast(KeyEventArgs) args;
+        if (pressed is null || args.handled || args.originalSource !is this
+            || pressed.modifiers != ModifierKeys.none || clickMode == ClickMode.hover)
+        {
+            return;
+        }
+
+        switch (pressed.key)
+        {
+            case Key.down, Key.right: args.handled = chooseNext(1);  break;
+            case Key.up, Key.left:    args.handled = chooseNext(-1); break;
+            default:                                                 break;
+        }
+    }
+
 private:
+   /*
+    * Goes on to the next one that takes the keyboard, or back, and clicks it.  False if there
+    * is no other, and then the key is for whatever they are in.
+    */
+    bool chooseNext(int step)
+    {
+        auto all = together;
+        immutable count = cast(ptrdiff_t) all.length;
+
+        ptrdiff_t from;
+        while (all[from] !is this)
+            ++from;
+
+        foreach (i; 1 .. count)
+        {
+            auto next = all[(from + step * i + count) % count];
+
+            if (next.focus())
+            {
+                next.click();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// All that belong together, this one among them, in the order they have in the tree.
     RadioButton[] together()
     {

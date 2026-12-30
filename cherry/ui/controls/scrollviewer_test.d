@@ -1034,3 +1034,33 @@ unittest
         assert(left == 1);
     });
 }
+
+unittest
+{
+    // Radio buttons keep the arrows to themselves, and the one they come to is brought into
+    // view.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto b = Bench(&over, new Sheet(50, 50));
+        auto column = new StackPanel;
+        foreach (i; 0 .. 6)
+        {
+            auto button = new RadioButton;
+            button.height = 50;
+            column.children.add(button);
+        }
+        b.viewer.content = column;
+        b.lay();
+
+        column.childAt(0).focus();
+        assert(b.press(Key.down) && b.viewer.offset.y == 0);
+        assert(b.press(Key.down) && column.childAt(2).isFocused);
+        assert(b.viewer.offset.y >= 50 && b.viewer.offset.y < 60);
+
+        // Round to the last one and back.
+        b.press(Key.up);
+        b.press(Key.up);
+        assert(column.childAt(0).isFocused && b.viewer.offset.y == 0);
+        b.press(Key.up);
+        assert(column.childAt(5).isFocused && b.viewer.offset.y == 200);
+    });
+}

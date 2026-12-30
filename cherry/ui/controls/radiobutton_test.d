@@ -8,6 +8,7 @@ version (unittest):
 
 import cherry.core.binding : Bindable;
 import cherry.core.juice.compiler : JuiceCompiler;
+import cherry.platform.window : Key, ModifierKeys;
 import cherry.ui.controls;
 import cherry.ui.controls.togglebutton_test : Bench;
 import cherry.ui.element;
@@ -268,4 +269,114 @@ unittest
     assert(state(first) == "-x" && state(second) == "x-");
     bench.click(first.part("yes"));
     assert(state(first) == "x-");
+}
+
+/// Presses a key, and says who has the keyboard then.
+Element go(ref Bench bench, Key key, ModifierKeys modifiers = ModifierKeys.none)
+{
+    bench.input.onKeyDown(key, modifiers, false);
+    bench.input.onKeyUp(key, modifiers);
+
+    static Element focusedIn(Element top)
+    {
+        if (top.isFocused)
+            return top;
+
+        foreach (child; top.logicalChildren)
+            if (auto found = focusedIn(child))
+                return found;
+
+        return null;
+    }
+
+    return focusedIn(bench.window.window);
+}
+
+unittest
+{
+    // Tab comes to them once: to the one that is on, or to the first.
+    auto a = choice("a"), b = choice("b"), c = choice("c");
+    auto before = new Button, after = new Button;
+    auto bench = Bench(panelOf(before, panelOf(a, b, c), after));
+
+    assert(bench.go(Key.tab) is before && bench.go(Key.tab) is a);
+    assert(on(a, b, c) == "---", "coming to it is no choice yet");
+    assert(bench.go(Key.tab) is after);
+
+    b.checked = true;
+    assert(bench.go(Key.tab, ModifierKeys.shift) is b && b.isFocusVisible);
+    assert(bench.go(Key.tab, ModifierKeys.shift) is before);
+
+    // One that is on and cannot be reached is no way in.
+    b.enabled = false;
+    assert(bench.go(Key.tab) is a && bench.go(Key.tab) is after);
+
+    // Two sets in one place are two stops.
+    b.enabled = true;
+    c.group = "other";
+    before.focus();
+    assert(bench.go(Key.tab) is b && bench.go(Key.tab) is c && bench.go(Key.tab) is after);
+}
+
+unittest
+{
+    // The arrows go round, choose on the way, and pass by those that cannot be chosen.
+    auto a = choice("a"), b = choice("b"), c = choice("c"), d = choice("d");
+    auto bench = Bench(panelOf(a, b, c, d));
+    int clicks;
+    foreach (button; [a, b, c, d])
+        button.onClick ~= (Element, RoutedEventArgs) { ++clicks; };
+
+    a.focus();
+    assert(bench.go(Key.down) is b && on(a, b, c, d) == "-x--" && clicks == 1);
+    assert(b.isFocusVisible);
+    assert(bench.go(Key.right) is c && bench.go(Key.up) is b && bench.go(Key.left) is a);
+    assert(on(a, b, c, d) == "x---" && clicks == 4);
+    assert(bench.go(Key.up) is d && bench.go(Key.down) is a);
+
+    b.enabled = false;
+    c.visible = false;
+    assert(bench.go(Key.down) is d && on(a, b, c, d) == "---x");
+    assert(bench.go(Key.up) is a);
+
+    // With Ctrl it is something else, and with nowhere to go it is for somebody else.
+    clicks = 0;
+    assert(!bench.input.onKeyDown(Key.down, ModifierKeys.control, false));
+    d.enabled = false;
+    assert(!bench.input.onKeyDown(Key.down, ModifierKeys.none, false));
+    assert(a.isFocused && clicks == 0);
+}
+
+unittest
+{
+    // By name they go from panel to panel, and where one value is behind them the program has
+    // its say.
+    auto a = choice("a", "n"), b = choice("b", "n"), between = choice("between");
+    auto bench = Bench(panelOf(panelOf(a, between), panelOf(b)));
+    a.focus();
+    assert(bench.go(Key.down) is b && on(a, b, between) == "-x-");
+    assert(bench.go(Key.down) is a);
+
+    auto settings = new Settings;
+    auto form = new Form(settings);
+    auto second = Bench(form);
+    form.slow.focus();
+    assert(second.go(Key.down) is form.normal && settings.pace == Pace.normal);
+    assert(second.go(Key.down) is form.quick && settings.pace == Pace.quick);
+    assert(second.go(Key.down) is form.slow && on(form.slow, form.normal, form.quick) == "x--");
+}
+
+unittest
+{
+    // An arrow takes a press with Space back, like any other key.
+    auto a = choice("a"), b = choice("b");
+    auto bench = Bench(panelOf(a, b));
+
+    a.focus();
+    bench.input.onKeyDown(Key.space, ModifierKeys.none, false);
+    assert(a.isPressed);
+    bench.input.onKeyDown(Key.down, ModifierKeys.none, false);
+    assert(!a.isPressed && b.checked);
+    bench.input.onKeyUp(Key.space, ModifierKeys.none);
+    assert(on(a, b) == "-x");
 }
