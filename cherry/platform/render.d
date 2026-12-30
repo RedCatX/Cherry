@@ -460,6 +460,154 @@ unittest
 }
 
 /**
+ * A part of a window: a few rectangles that between them cover everything that was
+ * added, and somewhat more where that is cheaper.
+ *
+ * Not one rectangle, because two small changes in opposite corners would make it
+ * the whole window.  Not an exact record either, because drawing goes over the
+ * tree once for each rectangle.
+ */
+struct Region
+{
+    /// The most rectangles there will ever be.
+    enum size_t most = 4;
+
+    /// The region that covers one rectangle, or nothing when that is empty.
+    this(Rect rect) pure nothrow @nogc
+    {
+        add(rect);
+    }
+
+    /// The rectangles, in no particular order.  They may overlap.
+    @property const(Rect)[] rects() const return pure nothrow @nogc
+    {
+        return _rects[0 .. _count];
+    }
+
+    /// Whether there is nothing in it.
+    @property bool empty() const pure nothrow @nogc
+    {
+        return _count == 0;
+    }
+
+   /**
+    * Adds a rectangle.  An empty one changes nothing.
+    *
+    * Two rectangles become one where the one is no larger than the two together,
+    * and otherwise only when there are too many: then the two that lose the least
+    * by it.
+    */
+    void add(Rect rect) pure nothrow @nogc
+    {
+        if (rect.empty)
+            return;
+
+        _rects[_count++] = rect;
+
+        while (_count > 1)
+        {
+            size_t first, second;
+            double least = double.infinity;
+
+            foreach (i; 0 .. _count - 1)
+            {
+                foreach (j; i + 1 .. _count)
+                {
+                    immutable lost = area(_rects[i].unite(_rects[j]))
+                                   - area(_rects[i]) - area(_rects[j]);
+
+                    // Written so that a pair is found whatever the numbers are.
+                    if (second == 0 || lost < least)
+                    {
+                        first = i;
+                        second = j;
+                        least = lost;
+                    }
+                }
+            }
+
+            if (least > 0 && _count <= most)
+                return;
+
+            _rects[first] = _rects[first].unite(_rects[second]);
+            _rects[second] = _rects[--_count];
+        }
+    }
+
+private:
+    static double area(Rect rect) pure nothrow @nogc
+    {
+        return cast(double) rect.width * rect.height;
+    }
+
+    // One more than is kept, for the one just added.
+    Rect[most + 1] _rects;
+    size_t         _count;
+}
+
+unittest
+{
+    Region region;
+    assert(region.empty && region.rects.length == 0);
+
+    region.add(Rect(10, 10, 0, 50));
+    assert(region.empty, "nothing covers nothing");
+
+    // Two far apart stay two.
+    region.add(Rect(0, 0, 10, 10));
+    region.add(Rect(500, 500, 10, 10));
+    assert(region.rects == [Rect(0, 0, 10, 10), Rect(500, 500, 10, 10)]);
+
+    // One inside of another adds nothing, one next to it makes it larger, and one
+    // that bridges two makes them one.
+    region.add(Rect(2, 2, 3, 3));
+    region.add(Rect(10, 0, 10, 10));
+    assert(region.rects == [Rect(0, 0, 20, 10), Rect(500, 500, 10, 10)]);
+
+    region.add(Rect(0, 0, 510, 510));
+    assert(region.rects == [Rect(0, 0, 510, 510)]);
+
+    assert(Region(Rect(1, 2, 3, 4)).rects == [Rect(1, 2, 3, 4)]);
+    assert(Region(Rect.init).empty);
+}
+
+unittest
+{
+    // Never more than a few, whatever is added, and everything is in there.
+    Region region;
+    Rect[] added;
+
+    foreach (i; 0 .. 200)
+    {
+        immutable rect = Rect((i * 37) % 800, (i * 91) % 600, 5 + i % 7, 5 + i % 11);
+        added ~= rect;
+        region.add(rect);
+
+        assert(region.rects.length <= Region.most);
+
+        foreach (each; added)
+        {
+            bool covered;
+
+            foreach (part; region.rects)
+                covered = covered || part.unite(each) == part;
+
+            assert(covered);
+        }
+    }
+
+    // The two that go together best are the ones to be joined.
+    Region corners;
+    corners.add(Rect(0, 0, 10, 10));
+    corners.add(Rect(900, 0, 10, 10));
+    corners.add(Rect(0, 900, 10, 10));
+    corners.add(Rect(900, 900, 10, 10));
+    corners.add(Rect(20, 0, 10, 10));
+    assert(corners.rects.length == 4);
+    assert(corners.rects[0] == Rect(0, 0, 30, 10));
+}
+
+/**
  * An affine transform: the 3x2 every drawing system means by that phrase.
  *
  * Row vectors, as in Direct2D, GDI+ and WPF.  A point is the row `[x y 1]`,
