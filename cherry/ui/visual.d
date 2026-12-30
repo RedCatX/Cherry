@@ -42,10 +42,9 @@ import cherry.ui.styledelement;
  * surface and a cached bitmap are all visual and none of them is laid out.
  *
  * **The visual tree is a seam here, not storage.** visualParent,
- * visualChildCount and visualChild are what the render walk uses, and Element
- * answers all three from its one tree, because today the visual tree and the
- * element tree are the same tree.  They part company when control templates
- * arrive; the storage moves here then, and no caller changes.
+ * visualChildCount and visualChild are what the render walk uses, and it is up
+ * to whoever derives from this to answer them.  Element does, and says there
+ * what the visual tree is as opposed to the logical one.
  *
  * **What this layer decides is what reaches the screen and in what order.**
  * visible says whether there is anything here at all, opacity how much of it

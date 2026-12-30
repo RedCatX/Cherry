@@ -146,7 +146,12 @@ final class LayoutManager : DispatcherObject
                     if (element.isMeasureValid)
                         continue;
 
-                    topmostDirtyMeasure(element).measureAsRoot();
+                    auto top = topmostDirtyMeasure(element);
+
+                    // What nobody shows has no room to be measured against.
+                    // It keeps its mark, and is measured once somebody does.
+                    if (top.isShown)
+                        top.measureAsRoot();
                 }
             }
 
@@ -158,7 +163,10 @@ final class LayoutManager : DispatcherObject
                 if (element.isArrangeValid)
                     continue;
 
-                topmostDirtyArrange(element).arrangeAsRoot();
+                auto top = topmostDirtyArrange(element);
+
+                if (top.isShown)
+                    top.arrangeAsRoot();
             }
 
             // An arrange that invalidated a measure is picked up by the next
@@ -382,8 +390,8 @@ private:
     {
         auto top = element;
 
-        while (top.parent !is null && !top.parent.isMeasureValid)
-            top = top.parent;
+        while (top.visualParent !is null && !top.visualParent.isMeasureValid)
+            top = top.visualParent;
 
         return top;
     }
@@ -393,8 +401,8 @@ private:
     {
         auto top = element;
 
-        while (top.parent !is null && !top.parent.isArrangeValid)
-            top = top.parent;
+        while (top.visualParent !is null && !top.visualParent.isArrangeValid)
+            top = top.visualParent;
 
         return top;
     }

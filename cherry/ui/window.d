@@ -485,17 +485,32 @@ private:
     * never see the release, and the window would go on sending it the mouse.
     *
     * Asked from this side it is cheap.  They are known, along with the one that
-    * Enter was for, and where each of them is now takes a walk up its parents,
+    * Enter was for, and where each of them is now takes a walk up from it,
     * however much has left.
     */
     public override void detachedAsRoot(Element child)
     {
-        if ((_mouseCaptor !is null && _mouseCaptor.root !is this)
-            || (_focused !is null && _focused.root !is this)
-            || (_defaulted !is null && _defaulted.root !is this))
+        bool hasLeft(Element element)
         {
-            settleInputAsRoot(child);
+            return element !is null && !holds(element);
         }
+
+        if (hasLeft(_mouseCaptor) || hasLeft(_focused) || hasLeft(_defaulted))
+            settleInputAsRoot(child);
+    }
+
+    /// Whether the element has a place in this window.
+    bool holds(Element element)
+    {
+        for (auto e = element; e !is null; e = e.above)
+        {
+            if (e is this)
+                return true;
+            if (!e.isPlaced)
+                return false;
+        }
+
+        return false;
     }
 
    /**
@@ -694,8 +709,8 @@ private:
         if (!element.isEnabled || element.root !is this)
             return false;
 
-        for (auto e = element; e !is null; e = e.parent)
-            if (!e.visible || !(e.opacity > 0))
+        for (auto e = element; e !is null; e = e.above)
+            if (!e.visible || !(e.opacity > 0) || !e.isPlaced)
                 return false;
 
         return true;
@@ -834,10 +849,8 @@ private:
         if ((wantsDefault ? top.isDefaultAction : top.isCancelAction) && isReachable(top))
             return top;
 
-        auto view = top.logicalChildren;
-
-        foreach (i; 0 .. view.length)
-            if (auto found = findAction(view[i], wantsDefault))
+        foreach (child; top.below)
+            if (auto found = findAction(child, wantsDefault))
                 return found;
 
         return null;
@@ -846,7 +859,7 @@ private:
     /// Whether the keyboard passes by neither the element nor anything it is in.
     static bool isReachable(Element element)
     {
-        for (auto e = element; e !is null; e = e.parent)
+        for (auto e = element; e !is null; e = e.above)
             if (!takesKeys(e))
                 return false;
 
@@ -862,12 +875,8 @@ private:
     */
     static void collectTabStops(Element parent, ref Element[] stops)
     {
-        auto view = parent.logicalChildren;
-
-        foreach (i; 0 .. view.length)
+        foreach (child; parent.below)
         {
-            auto child = view[i];
-
             if (!takesKeys(child))
                 continue;
 
@@ -883,13 +892,13 @@ private:
     *
     * Not into one that is disabled, and not into one that is not on the screen:
     * the keyboard would land where nobody can see it, and Enter would press a
-    * button that is not there.  The last of the four is a stretch, being named
-    * for the mouse, but what it means is "this layer is not there for input".
+    * button that is not there.  isHitTestVisible is a stretch, being named for
+    * the mouse, but what it means is "this layer is not there for input".
     */
     static bool takesKeys(const(Element) element)
     {
         return element.isEnabled && element.visible && element.opacity > 0
-            && element.isHitTestVisible;
+            && element.isHitTestVisible && element.isPlaced;
     }
 
 private:
@@ -1057,7 +1066,7 @@ private:
     static Element nearestEnabled(Element element)
     {
         while (element !is null && !element.isEnabled)
-            element = element.parent;
+            element = element.above;
 
         return element;
     }
@@ -2849,4 +2858,78 @@ unittest
     p.right.enabled = false;
     p.input.onKeyDown(Key.tab, ModifierKeys.none, false);
     assert(p.left.isFocused && p.left.isFocusVisible);
+}
+
+unittest
+{
+    // The parts of a control and what is in it take part in all this like
+    // anything else, by the place where they are shown.
+    static class Stop : TestContainer
+    {
+        this() { focusable = true; }
+
+        override @property bool isDefaultAction() const { return preferred; }
+
+        bool preferred;
+    }
+
+    auto w = makeWindow();
+    auto host = new TestContainer;
+    auto frame = new TestFrame;
+    auto before = new Stop;
+    auto inside = new Stop;
+    auto filling = new Stop;
+
+    host.children.add(before);
+    host.children.add(frame);
+    frame.filling = filling;
+    frame.column.children.insert(inside, 0);
+    w.window.content = host;
+
+    // It can have the keyboard before anything has been laid out, and keeps it
+    // when the frame is built around it.
+    assert(filling.focus());
+    frame.build();
+    w.window.updateLayout();
+    assert(filling.isFocused);
+
+    Element[] stops;
+    foreach (press; 0 .. 3)
+    {
+        w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
+        stops ~= w.window.focusedElement;
+    }
+    assert(stops == [before, inside, filling], "in the order they are seen");
+
+    w.platform.host.onMouseMove(50, 50);
+    foreach (element; [filling, frame.place, frame.column, frame, host])
+        assert(element.isMouseOver);
+
+    Element pressed;
+    host.onMouseDown ~= (Element sender, RoutedEventArgs args) { pressed = args.source; };
+    filling.isHitTestVisible = false;
+    w.platform.host.onMouseDown(MouseButton.left, 50, 50);
+    assert(pressed is frame, "where it was on the frame is the frame's business");
+    filling.isHitTestVisible = true;
+
+    // The button for an Enter is found inside as well.
+    filling.preferred = true;
+    before.focus();
+    int entered;
+    filling.onKeyDown ~= (Element sender, RoutedEventArgs args) { ++entered; args.handled = true; };
+    w.platform.host.onKeyDown(Key.enter, ModifierKeys.none, false);
+    assert(entered == 1);
+
+    // One that is not shown any more is out of all that, although it still
+    // belongs to the frame.
+    filling.focus();
+    frame.place.show(null);
+    assert(filling.parent is frame && filling.root is w.window);
+    assert(!filling.isFocused && w.window.focusedElement is null && !filling.focus());
+
+    w.platform.host.onMouseMove(51, 50);
+    assert(!filling.isMouseOver && frame.isMouseOver);
+
+    w.platform.host.onKeyDown(Key.enter, ModifierKeys.none, false);
+    assert(entered == 1);
 }

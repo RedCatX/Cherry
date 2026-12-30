@@ -45,14 +45,38 @@ enum VerticalAlignment
     stretch
 }
 
+/// The two ways in which one element can be the child of another.
+enum Link
+{
+    /// It has been put in there, by the program or in markup: see Element.parent.
+    logical = 1,
+
+    /// It is shown there: see Element.visualParent.
+    visual = 2,
+
+    both = logical | visual
+}
+
 /**
  * Base class for every node of the element tree.
  *
- * The tree models visual containment -- the analogue of Delphi's
- * TControl.Parent, not TComponent.Owner.  Routed events, property value
- * inheritance, style lookup, layout and rendering all traverse this tree.
- * Non-visual property-bearing objects (fonts, brushes, styles) remain plain
- * CherryObjects and never enter it.
+ * The tree models containment -- the analogue of Delphi's TControl.Parent, not
+ * TComponent.Owner.  Non-visual property-bearing objects (fonts, brushes,
+ * styles) remain plain CherryObjects and never enter it.
+ *
+ * **An element has its place in two trees.** Its `parent` is what the program
+ * has put it into, and its `visualParent` is what shows it: lays it out, draws
+ * it and finds it under the mouse.  Nearly everywhere the two are the same.
+ * They are not where a template builds a control: the picture on a button
+ * belongs to the button and is shown by a part somewhere inside of it, and
+ * those parts are shown by the button and belong to nobody.
+ *
+ * What travels through the tree without being about places on the screen goes by
+ * a third link, made of the two: the element `above` is the one that shows this
+ * one or, as long as nobody does, the one it belongs to.  Events go up along it;
+ * inherited values, styles and being disabled come down.  So a colour that a
+ * template sets on the way reaches the picture on the button, and a button gets
+ * its font from the window before it has ever been laid out.
  *
  * **It keeps no children itself.** Where they are is the business of the
  * containers: a Panel has a collection of them, a ContentControl has one.  What
@@ -63,9 +87,13 @@ enum VerticalAlignment
  * of one has all four in replaceChild.  Everything that walks the tree goes
  * through the first three and never has to know which container it is in.
  *
+ * A container that shows something else than what is in it answers with a
+ * fourth, visualChildren, and says with a Link which way a child comes or goes.
+ *
  * Invariants, kept by adoptChild and releaseChild:
  *   - a child's parent is always the element that keeps it;
- *   - an element can have at most one parent (detach before re-adding);
+ *   - an element can have at most one parent (detach before re-adding), and at
+ *     most one other element that shows it;
  *   - the tree is acyclic (an ancestor cannot become a child).
  */
 class Element : Visual
@@ -618,41 +646,51 @@ class Element : Visual
     }
 
    /**
-    * The element this one is parented to, or null for a tree root.
+    * The element this one has been put into, or null for one that is in nothing:
+    * the root of a tree, and what a template has made.
     */
     @property inout(Element) parent() inout pure nothrow @nogc
     {
         return _parent;
     }
 
-   /**
-    * The logical parent, which today is the tree parent.
-    *
-    * The element tree is the only tree there is, so it answers for the logical
-    * one as well.  The two part company when control templates arrive: a
-    * button's border and its text will be visual children of the button and
-    * logical children of nobody, and on that day the storage moves to
-    * StyledElement and this override goes away.  Nothing at a call site
-    * changes when it does, which is the reason the seam exists now.
-    */
+    /// The same, as the layer below knows it.
     override @property inout(Element) logicalParent() inout
     {
         return _parent;
     }
 
+    /// The element that shows this one, or null when none does.
+    override @property Element visualParent() pure nothrow @nogc
+    {
+        return _visualParent;
+    }
+
    /**
-    * The topmost ancestor; the element itself when it has no parent.
+    * The element above this one, or null at the top: the one that shows it or,
+    * as long as nobody does, the one it is in.
+    *
+    * It is what events go up by, and where inherited values, styles and being
+    * disabled come from.
+    */
+    final override @property inout(Element) above() inout pure nothrow @nogc
+    {
+        return _visualParent !is null ? _visualParent : _parent;
+    }
+
+   /**
+    * The topmost ancestor; the element itself when there is nothing above it.
     */
     @property Element root() pure nothrow @nogc
     {
         Element e = this;
-        while (e._parent !is null)
-            e = e._parent;
+        while (e.above !is null)
+            e = e.above;
         return e;
     }
 
    /**
-    * Number of direct children: none, for an element that is not a container.
+    * Number of elements put into this one: none, if it is not a container.
     *
     * An override goes with one of logicalChildren: the two answer for the same
     * children.  This one is separate only because it can answer without
@@ -664,12 +702,13 @@ class Element : Visual
     }
 
    /**
-    * The direct children, wherever this element keeps them: a read-only,
+    * The elements put into this one, wherever it keeps them: a read-only,
     * indexable forward range.
     *
     * **This is the one place that knows.** A Panel keeps its children in a
     * collection and a ContentControl keeps a single one, and everything that
-    * walks the tree -- layout, drawing, the mouse, the Tab key -- asks here.  A
+    * walks the tree -- layout, drawing, the mouse, the Tab key -- asks here or
+    * at visualChildren, which is the same unless somebody says otherwise.  A
     * container overrides this together with childCount and detachChild, and
     * nothing that walks it has to be told.
     *
@@ -691,8 +730,20 @@ class Element : Visual
     }
 
    /**
+    * The elements this one shows, in the order they are drawn in: what has been
+    * put into it, unless it was made to look otherwise.  A snapshot as well.
+    *
+    * This is what to lay out.  An override answers for exactly those children
+    * that were adopted with Link.visual.
+    */
+    @property ChildrenView visualChildren()
+    {
+        return logicalChildren;
+    }
+
+   /**
     * Removes this element from its parent, whatever the parent keeps it in.
-    * Does nothing for a tree root.
+    * Does nothing for one that has none, be it because a template has made it.
     */
     void detach()
     {
@@ -748,6 +799,9 @@ class Element : Visual
     * by handlers do not affect it: direct invokes this element's handlers
     * only, bubble walks from here up to the root, tunnel walks from the
     * root down to here.
+    *
+    * Out of a template the event comes from the control the template was built
+    * for: see RoutedEventArgs.source.
     */
     void raiseEvent(RoutedEventArgs args)
     in {
@@ -756,25 +810,44 @@ class Element : Visual
     do {
         args.initializeRoute(this);
 
-        Element[] route = [this];
-        foreach (ancestor; ancestors)
-            route ~= ancestor;
-
-        final switch (args.routedEvent.routingStrategy)
+        if (args.routedEvent.routingStrategy == RoutingStrategy.direct)
         {
-            case RoutingStrategy.direct:
-                invokeLocalHandlers(args);
-                break;
+            invokeLocalHandlers(args);
+            return;
+        }
 
-            case RoutingStrategy.bubble:
-                foreach (element; route)
-                    element.invokeLocalHandlers(args);
-                break;
+        static struct Stop
+        {
+            Element element;
+            Element source;
+        }
 
-            case RoutingStrategy.tunnel:
-                foreach_reverse (element; route)
-                    element.invokeLocalHandlers(args);
-                break;
+        auto route = [Stop(this, this)];
+        Element source = this;
+
+        foreach (ancestor; ancestors)
+        {
+            if (source.templateOwner is ancestor)
+                source = ancestor;
+
+            route ~= Stop(ancestor, source);
+        }
+
+        void pass(ref Stop stop)
+        {
+            args.showSource(stop.source);
+            stop.element.invokeLocalHandlers(args);
+        }
+
+        if (args.routedEvent.routingStrategy == RoutingStrategy.bubble)
+        {
+            foreach (ref stop; route)
+                pass(stop);
+        }
+        else
+        {
+            foreach_reverse (ref stop; route)
+                pass(stop);
         }
     }
 
@@ -786,11 +859,11 @@ class Element : Visual
     {
         // Recursion instead of a loop: a const class reference cannot be
         // rebound, so walking the chain iteratively would need Rebindable.
-        if (descendant is null || descendant._parent is null)
+        if (descendant is null || descendant.above is null)
             return false;
-        if (descendant._parent is this)
+        if (descendant.above is this)
             return true;
-        return isAncestorOf(descendant._parent);
+        return isAncestorOf(descendant.above);
     }
 
    /**
@@ -802,18 +875,19 @@ class Element : Visual
     }
 
    /**
-    * Forward range walking the parent chain from the immediate parent to the
-    * tree root.  Used by property value inheritance and event routing.
+    * Forward range over everything above this element, from the nearest to the
+    * tree root.
     */
     auto ancestors() pure nothrow @nogc
     {
-        return AncestorRange(_parent);
+        return AncestorRange(above);
     }
 
    /**
-    * Input range over the whole subtree below this element in depth-first
-    * pre-order (children visited left to right).  Excludes the element
-    * itself.  The tree must not be mutated while iterating.
+    * Input range over everything this element is an ancestor of, in depth-first
+    * pre-order (children visited left to right) and so with what a template has
+    * made.  Excludes the element itself.  The tree must not be mutated while
+    * iterating.
     */
     auto descendants()
     {
@@ -1069,8 +1143,8 @@ class Element : Visual
         {
             invalidateVisual();
 
-            if (_parent !is null && !vacated.empty)
-                _parent.invalidateVisual(vacated);
+            if (_visualParent !is null && !vacated.empty)
+                _visualParent.invalidateVisual(vacated);
         }
 
         if (arranged.width != previous.width || arranged.height != previous.height)
@@ -1144,8 +1218,8 @@ class Element : Visual
         // walked past when it was marked, so stopping there keeps invalidating
         // a subtree linear rather than quadratic.  Nothing is lost by it, since
         // the pass climbs to the top of the marked chain before it starts.
-        if (!wasDirty && _parent !is null)
-            _parent.invalidateMeasure();
+        if (!wasDirty && _visualParent !is null)
+            _visualParent.invalidateMeasure();
     }
 
    /**
@@ -1204,30 +1278,16 @@ class Element : Visual
         arrange(_arrangeSlot);
     }
 
-   /**
-    * The visual tree, answered from the element tree.
-    *
-    * Today the two are the same tree, so these three are one line each.  The
-    * seam is what makes that a statement rather than an assumption: when
-    * control templates arrive and a button's parts become visual children of
-    * the button and logical children of nobody, the answers change here and
-    * nothing that walks the visual tree notices.
-    */
-    override @property Visual visualParent()
+    /// The visual children, as the drawing asks for them.
+    final override @property size_t visualChildCount()
     {
-        return _parent;
+        return visualChildren.length;
     }
 
     /// ditto
-    override @property size_t visualChildCount()
+    final override Visual visualChild(size_t index)
     {
-        return childCount;
-    }
-
-    /// ditto
-    override Visual visualChild(size_t index)
-    {
-        return childAt(index);
+        return visualChildren[index];
     }
 
    /**
@@ -1683,7 +1743,7 @@ protected:
     {
         Size desired;
 
-        foreach (child; logicalChildren)
+        foreach (child; visualChildren)
         {
             child.measure(availableSize);
 
@@ -1702,7 +1762,7 @@ protected:
     */
     Size arrangeOverride(Size finalSize)
     {
-        foreach (child; logicalChildren)
+        foreach (child; visualChildren)
             child.arrange(Rect(0, 0, finalSize.width, finalSize.height));
 
         return finalSize;
@@ -1740,12 +1800,12 @@ protected:
         else if (metadata.affectsArrange)
             invalidateArrange();
 
-        if (_parent !is null)
+        if (_visualParent !is null)
         {
             if (metadata.affectsParentMeasure)
-                _parent.invalidateMeasure();
+                _visualParent.invalidateMeasure();
             else if (metadata.affectsParentArrange)
-                _parent.invalidateArrange();
+                _visualParent.invalidateArrange();
         }
 
         // Independent of the two above rather than another else-if.  Measure
@@ -1756,17 +1816,23 @@ protected:
             invalidateVisual();
     }
 
-   /**
-    * Inherited values come down the same tree everything else here walks, so a
-    * change to one goes down through the children.
-    */
+    /// Inherited values come from above, so a change to one goes to everything
+    /// this element is above of.
     override void eachInheritanceChild(scope void delegate(CherryObject child) visit)
     {
-        if (childCount == 0)
-            return;
-
-        foreach (child; logicalChildren)
+        foreach (child; below)
             visit(child);
+    }
+
+   /**
+    * Whether everything this element is made of is in place.  One that has still
+    * to be built says no, and until it is what belongs to it counts as shown
+    * although nobody shows it: it can have the keyboard, say, before the window
+    * has been laid out for the first time.
+    */
+    @property bool isBuilt() const
+    {
+        return true;
     }
 
    /**
@@ -1805,13 +1871,17 @@ protected:
     * element or an ancestor of it, which would close the tree into a cycle.  The
     * root of a tree has no parent either, so the first rule alone would let it
     * in under its own descendant.
+    *
+    * To be shown only it may well belong to somebody, but not be shown yet.
     */
-    final void verifyAdoptable(const(Element) child) const
+    final void verifyAdoptable(const(Element) child, Link link = Link.both) const
     {
         if (child is null)
             throw new NullElementException("Null element cannot be added");
-        if (child._parent !is null)
+        if ((link & Link.logical) && child._parent !is null)
             throw new ElementParentException("The element already has a parent");
+        if (child._visualParent !is null)
+            throw new ElementParentException("The element is already shown by another one");
 
         verifyAcyclic(child);
     }
@@ -1831,11 +1901,17 @@ protected:
     *
     * Throws: what verifyAdoptable does, before anything has changed.
     */
-    final void adoptChild(Element child)
+    final void adoptChild(Element child, Link link = Link.both)
     {
-        verifyAdoptable(child);
+        verifyAdoptable(child, link);
 
-        child._parent = this;
+        if (link & Link.logical)
+            child._parent = this;
+
+        if (!(link & Link.visual))
+            return;
+
+        child._visualParent = this;
 
         invalidateMeasure();
         child.invalidateMeasure();
@@ -1855,14 +1931,22 @@ protected:
     * announceDetached: several children can go at once, and one invalidation
     * covers them all.
     */
-    final void releaseChild(Element child)
+    final void releaseChild(Element child, Link link = Link.both)
     in {
-        assert(child !is null && child._parent is this, "only a child can be released");
+        assert(child !is null);
+        assert(!(link & Link.logical) || child._parent is this, "only a child can be released");
+        assert(!(link & Link.visual) || child._visualParent is this, "only a child can be released");
     }
     do {
+        if (link & Link.logical)
+            child._parent = null;
+
+        if (!(link & Link.visual))
+            return;
+
         immutable vacated = child.arrangedRect;
 
-        child._parent = null;
+        child._visualParent = null;
         child.markLayoutDirty();
 
         // The hole a departing child leaves is the parent's to fill: the
@@ -1878,34 +1962,47 @@ protected:
     *
     * The child and everything in it hear which inherited values have changed
     * with the new place, get the styles meant for them there and hear whether
-    * they are still enabled, and then the child's onAttached is called.
+    * they are still enabled, and then the child's onAttached is called -- that
+    * one only for a child that belongs to this element from now on.
     */
-    final void announceAttached(Element child)
+    final void announceAttached(Element child, Link link = Link.both)
     in {
         assert(child !is null);
     }
     do {
-        child.logicalParentChanged(null);
-        child.enabledMayHaveChanged();
+        // Whoever is only shown here may have been in its place already.
+        auto former = link == Link.visual ? child._parent : null;
+
+        if (former !is this)
+        {
+            child.placeChanged(former);
+            child.enabledMayHaveChanged();
+        }
 
         // A handler of one of those changes may have taken it out again, and
         // then it has been told that it is gone.
-        if (child._parent is this)
+        if (child.above is this)
             root.attachedAsRoot(child);
-        if (child._parent is this)
+        if ((link & Link.logical) && child._parent is this)
             child.onAttached(this);
     }
 
     /// The same for a child that has gone, and the last thing done about it.
-    final void announceDetached(Element child)
+    final void announceDetached(Element child, Link link = Link.both)
     in {
         assert(child !is null);
     }
     do {
-        child.logicalParentChanged(this);
-        child.enabledMayHaveChanged();
+        if (child.above !is this)
+        {
+            child.placeChanged(this);
+            child.enabledMayHaveChanged();
+        }
+
         root.detachedAsRoot(child);
-        child.onDetached(this);
+
+        if (link & Link.logical)
+            child.onDetached(this);
     }
 
    /**
@@ -1913,35 +2010,83 @@ protected:
     * whole of what a container of one does about its children.  The same child
     * again is no change.
     *
+    * The same child in another way is one: it stops being shown here, or starts
+    * to be, and stays where it is.
+    *
     * Throws: what verifyAdoptable does, except that null is fine.  The child
     * that was there then stays.
     */
-    final void replaceChild(ref OnlyChild place, Element value)
+    final void replaceChild(ref OnlyChild place, Element value, Link link = Link.both)
     {
         auto old = place.element;
+        immutable formerLink = place._link;
 
-        if (value is old)
+        if (value is old && (value is null || link == formerLink))
             return;
 
+        // What each of the two has to do with this element from now on, or no
+        // longer.
+        immutable coming = cast(Link) (value is old ? link & ~formerLink : link);
+        immutable going = cast(Link) (value is old ? formerLink & ~link : formerLink);
+
         // The one step that can refuse, and so the first.
-        if (value !is null)
-            adoptChild(value);
+        if (value !is null && coming)
+            adoptChild(value, coming);
 
-        place = OnlyChild(value);
+        place = OnlyChild(value, link);
 
-        if (old !is null)
+        if (old !is null && going)
         {
-            releaseChild(old);
+            releaseChild(old, going);
             invalidateMeasure();
         }
 
         // Telling them goes last, because it runs somebody else's code, and that
         // may well change the child again -- in which case the element that was
         // on its way in is already out, and has nothing to be told.
-        if (old !is null)
-            announceDetached(old);
-        if (value !is null && value is place.element)
-            announceAttached(value);
+        if (old !is null && going)
+            announceDetached(old, going);
+        if (value !is null && coming && value is place.element)
+            announceAttached(value, coming);
+    }
+
+package(cherry.ui):
+   /*
+    * The elements this one is above of: those it shows, and those in it that
+    * nobody shows.  What goes down through the tree goes to these.
+    */
+    final @property ChildrenView below()
+    {
+        auto shown = visualChildren;
+        Element[] rest;
+
+        foreach (child; logicalChildren)
+            if (child._visualParent is null)
+                rest ~= child;
+
+        if (rest.length == 0)
+            return shown;
+
+        foreach_reverse (i; 0 .. shown.length)
+            rest = shown[i] ~ rest;
+
+        return ChildrenView(rest);
+    }
+
+    /// Whether someone shows the element, or it is a root and needs nobody to.
+    final @property bool isShown() const
+    {
+        return _visualParent !is null || (_parent is null && templateOwner is null);
+    }
+
+   /*
+    * Whether the element has its place on the screen as far as anybody can tell,
+    * leaving aside what may hide it: it is shown, or will be once the one it is
+    * in has been built.
+    */
+    final @property bool isPlaced() const
+    {
+        return isShown || (_parent !is null && !_parent.isBuilt);
     }
 
 private:
@@ -2167,7 +2312,9 @@ private:
     static immutable(ReadOnlyPropertyKey) isDefaultedKey;
     static immutable(ReadOnlyPropertyKey) isFocusVisibleKey;
 
+    // Where it is and who shows it: see the top of the class.
     Element              _parent;
+    Element              _visualParent;
     HandlerEntry[][uint] _handlers;
     // What the parent is told this element costs: the content's size, bounded,
     // plus the margin, and never more than the parent offered.
@@ -2619,7 +2766,7 @@ protected:
 
             if (e is null)
                 throw new NullElementException("Null element cannot be added");
-            if (e.parent !is null && e.parent !is _owner)
+            if (e.above !is null && e.above !is _owner)
                 throw new ElementParentException("The element already has a parent");
 
             _owner.verifyAcyclic(e);
@@ -2761,6 +2908,266 @@ version (unittest)
 
         private Elements _children;
     }
+}
+
+version (unittest)
+{
+   /*
+    * What a template makes of a control: something in it that is not shown by
+    * itself but by a part somewhere inside -- frame, column and place.
+    */
+    package(cherry.ui) class TestFrame : Element
+    {
+        this()
+        {
+            column = new TestPart(this);
+            place = new TestPart(this);
+            column.children.add(place);
+        }
+
+        /// Shows the parts, and the filling in its place.
+        void build()
+        {
+            _built = true;
+            replaceChild(_top, column, Link.visual);
+            place.show(filling);
+        }
+
+        final @property inout(Element) filling() inout { return _filling.element; }
+
+        final @property void filling(Element value)
+        {
+            place.show(null);
+            replaceChild(_filling, value, Link.logical);
+
+            if (_built)
+                place.show(value);
+        }
+
+        TestPart column;
+        TestPart place;
+
+        override @property ChildrenView logicalChildren() { return _filling.view; }
+        override @property size_t childCount() const pure nothrow @nogc { return _filling.count; }
+        override @property ChildrenView visualChildren() { return _top.view; }
+
+        protected override void detachChild(Element child) { filling = null; }
+        protected override @property bool isBuilt() const { return _built; }
+
+        private OnlyChild _filling;
+        private OnlyChild _top;
+        private bool      _built;
+    }
+
+    /// ditto
+    package(cherry.ui) final class TestPart : TestContainer
+    {
+        this(Element owner)
+        {
+            madeFor(owner);
+        }
+
+        /// Shows something that belongs to somebody else.
+        void show(Element element)
+        {
+            replaceChild(_shown, element, Link.visual);
+        }
+
+        override @property ChildrenView visualChildren()
+        {
+            return _shown.count ? _shown.view : super.visualChildren;
+        }
+
+        private OnlyChild _shown;
+    }
+}
+
+unittest
+{
+    // In one element and shown by another: what each of the links says before
+    // the frame has been built, and after.
+    import std.algorithm.comparison : equal;
+    import std.exception : assertThrown;
+
+    auto root = new TestContainer;
+    auto frame = new TestFrame;
+    auto filling = new TestContainer;
+    auto leaf = new Element;
+
+    filling.children.add(leaf);
+    root.children.add(frame);
+    frame.filling = filling;
+
+    assert(filling.parent is frame && filling.visualParent is null && filling.above is frame);
+    assert(filling.isPlaced, "it will be shown as soon as there is something to show it");
+    assert(leaf.root is root && frame.below.equal!"a is b"([filling]));
+
+    frame.build();
+    assert(filling.parent is frame && filling.visualParent is frame.place);
+    assert(filling.above is frame.place && filling.isPlaced);
+    assert(frame.column.parent is null && frame.column.visualParent is frame);
+    assert(frame.childCount == 1 && frame.logicalChildren[0] is filling);
+    assert(frame.visualChildCount == 1 && frame.visualChild(0) is frame.column);
+    assert(frame.below.equal!"a is b"([frame.column]));
+
+    assert(leaf.ancestors.equal!"a is b"([filling, frame.place, frame.column, frame, root]));
+    assert(root.descendants.equal!"a is b"([frame, frame.column, frame.place, filling, leaf]));
+    assert(leaf.root is root && frame.isAncestorOf(leaf) && frame.column.isAncestorOf(leaf));
+
+    // It is taken, and so are the parts; and nothing goes round in circles.
+    auto other = new TestContainer;
+    assertThrown!ElementParentException(other.children.add(filling));
+    assertThrown!ElementParentException(other.children.add(frame.column));
+    assertThrown!ElementParentException(new TestPart(other).show(filling));
+    assertThrown!ElementParentException(filling.children.add(root));
+    assertThrown!ElementParentException(filling.children.add(frame.column));
+
+    // It leaves the one it is in, and with that the one that shows it.
+    frame.column.detach();
+    assert(frame.column.visualParent is frame, "not a child of anybody");
+    filling.detach();
+    assert(filling.parent is null && filling.visualParent is null && filling.above is null);
+    assert(frame.filling is null && frame.childCount == 0);
+    other.children.add(filling);
+
+    // In a frame that shows no filling it is nowhere to be seen.
+    frame.place.show(new Element);
+    auto lost = new Element;
+    frame.replaceChild(frame._filling, lost, Link.logical);
+    assert(!lost.isPlaced && lost.above is frame);
+    assert(frame.below.equal!"a is b"([frame.column, lost]));
+}
+
+unittest
+{
+    // What comes down goes by who shows an element: the parts can change it on
+    // the way to what is in the frame.
+    static class Note : TestContainer
+    {
+        shared static this()
+        {
+            PropertyMetadata meta;
+            meta.defaultValue = Value(0);
+            meta.inherits = true;
+            inkProperty = Property.registerAttached("testInk", getRtti!int(), getRtti!Element(), meta);
+        }
+
+        static immutable(Property) inkProperty;
+
+        string[] log;
+
+        protected override void onAttached(Element parent) { log ~= "in"; }
+        protected override void onDetached(Element parent) { log ~= "out"; }
+    }
+
+    int ink(Element element) { return element.getValue(Note.inkProperty).get!int; }
+
+    auto frame = new TestFrame;
+    auto note = new Note;
+    auto heard = 0;
+    note.onPropertyChanged ~= (CherryObject sender, immutable(Property) property,
+                               const(Value) oldValue, const(Value) newValue) {
+        if (property is Note.inkProperty)
+            ++heard;
+    };
+
+    frame.setValue(Note.inkProperty, Value(1));
+    frame.column.setValue(Note.inkProperty, Value(2));
+
+    frame.filling = note;
+    assert(ink(note) == 1 && heard == 1 && note.log == ["in"]);
+    frame.build();
+    assert(ink(note) == 2 && heard == 2 && note.log == ["in"], "it has not gone anywhere");
+
+    frame.column.enabled = false;
+    assert(!note.isEnabled);
+    frame.column.enabled = true;
+    assert(note.isEnabled);
+
+    frame.filling = null;
+    assert(ink(note) == 0 && note.log == ["in", "out"]);
+
+    // A new one, now that the frame is built.
+    auto second = new Note;
+    frame.filling = second;
+    assert(ink(second) == 2 && second.log == ["in"]);
+}
+
+unittest
+{
+    // Layout goes by who shows an element as well, and one that nobody shows is
+    // left alone until somebody does.
+    auto frame = new TestFrame;
+    auto filling = new Element;
+    filling.width = 40;
+    filling.height = 20;
+    frame.filling = filling;
+
+    filling.updateLayout();
+    assert(!filling.isMeasureValid);
+
+    frame.build();
+    frame.measure(Size(100, 100));
+    frame.arrange(Rect(0, 0, 100, 100));
+    assert(frame.desiredSize == Size(40, 20) && filling.actualWidth == 40);
+
+    filling.width = 60;
+    assert(!frame.column.isMeasureValid && !frame.isMeasureValid);
+    frame.updateLayout();
+    assert(frame.desiredSize == Size(60, 20) && filling.actualWidth == 60);
+}
+
+unittest
+{
+    // An event from inside a frame comes from the frame, for whoever is outside.
+    // What is in the frame is not a part of it, and is seen from everywhere.
+    static struct Heard { Element sender, source, original; }
+
+    auto outer = new TestFrame;
+    auto frame = new TestFrame;
+    auto filling = new Element;
+    outer.build();
+    frame.build();
+    outer.filling = frame;
+    frame.filling = filling;
+
+    Heard[] heard;
+    immutable bubbling = RoutedEvent.register("testFromInside", RoutingStrategy.bubble, getRtti!Element());
+    immutable tunnelling = RoutedEvent.register("testToInside", RoutingStrategy.tunnel, getRtti!Element());
+
+    foreach (element; [filling, frame.place, frame.column, frame, outer.place, outer.column, outer])
+        foreach (event; [bubbling, tunnelling])
+            element.addEventHandler(event, (Element sender, RoutedEventArgs args) {
+                heard ~= Heard(sender, args.source, args.originalSource);
+            });
+
+    frame.place.raiseEvent(new RoutedEventArgs(bubbling));
+    assert(heard == [Heard(frame.place, frame.place, frame.place),
+                     Heard(frame.column, frame.place, frame.place),
+                     Heard(frame, frame, frame.place),
+                     Heard(outer.place, frame, frame.place),
+                     Heard(outer.column, frame, frame.place),
+                     Heard(outer, frame, frame.place)]);
+
+    heard = null;
+    frame.column.raiseEvent(new RoutedEventArgs(tunnelling));
+    assert(heard == [Heard(outer, frame, frame.column),
+                     Heard(outer.column, frame, frame.column),
+                     Heard(outer.place, frame, frame.column),
+                     Heard(frame, frame, frame.column),
+                     Heard(frame.column, frame.column, frame.column)]);
+
+    heard = null;
+    filling.raiseEvent(new RoutedEventArgs(bubbling));
+    assert(heard.length == 7);
+    foreach (ref stop; heard)
+        assert(stop.source is filling && stop.original is filling);
+
+    // From the parts of the outer one the frame inside is no part.
+    heard = null;
+    outer.column.raiseEvent(new RoutedEventArgs(bubbling));
+    assert(heard == [Heard(outer.column, outer.column, outer.column),
+                     Heard(outer, outer, outer.column)]);
 }
 
 /// Elements keeps the parent of every element in step with the collection.
@@ -2927,8 +3334,9 @@ struct ChildrenView
 /**
  * Where a container of one keeps its child: a border, a control with content.
  *
- * It is written by Element.replaceChild and by nothing else, and what the
- * container answers with is read from it:
+ * It is written by Element.replaceChild and by nothing else, which also notes
+ * down what kind of child it is, and what the container answers with is read
+ * from it:
  * ---
  * final @property inout(Element) child() inout { return _child.element; }
  * final @property void child(Element value) { replaceChild(_child, value); }
@@ -2942,12 +3350,14 @@ struct ChildrenView
  */
 struct OnlyChild
 {
-    private this(Element element) pure nothrow
+    private this(Element element, Link link) pure nothrow
     {
         // A new array every time: somebody may still be walking the old one.
         // It is there so that walking the tree allocates nothing.
         if (element !is null)
             _items = [element];
+
+        _link = link;
     }
 
     /// The child, or null for none.
@@ -2968,7 +3378,14 @@ struct OnlyChild
         return _items.length;
     }
 
+    /// Whether there is a child, and it is one of this kind.
+    bool has(Link link) const pure nothrow @safe @nogc
+    {
+        return _items.length != 0 && (_link & link) == link;
+    }
+
     private Element[] _items;
+    private Link      _link;
 }
 
 /**
@@ -2988,7 +3405,7 @@ struct AncestorRange
 
     void popFront() pure nothrow @nogc
     {
-        _current = _current._parent;
+        _current = _current.above;
     }
 
     @property AncestorRange save() pure nothrow @nogc
@@ -3025,7 +3442,7 @@ struct DescendantRange
     /// Puts the children of a node on the stack, the first one on top.
     private void push(Element node)
     {
-        auto view = node.logicalChildren;
+        auto view = node.below;
 
         foreach_reverse (i; 0 .. view.length)
             _stack ~= view[i];

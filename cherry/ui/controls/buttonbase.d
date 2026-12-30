@@ -251,7 +251,7 @@ protected:
         // The system takes the pointer away for reasons of its own -- a task
         // switch, a menu, another window.  Without this the button would be
         // left looking pressed with nothing able to release it.
-        if (args.source is this && _heldBy == Holder.mouse)
+        if (args.originalSource is this && _heldBy == Holder.mouse)
             letGo();
     }
 
@@ -262,7 +262,7 @@ protected:
         // Only a key meant for the button: what is typed into something inside
         // it comes past here as well.
         auto pressed = cast(KeyEventArgs) args;
-        if (pressed is null || args.source !is this || clickMode == ClickMode.hover)
+        if (pressed is null || args.originalSource !is this || clickMode == ClickMode.hover)
             return;
 
         // Space holds the button down and clicks on the way up, so somebody who
@@ -321,7 +321,7 @@ protected:
         // goes to whatever has the keyboard now -- so this is the only thing
         // that can undo the press.  One held by the mouse is the mouse's to
         // finish.
-        if (args.source is this && _heldBy == Holder.space)
+        if (args.originalSource is this && _heldBy == Holder.space)
             letGo();
     }
 

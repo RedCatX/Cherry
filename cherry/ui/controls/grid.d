@@ -299,7 +299,7 @@ private:
         auto former = _owner;
 
         _owner = value;
-        logicalParentChanged(former);
+        placeChanged(former);
     }
 
     static immutable(ReadOnlyPropertyKey) actualLengthKey;

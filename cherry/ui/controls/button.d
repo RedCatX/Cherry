@@ -144,7 +144,7 @@ protected:
         super.handleKeyDown(args);
 
         auto pressed = cast(KeyEventArgs) args;
-        if (pressed is null || args.source !is this)
+        if (pressed is null || args.originalSource !is this)
             return;
 
         // Only when this is the cancel button -- otherwise Escape on a focused

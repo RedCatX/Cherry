@@ -20,11 +20,11 @@ import cherry.ui.style;
 
 /**
  * The layer that carries what an object is *told* to look like: styles,
- * resources, the data context, bindings -- and the logical tree those walk.
+ * resources, the data context, bindings -- and the link those walk.
  *
  * Two of them are here: property value inheritance and the lookup of styles
- * both walk the logical parent.  Resource lookup upwards and DataContext
- * downwards will as well when they arrive.
+ * both go by `above`.  Resource lookup upwards and DataContext downwards will as
+ * well when they arrive.
  *
  * **Which style an element has**: its own `style` if it was given one, and
  * otherwise the one that the nearest element above it has among its `styles`
@@ -32,18 +32,19 @@ import cherry.ui.style;
  * time: they are not laid over one another, and whoever wants to add to a
  * style bases another one on it.
  *
+ * What a template builds is closed to that.  A style for texts on a window is
+ * for the texts the program has put there, and not for the one a button draws
+ * its caption with; that one follows the button.  A part that is a control is
+ * the exception: a style for scroll bars means those in a list as well.
+ *
  * **Why this sits below Visual** (Avalonia's placement, not WPF's): neither
  * walk needs the walker to be visual.  A resource dictionary on a style, a
  * binding source on a non-visual object, an item in a collection that has not
  * been realised into anything on the screen -- all of them take part in this
  * layer and none of them draw.  Putting it under Visual is what will let them.
  *
- * **The logical tree is not stored here yet, and that is not a lie.** Today
- * every node of the logical tree is an Element, and Element's tree is the only
- * tree there is, so it answers `logicalParent` from it.  The two part company
- * when control templates arrive -- a button's border and its text are visual
- * children of the button and logical children of nobody -- and on that day the
- * storage moves here, with no change at any call site.
+ * The links themselves are not kept here.  Element has them for everything on
+ * the screen, and the tracks of a Grid answer with their grid.
  */
 class StyledElement : CherryObject
 {
@@ -104,18 +105,43 @@ class StyledElement : CherryObject
         return null;
     }
 
+   /**
+    * The node that inherited values and styles come from, or null at the top:
+    * the logical parent, unless a layer that also shows things on the screen
+    * knows of a nearer one.  See Element.above.
+    */
+    @property inout(StyledElement) above() inout
+    {
+        return logicalParent;
+    }
+
+   /**
+    * The element this one was made for, as a part of its template or to show
+    * its content.  Null for what the program has made and put somewhere itself.
+    */
+    final @property inout(StyledElement) templateOwner() inout pure nothrow @nogc
+    {
+        return _templateOwner;
+    }
+
+package(cherry.ui):
+    /// Notes down whom the element has been made for, before it gets its place.
+    final void madeFor(StyledElement owner)
+    {
+        _templateOwner = owner;
+    }
+
 protected:
    /**
-    * Inherited property values flow down the logical tree.
+    * Inherited property values come from above.
     *
     * This is the whole of what connects the property store to a tree, and it
     * is expressed once, here, rather than in each layer that happens to have
-    * one.  CherryObject asks; the logical tree answers.
+    * one.  CherryObject asks; `above` answers.
     *
-    * `logicalParent` is `inout` precisely so this can be written without a
-    * cast: the readers in CherryObject are const, and a walk that had to cast
-    * its own constness away to take one step would be a walk nobody could
-    * trust.
+    * `above` is `inout` precisely so this can be written without a cast: the
+    * readers in CherryObject are const, and a walk that had to cast its own
+    * constness away to take one step would be a walk nobody could trust.
     *
     * The way down belongs to whoever keeps the children, because only it knows
     * them: Element answers eachInheritanceChild with its own, and Grid adds the
@@ -123,25 +149,34 @@ protected:
     */
     override @property const(CherryObject) inheritanceParent() const
     {
-        return logicalParent;
+        return above;
     }
 
    /**
-    * To be called when the object has got another logicalParent, once the tree
-    * is whole again.  It and everything below it hear which inherited values
-    * have changed with the new place, and get the styles that are meant for them
+    * Whether the styles from above are for this one as well, although it was
+    * made by a template.
+    */
+    @property bool isOpenToStyles() const
+    {
+        return false;
+    }
+
+   /**
+    * To be called when there is another element above this one, once the tree is
+    * whole again.  It and everything below it hear which inherited values have
+    * changed with the new place, and get the styles that are meant for them
     * there.
     *
     * Params:
-    *     former = the logicalParent before, or null if there was none
+    *     former = the one that was above before, or null if there was none
     */
-    final void logicalParentChanged(StyledElement former)
+    final void placeChanged(StyledElement former)
     {
         inheritanceParentChanged(former);
 
         // Most trees are put together before they come into a window, and in
         // most places there is no style to be found on the way up.
-        if (hasStylesFrom(former) || hasStylesFrom(logicalParent))
+        if (hasStylesFrom(former) || hasStylesFrom(above))
             restyle();
     }
 
@@ -220,9 +255,12 @@ private:
 
     Style styleFromAbove()
     {
-        for (auto above = logicalParent; above !is null; above = above.logicalParent)
-            if (above._styles !is null)
-                if (auto found = above._styles.find(typeid(this)))
+        // Out of a template only what is open to it can see.
+        auto end = isOpenToStyles ? null : templateOwner;
+
+        for (auto place = above; place !is null && place !is end; place = place.above)
+            if (place._styles !is null)
+                if (auto found = place._styles.find(typeid(this)))
                     return found;
 
         return null;
@@ -230,12 +268,14 @@ private:
 
     static bool hasStylesFrom(StyledElement element)
     {
-        for (; element !is null; element = element.logicalParent)
+        for (; element !is null; element = element.above)
             if (element._styles !is null && !element._styles.empty)
                 return true;
 
         return false;
     }
+
+    StyledElement _templateOwner;
 
     // For those below, and null until somebody asks for it.
     Styles  _styles;
@@ -286,8 +326,8 @@ unittest
     inner.setValue(sizeProperty, Value(30));
     assert(leaf.getValue(sizeProperty).get!int == 30, "and the nearest one wins");
 
-    // Breaking the chain is breaking the inheritance -- the walk is the
-    // logical parent and nothing else.
+    // Breaking the chain is breaking the inheritance: with nothing else above
+    // them, the walk is the logical parent.
     inner.above = null;
     assert(leaf.getValue(sizeProperty).get!int == 30);
     inner.clearValue(sizeProperty);
@@ -323,7 +363,7 @@ version (unittest)
         {
             child._above = this;
             _below ~= child;
-            child.logicalParentChanged(null);
+            child.placeChanged(null);
         }
 
         void drop()
@@ -335,10 +375,14 @@ version (unittest)
 
             former._below = former._below[0 .. i] ~ former._below[i + 1 .. $];
             _above = null;
-            logicalParentChanged(former);
+            placeChanged(former);
         }
 
         override @property inout(StyledElement) logicalParent() inout { return _above; }
+
+        protected override @property bool isOpenToStyles() const { return open; }
+
+        bool open;
 
         protected override void eachInheritanceChild(scope void delegate(CherryObject child) visit)
         {
@@ -433,6 +477,33 @@ unittest
     other.styles.add(colored!Leaf(2));
     other.add(branch);
     assert(leaf.color == 2);
+}
+
+unittest
+{
+    // What was made for another one gets no styles from outside of that one,
+    // unless it is open to them.
+    auto root = new Branch;
+    auto maker = new Branch;
+    auto inside = new Branch;
+    auto part = new Leaf;
+    auto open = new Leaf;
+
+    part.madeFor(maker);
+    open.madeFor(maker);
+    open.open = true;
+
+    root.add(maker);
+    maker.add(inside);
+    inside.add(part);
+    inside.add(open);
+
+    root.styles.add(colored!Leaf(1));
+    maker.styles.add(colored!Leaf(2));
+    assert(part.color == 0 && open.color == 2);
+
+    inside.styles.add(colored!Leaf(3));
+    assert(part.color == 3 && open.color == 3);
 }
 
 unittest

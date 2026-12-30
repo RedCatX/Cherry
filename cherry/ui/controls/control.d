@@ -303,7 +303,7 @@ protected:
         if (mouse is null || mouse.button != MouseButton.left)
             return;
 
-        for (auto e = args.source; e !is null && e !is this; e = e.parent)
+        for (auto e = args.originalSource; e !is null && e !is this; e = e.above)
             if (e.focusable)
                 return;
 

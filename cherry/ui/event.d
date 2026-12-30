@@ -193,7 +193,12 @@ class RoutedEventArgs
     }
 
    /**
-    * The element that raised the event.
+    * The element the event comes from, as seen from the one whose handlers are
+    * running.
+    *
+    * What a control is made of is its own business: a press on the border a
+    * template has put into a button comes from that border for whoever is inside
+    * the button, and from the button for everybody else.
     */
     @property Element source() pure nothrow
     {
@@ -201,9 +206,7 @@ class RoutedEventArgs
     }
 
    /**
-    * The element where the event originally started.  Equals source until
-    * source adjustment (composite controls re-targeting the event) is
-    * introduced.
+    * The element where the event really started, be it a part of a template.
     */
     @property Element originalSource() pure nothrow
     {
@@ -233,6 +236,12 @@ package(cherry.ui):
     {
         _source = raiser;
         _originalSource = raiser;
+    }
+
+    /// Says who the event comes from for the next element on the route.
+    void showSource(Element source) pure nothrow
+    {
+        _source = source;
     }
 
 private:

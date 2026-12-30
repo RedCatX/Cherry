@@ -406,7 +406,7 @@ private Element[] chainToRoot(Element leaf)
 {
     Element[] chain;
 
-    for (Element e = leaf; e !is null; e = e.parent)
+    for (Element e = leaf; e !is null; e = e.above)
         chain ~= e;
 
     return chain;
