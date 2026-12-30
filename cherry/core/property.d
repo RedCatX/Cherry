@@ -5,6 +5,8 @@ import cherry.core.value;
 import cherry.core.multicast;
 import cherry.core.obj;
 
+import core.atomic : atomicLoad, atomicOp;
+
 alias PropertyChangedCallback = void function(const(Object), const(Value), const(Value));
 alias PropertyChangedCallbackList = Multicast!PropertyChangedCallback;
 alias CoerceValueCallback = Value function(Object, Value);
@@ -949,25 +951,32 @@ protected:
 
     immutable(PropertyMetadata) getMetadata(uint propertyId, immutable(RttiClassType) ownerType) const
 	{
-        immutable(PropertyMetadata) getRecursive(immutable(RttiClassType) ownerType)
+        return *findMetadata(propertyId, ownerType);
+	}
+
+   /*
+    * Where the metadata lives rather than a copy of it.
+    *
+    * The address stays good for as long as the program runs: an override is
+    * written once and never replaced or removed, a table entry does not move
+    * when others are added, and the default is a field of the property.
+    */
+    immutable(PropertyMetadata)* findMetadata(uint propertyId, immutable(RttiClassType) ownerType) const
+	{
+        immutable(PropertyMetadata)* findRecursive(immutable(RttiClassType) ownerType)
 		{
-            auto m = (ownerType.name in _properties[propertyId].metadataMap);
+            if (ownerType is null)
+                return &_properties[propertyId].property._defaultMetadata;
 
-            if (m !is null)
-		    {
-                return *cast(immutable(PropertyMetadata)*) m;
-		    }
-            else if (ownerType.baseClass !is null)
-		    {
-                return getRecursive(ownerType.baseClass);
-		    }
+            if (auto m = (ownerType.name in _properties[propertyId].metadataMap))
+                return cast(immutable(PropertyMetadata)*) m;
 
-            return _properties[propertyId].property.defaultMetadata;
+            return findRecursive(ownerType.baseClass);
 		}
 
         synchronized ( PropertyRegistry.classinfo )
 		{
-            return getRecursive(ownerType);
+            return findRecursive(ownerType);
 		}
 	}
 
@@ -981,6 +990,9 @@ protected:
 		    typeMetadata.merge(getMetadata(property.id, forType.baseClass));
         
 		    _properties[property.id].metadataMap[forType.name] = typeMetadata;
+
+		    // After the entry is in place: whoever sees the new number finds it.
+		    atomicOp!"+="(s_revision, 1);
 		}
 
 		if (typeMetadata.inherits)
@@ -1009,8 +1021,76 @@ private:
     __gshared PropertyRegistry _instance;
     static bool                _instantiated;
 
+    // Goes up with every override, which is the only thing that can change an
+    // answer already given.
+    shared static uint         s_revision;
+
     ulong[string]              _propertyByName;
     PropertyContainer[]        _properties;
+}
+
+/*
+ * What a thread has already asked the registry, for one class: a slot for each
+ * property, by its id.
+ */
+private struct MetadataTable
+{
+    uint                             revision;
+    immutable(PropertyMetadata)*[]   slots;
+}
+
+// Thread-local, all three.  Every thread with objects of its own keeps its own
+// tables, so the busiest path in the framework takes no lock.
+private MetadataTable*[const(void)*] s_tables;
+private const(void)*                 s_lastClass;
+private MetadataTable*               s_lastTable;
+
+/*
+ * The metadata of a property for the class an object really is.
+ *
+ * Every read and every write of a property starts here.  Asked of the registry
+ * directly it is several lookups by name under a lock -- one for each class
+ * between the object and the metadata -- and that was most of what a read cost.
+ *
+ * The class met last is remembered on its own, because layout and rendering ask
+ * one object for a dozen properties in a row.
+ */
+package immutable(PropertyMetadata)* metadataFor(immutable(Property) property, const(CherryObject) object)
+in {
+    assert(property !is null && object !is null);
+}
+do {
+    const type = cast(const(void)*) typeid(object);
+
+    if (s_lastClass !is type)
+    {
+        auto known = type in s_tables;
+
+        s_lastTable = known ? *known : (s_tables[type] = new MetadataTable);
+        s_lastClass = type;
+    }
+
+    auto table = s_lastTable;
+
+    // Read before looking anything up: an override that comes in between leaves
+    // the table one behind, and it is thrown away the next time.
+    immutable revision = atomicLoad(PropertyRegistry.s_revision);
+
+    if (table.revision != revision)
+    {
+        table.slots = null;
+        table.revision = revision;
+    }
+
+    immutable id = property.id;
+
+    if (id < table.slots.length && table.slots[id] !is null)
+        return table.slots[id];
+
+    if (id >= table.slots.length)
+        table.slots.length = id + 1;
+
+    return table.slots[id] = PropertyRegistry.get().findMetadata(id, object.rtti);
 }
 
 unittest
@@ -1186,4 +1266,36 @@ unittest
 
     auto stored = scale.getValue(stepProperty);
     assert(stored.typeinfo is getRtti!float && stored.get!float == 100.0f);
+}
+
+unittest
+{
+    // Overriding metadata is heard by classes whose answer is already cached,
+    // the class itself and the ones below it.
+    static class Shelf : CherryObject
+    {
+    }
+
+    static class LowShelf : Shelf
+    {
+    }
+
+    PropertyMetadata meta;
+    meta.defaultValue = Value(10);
+    auto depthProperty = Property.register("depth", getRtti!int(), getRtti!Shelf(), meta);
+
+    auto shelf = new Shelf;
+    auto low = new LowShelf;
+    assert(shelf.getValue(depthProperty).get!int == 10);
+    assert(low.getValue(depthProperty).get!int == 10);
+
+    PropertyMetadata lowMeta;
+    lowMeta.defaultValue = Value(20);
+    depthProperty.overrideMetadata(getRtti!LowShelf(), lowMeta);
+
+    assert(low.getValue(depthProperty).get!int == 20);
+    assert(shelf.getValue(depthProperty).get!int == 10);
+
+    // The same one each time, not a copy.
+    assert(metadataFor(depthProperty, low) is metadataFor(depthProperty, new LowShelf));
 }

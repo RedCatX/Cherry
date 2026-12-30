@@ -78,7 +78,7 @@ class CherryObject : DispatcherObject
     do {
         verifyAccess();
 
-        immutable metadata = resolveMetadata(property);
+        auto metadata = metadataFor(property, this);
 
         if (auto readOnlyGet = metadata.onGetReadOnlyValue)
             return readOnlyGet(this);
@@ -181,7 +181,7 @@ class CherryObject : DispatcherObject
         if ((property.id in _values) is null)
             return;
 
-        immutable metadata = resolveMetadata(property);
+        auto metadata = metadataFor(property, this);
 
         // Read through getValue rather than the table, so an inherited value or
         // a computed read-only one is what gets compared -- the removal only
@@ -191,7 +191,7 @@ class CherryObject : DispatcherObject
         Value newValue = getValue(property);
 
         if (oldValue != newValue)
-            notifyChanged(property, metadata, oldValue, newValue);
+            notifyChanged(property, *metadata,  oldValue, newValue);
     }
 
    /**
@@ -320,9 +320,8 @@ protected:
     * to look at the object.  A handler that reads a size is then reading one
     * the framework already agrees with.
     *
-    * The resolved metadata is handed over rather than looked up again:
-    * resolving walks the class hierarchy under the registry lock, and this is
-    * on the path of every property write.
+    * The resolved metadata is handed over rather than looked up again: whoever
+    * writes the property has it already.
     */
     void propertyChangedInternal(immutable(Property) property,
                                  ref immutable(PropertyMetadata) metadata,
@@ -339,7 +338,7 @@ private:
     */
     void setValueCore(immutable(Property) property, Value value)
     {
-        immutable metadata = resolveMetadata(property);
+        auto metadata = metadataFor(property, this);
 
         // 1. The value must be assignable to the property's declared type, and
         //    from here on it is of that type: a number given as an int to a
@@ -380,7 +379,7 @@ private:
         _values[property.id] = value;
 
         if (oldValue != value)
-            notifyChanged(property, metadata, oldValue, value);
+            notifyChanged(property, *metadata,  oldValue, value);
     }
 
    /*
@@ -419,15 +418,6 @@ private:
 
         auto ancestor = inheritanceParent;
         return ancestor !is null && ancestor.findInheritedValue(property, result);
-    }
-
-    immutable(PropertyMetadata) resolveMetadata(immutable(Property) property) const
-    {
-        auto dynamicType = rtti;
-        if (dynamicType !is null)
-            return property.getMetadata(dynamicType);
-
-        return property.defaultMetadata;
     }
 
     Value[uint] _values;
