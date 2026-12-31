@@ -78,6 +78,22 @@ class DispatcherObject
 		(cast (shared) this).verifyAccess();
     }
 
+package(cherry):
+   /**
+    * Lets go of the thread for good: every other one may use the object from now on.
+    * For an object that nobody can change any more.
+    */
+    final void leaveThread() pure nothrow @nogc
+    {
+        _dispatcher = null;
+    }
+
+    /// Whether there still is a thread it belongs to.
+    final @property bool hasThread() const pure nothrow @nogc
+    {
+        return _dispatcher !is null;
+    }
+
 private:
     shared(Dispatcher) _dispatcher;
 }
