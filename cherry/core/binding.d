@@ -81,7 +81,8 @@ struct Trail
     * use.
     *
     * A link that does not announce its changes, such as a plain field, is read
-    * and nothing more; see announces.
+    * and nothing more; see announces.  So is one in a frozen object, which has none
+    * to announce; see Freezable.
     */
     auto follow(string path, Owner)(Owner owner)
     {
@@ -103,7 +104,9 @@ struct Trail
             return Value.init;
         }
 
-        note(source, property.name, property, () => watchProperty(source, property));
+        if (!isSettled(source))
+            note(source, property.name, property, () => watchProperty(source, property));
+
         return source.getValue(property);
     }
 
@@ -118,6 +121,13 @@ struct Trail
         return _isBroken;
     }
 
+    /// Whether a path has led through a frozen object.  What was read there is not
+    /// going to change, so there may be nothing at all to listen to.
+    @property bool hasSettled() const pure nothrow @nogc
+    {
+        return _hasSettled;
+    }
+
     /// Where to note down what is read.  Not needed for a path on which nothing
     /// announces anything.
     package(cherry) Links* links;
@@ -125,6 +135,11 @@ struct Trail
 private:
     void watch(string name, Owner)(Owner owner)
     {
+        // Most owners are elements, and none of those can be frozen.
+        static if (is(Owner : Freezable) || is(Freezable : Owner))
+            if (isSettled(owner))
+                return;
+
         static if (isAnnouncedProperty!(Owner, name))
             note(owner, name, propertyOf!(Owner, name),
                  () => watchProperty(owner, propertyOf!(Owner, name)));
@@ -138,7 +153,18 @@ private:
         links.note(source, member, property, watch);
     }
 
+    bool isSettled(Object source)
+    {
+        auto freezable = cast(Freezable) source;
+
+        if (freezable is null || !freezable.isFrozen)
+            return false;
+
+        return _hasSettled = true;
+    }
+
     bool _isBroken;
+    bool _hasSettled;
 }
 
 /**
@@ -393,9 +419,10 @@ final class Binding : PropertyBinding
 
         _links.finish();
 
-        assert(!_links.empty, "a binding with nothing to listen to is an assignment;"
-                            ~ " if the object its path starts from is not there yet,"
-                            ~ " nobody will say when it is");
+        assert(!_links.empty || trail.hasSettled,
+               "a binding with nothing to listen to is an assignment;"
+               ~ " if the object its path starts from is not there yet,"
+               ~ " nobody will say when it is");
 
         if (trail.isBroken)
             return false;

@@ -228,3 +228,66 @@ unittest
     assert(elsewhere({ nib.freeze(); }) is null, "there is nothing left to do");
     assert(nib.ink.shade == 6);
 }
+
+unittest
+{
+    // A binding reads what is frozen and listens to what is not, on one and the same
+    // path.
+    auto nib = new Nib;
+    nib.ink = new Ink(2);
+    nib.ink.freeze();
+
+    auto target = new Ink;
+    bindTo(target, Ink.shadeProperty, BindingMode.oneWay,
+           (ref Trail trail) => Value(trail.follow!"ink.shade"(nib)));
+    assert(target.shade == 2);
+
+    auto live = new Ink(3);
+    nib.ink = live;
+    assert(target.shade == 3);
+    live.shade = 4;
+    assert(target.shade == 4);
+
+    // One that is frozen while it is listened to changes nothing about that.
+    live.freeze();
+    nib.ink = new Ink(5);
+    assert(target.shade == 5);
+    nib.ink.shade = 6;
+    assert(target.shade == 6);
+    nib.ink = live;
+    assert(target.shade == 4);
+
+    // The first link may be the frozen one, and then there is nothing to listen to at
+    // all.  An attempt would be refused.  The property is bound all the same, until it is
+    // given a value.
+    nib.freeze();
+    auto other = new Ink;
+    bindTo(other, Ink.shadeProperty, BindingMode.oneWay,
+           (ref Trail trail) => Value(trail.follow!"ink.shade"(nib)));
+    assert(other.shade == 4 && other.hasBinding(Ink.shadeProperty));
+
+    bindProperty(other, Ink.shadeProperty, live, Ink.shadeProperty);
+    assert(other.shade == 4);
+    other.shade = 7;
+    assert(other.shade == 7 && !other.hasBinding(Ink.shadeProperty));
+}
+
+unittest
+{
+    // The same for an object of which no more is known than that it has properties.
+    auto nib = new Nib;
+    CherryObject source = nib;
+    nib.ink = new Ink(3);
+    nib.freeze();
+
+    auto target = new Nib;
+    bindTo(target, Nib.inkProperty, BindingMode.oneWay,
+           (ref Trail trail) => trail.get(source, Nib.inkProperty));
+    assert(target.ink is nib.ink);
+
+    // There is no way to write to it, and whoever tries hears of it.
+    auto twoWay = new Nib;
+    bindProperty(twoWay, Nib.inkProperty, source, Nib.inkProperty, BindingMode.twoWay);
+    assertThrown(twoWay.ink = new Ink(4));
+    assert(twoWay.ink is nib.ink);
+}
