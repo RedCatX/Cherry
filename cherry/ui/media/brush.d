@@ -3,43 +3,38 @@ module cherry.ui.media.brush;
 /*
  * A module constructor here is safe, and for the reason the controls package
  * already relies on: the imports of this package run one way.  It imports the
- * styled layer and the drawing model; nothing in either imports it back.
+ * core and the drawing model; nothing in either imports it back.
  *
  * The rule this subpackage lives by, same as controls: import downwards only.
  * Not in a unittest either: element.d gets here by way of the palette, so a test
  * that needs an element is somewhere else.
  */
 
+import cherry.core.obj;
 import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Color, GradientPaint, GradientSpread, GradientStop,
                                 Paint, Point, SolidPaint;
-import cherry.ui.style : shareable;
-import cherry.ui.styledelement;
 
 /**
  * Something to fill a shape with: a colour, a ramp between colours, and later
  * an image or a pattern.
  *
- * **A StyledElement, not an Element.** It has properties, so it can be bound
- * and animated; it sits on the logical tree, so a brush written inside a
- * control can resolve a binding against that control's data -- and it draws
- * nothing itself, is never laid out, and is never hit.  That is exactly the
- * shape StyledElement was placed low for.
+ * **It has properties and no place.**  One brush fills any number of elements at
+ * a time, so there is no parent it could have, no style that would be meant for it
+ * and nothing it could inherit.  Its properties can be bound all the same: a
+ * binding written in markup starts from the object the markup belongs to, and
+ * needs no tree to find it.
  *
- * WPF puts Brush on a separate branch and then has to bolt an inheritance
- * context onto Freezable to get the binding case back; the difference is that
- * WPF's styled layer carries layout and visuals, and this one carries a parent
- * link and value inheritance.  Avalonia splits it the same way WPF does, for
- * the same reason.
+ * **It can be frozen**, and then it stays as it is and is good for every thread;
+ * see Freezable.  One that is not belongs to the thread that has made it.
  *
  * The drawing model does not see any of this: it sees the Paint interface,
  * which is the little of a brush a backend can act on.  See render.d for why
  * that seam has to be an interface rather than this class.
  */
-@shareable
-abstract class Brush : StyledElement, Paint
+abstract class Brush : Freezable, Paint
 {
    /**
     * The markup spelling: a colour, made into the solid brush of it --
@@ -391,48 +386,27 @@ unittest
 
 unittest
 {
-    // What a brush is a StyledElement for: it sits on the logical tree and
-    // inherits from it, which is how a binding written inside a control will
-    // reach that control's data.
-    //
-    // Nothing builds such a tree yet -- markup will -- so the parent is stood
-    // up by hand here, exactly as styledelement.d's own test does.
-    static class Owned : SolidColorBrush
-    {
-        StyledElement above;
+    import std.exception : assertThrown;
 
-        override @property inout(StyledElement) logicalParent() inout
-        {
-            return above;
-        }
-    }
+    // A frozen brush stays as it is, whichever of its properties is tried, and so
+    // does the revision that a cache goes by.
+    auto flat = new SolidColorBrush(Color.white);
+    immutable before = flat.revision;
+    flat.freeze();
+    assertThrown(flat.color = Color.black);
+    assert(flat.color == Color.white && flat.revision == before);
 
-    // Registered on the brush's own line, and that matters: registerCore keeps
-    // only the default *value* in the property's bare metadata and attaches the
-    // flags as an override on the owner type.  So `inherits` applies to readers
-    // that reach the owner through their class chain and to nobody else --
-    // register this on some unrelated class and the brush would read the
-    // default forever, with nothing to say why.
-    PropertyMetadata meta;
-    meta.defaultValue = Value(10);
-    meta.inherits = true;
-    auto accent = Property.register("brushInheritedAccent",
-        getRtti!int(), getRtti!Owned(), meta);
+    auto ramp = new LinearGradientBrush(Color.black, Color.white);
+    ramp.length = 3;
+    immutable was = ramp.revision;
+    ramp.freeze();
 
-    auto host = new StyledElement;
-    auto brush = new Owned;
-    brush.above = host;
-
-    assert(brush.getValue(accent).get!int == 10);
-
-    // The holder needs no metadata of its own: what travels down is the value
-    // in its store, and it is the reader's metadata that says to look.
-    host.setValue(accent, Value(42));
-    assert(brush.getValue(accent).get!int == 42,
-           "the brush reads what the thing it was written inside says");
-
-    brush.above = null;
-    assert(brush.getValue(accent).get!int == 10, "cut off from the tree, cut off from the value");
+    assertThrown(ramp.stops = null);
+    assertThrown(ramp.spread = GradientSpread.repeat);
+    assertThrown(ramp.start = Point(1, 1));
+    assertThrown(ramp.end = Point(1, 1));
+    assertThrown(ramp.length = 4);
+    assert(ramp.stops.length == 2 && ramp.length == 3 && ramp.revision == was);
 }
 
 unittest

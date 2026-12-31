@@ -154,10 +154,9 @@ private:
  * One row or one column: how long it is, what it may not be shorter or longer
  * than, and -- once the grid has worked it out -- how long it turned out to be.
  *
- * **A StyledElement**, for the reasons Brush and Pen are: it has properties, so
- * it can be bound and animated, and it sits on the logical tree, so a binding
- * written inside a definition resolves against the grid that owns it.  It draws
- * nothing, is never laid out and is never hit.
+ * **A StyledElement**: it has properties, so it can be bound and animated, and
+ * it has a place, in the one grid that owns it.  It draws nothing, is never laid
+ * out and is never hit.
  *
  * **The properties are named for neither axis**, and the axis-specific readings
  * are plain aliases on the two subclasses.  That is what lets the sizing code be

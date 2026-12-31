@@ -5,13 +5,12 @@ module cherry.ui.media.pen;
  * the imports of this package run one way.
  */
 
+import cherry.core.obj;
 import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : DashStyle, LineCap, LineJoin, Stroke;
 import cherry.ui.media.brush : Brush;
-import cherry.ui.style : shareable;
-import cherry.ui.styledelement;
 
 /**
  * What a line is drawn with: a brush to colour it, a width, and the shape of
@@ -24,17 +23,15 @@ import cherry.ui.styledelement;
  * cost an allocation -- let alone the allocation of a CherryObject, which binds
  * itself to a dispatcher on the way up.
  *
- * A StyledElement for exactly the reasons Brush is one: properties, a place on
- * the logical tree so a binding written inside a control resolves against it,
- * and nothing else.  See brush.d.
+ * Like a Brush it has properties and no place, and it can be frozen, which its
+ * brush is then as well.  See brush.d.
  *
  * Note what is **not** here: `stroke` reads the properties every time it is
  * called and keeps nothing, so a pen has no revision and nothing caches it.
  * What a backend caches is keyed by the shape the struct describes, which is a
  * handful of enum members shared by everything drawing the same kind of line.
  */
-@shareable
-class Pen : StyledElement
+class Pen : Freezable
 {
     shared static this()
     {
@@ -322,11 +319,24 @@ unittest
 
 unittest
 {
-    // A pen is a styled element and nothing more: it is not in the visual tree,
-    // has no size and is never hit, which is the whole reason it can be shared
-    // by every element that draws the same line.
-    auto pen = new Pen;
+    import std.exception : assertThrown;
 
-    assert(cast(StyledElement) pen !is null);
-    assert(pen.logicalParent is null);
+    import cherry.ui.media.brush : SolidColorBrush;
+    import cherry.platform.render : Color;
+
+    // A frozen pen draws the same line for good, and in the same colour.
+    auto ink = new SolidColorBrush(Color.black);
+    auto pen = new Pen(ink, 2);
+    pen.freeze();
+
+    assert(pen.isFrozen && ink.isFrozen);
+    assertThrown(pen.thickness = 3);
+    assertThrown(pen.brush = null);
+    assertThrown(ink.color = Color.white);
+    assert(pen.stroke.thickness == 2 && cast(Object) pen.stroke.paint is ink);
+
+    // One without a brush has nothing else to freeze.
+    auto bare = new Pen;
+    bare.freeze();
+    assert(bare.isFrozen && bare.brush is null);
 }

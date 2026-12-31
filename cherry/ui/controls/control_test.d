@@ -11,6 +11,7 @@ module cherry.ui.controls.control_test;
 
 version (unittest):
 
+import cherry.core.binding : Bindable;
 import cherry.core.juice.compiler : JuiceCompiler;
 import cherry.core.value : Value;
 import cherry.platform.render : Color, DashStyle, FontWeight, LineCap, RecordingContext, Rect,
@@ -547,4 +548,48 @@ unittest
     assert(panel.margin == Thickness(10, 5));
     assert(panel.orientation == Orientation.horizontal);
     assert(panel.spacing == 12);
+}
+
+unittest
+{
+    // A brush has no parent, and a binding inside of it finds what it follows all the
+    // same.  One that is frozen fills as many elements as there are.
+    static class Settings
+    {
+        mixin Bindable!(Color, "tint");
+    }
+
+    static class Painted : StackPanel
+    {
+        Settings settings;
+        Control first;
+
+        this(Settings settings)
+        {
+            this.settings = settings;
+            mixin(JuiceCompiler.loadFromText(
+                `Painted {
+                    Control => first { background: SolidColorBrush { color: @settings.tint } }
+                }`,
+                "t.juice", __LINE__));
+        }
+    }
+
+    auto settings = new Settings;
+    settings.tint = Color.white;
+
+    auto painted = new Painted(settings);
+    auto live = cast(SolidColorBrush) painted.first.background;
+    assert(live.color == Color.white);
+
+    settings.tint = Color.black;
+    assert(live.color == Color.black && !live.isFrozen);
+
+    auto frozen = new SolidColorBrush(Color.white);
+    frozen.freeze();
+
+    auto second = new Control;
+    painted.first.background = frozen;
+    second.background = frozen;
+    assert(painted.first.background is frozen && second.background is frozen);
 }

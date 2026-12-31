@@ -1013,8 +1013,8 @@ enum GradientSpread
  * which the UI layer calls a Brush; this is the little of it that has to reach
  * down here.
  *
- * The split is not taste.  A context lives in cherry.platform and a Brush is a
- * StyledElement in cherry.ui, and the dependencies run ui -> core -> platform:
+ * The split is not taste.  A context lives in cherry.platform and a Brush in
+ * cherry.ui, and the dependencies run ui -> core -> platform:
  * a class from up there cannot appear in a signature down here, but an
  * interface declared here can be implemented up there.
  *
