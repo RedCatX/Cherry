@@ -43,20 +43,26 @@ final class Mark : SolidPaint
  */
 final class Canvas : DrawingContext
 {
-    uint[across * down] pixels;
+    this(int width = across, int height = down)
+    {
+        _width = width;
+        _height = height;
+        pixels = new uint[width * height];
+    }
+
+    uint[] pixels;
 
     /// How many times something was drawn.
     int drawn;
 
     void clear(Color color)
     {
-        paint(Rect(0, 0, across, down), 0, true);
+        paint(Rect(0, 0, _width, _height), 0, true);
     }
 
     void fillRectangle(Rect rect, Paint paint)
     {
-        ++drawn;
-        this.paint(placed(rect), (cast(Mark) paint).number, false);
+        fill(rect, paint);
     }
 
     void pushTransform(Matrix transform) { _transforms ~= transform * currentTransform; }
@@ -77,14 +83,26 @@ final class Canvas : DrawingContext
     void pushOpacity(float opacity) { _fades ~= cast(uint)(opacity * 1000); }
     void popOpacity() { _fades = _fades[0 .. $ - 1]; }
 
+    void fillRoundedRectangle(Rect rect, float x, float y, Paint paint) { fill(rect, paint, x, y); }
+    void fillPolygon(const(Point)[] points, Paint paint) { fill(Rect.around(points), paint); }
+
+    void drawRoundedRectangle(Rect rect, float x, float y, Stroke stroke)
+    {
+        immutable half = stroke.thickness / 2;
+        fill(Rect(rect.x - half, rect.y - half, rect.width + 2 * half, rect.height + 2 * half),
+             stroke.paint, x, y, half);
+    }
+
+    void drawText(TextLayout layout, Point origin, Paint paint)
+    {
+        immutable ink = layout.ink;
+        fill(Rect(origin.x + ink.x, origin.y + ink.y, ink.width, ink.height), paint);
+    }
+
     void drawRectangle(Rect rect, Stroke stroke) { assert(false); }
-    void fillRoundedRectangle(Rect rect, float x, float y, Paint paint) { assert(false); }
-    void drawRoundedRectangle(Rect rect, float x, float y, Stroke stroke) { assert(false); }
     void fillEllipse(Rect bounds, Paint paint) { assert(false); }
-    void fillPolygon(const(Point)[] points, Paint paint) { assert(false); }
     void drawEllipse(Rect bounds, Stroke stroke) { assert(false); }
     void drawLine(Point from, Point to, Stroke stroke) { assert(false); }
-    void drawText(TextLayout layout, Point origin, Paint paint) { assert(false); }
 
 private:
     /// Nothing here is ever scaled or turned.
@@ -96,7 +114,27 @@ private:
 
     @property Rect clip()
     {
-        return _clips.length ? _clips[$ - 1] : Rect(0, 0, across, down);
+        return _clips.length ? _clips[$ - 1] : Rect(0, 0, _width, _height);
+    }
+
+    /// Something that fills this place, or some of it: what it is like is in the numbers.
+    void fill(Rect rect, Paint paint, float[] numbers...)
+    {
+        ++drawn;
+        rect = placed(rect);
+
+        if (auto mark = cast(Mark) paint)
+        {
+            this.paint(rect, mark.number, false);
+            return;
+        }
+
+        // Any other one is told by which object it is.
+        auto number = cast(uint) (cast(Object) paint).toHash;
+        foreach (part; [rect.x, rect.y, rect.width, rect.height] ~ numbers)
+            number = number * 31 + *cast(uint*) &part;
+
+        this.paint(rect.whole, number, false);
     }
 
     void paint(Rect area, uint number, bool afresh)
@@ -107,13 +145,23 @@ private:
             number = number * 31 + fade;
 
         foreach (y; cast(int) area.y .. cast(int) area.bottom)
-            foreach (ref pixel; pixels[y * across + cast(int) area.x .. y * across + cast(int) area.right])
+            foreach (ref pixel; pixels[y * _width + cast(int) area.x .. y * _width + cast(int) area.right])
                 pixel = afresh ? 0 : pixel * 16_777_619 + number;
     }
 
+    int      _width, _height;
     Matrix[] _transforms;
     Rect[]   _clips;
     uint[]   _fades;
+}
+
+/// The pixels it covers, if only in part.
+Rect whole(Rect rect)
+{
+    import std.math : ceil, floor;
+
+    immutable x = floor(rect.x), y = floor(rect.y);
+    return Rect(x, y, ceil(rect.right) - x, ceil(rect.bottom) - y);
 }
 
 /// Something to be seen, which may draw outside of its own bounds.
@@ -594,5 +642,160 @@ unittest
         surface.frame();
         assert(surface.isRight);
         assert(surface.canvas.drawn == 1, "in the meantime");
+    });
+}
+
+unittest
+{
+    // Real controls in the look of the theme, with the mouse and the keyboard at them.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        import cherry.platform.window : Key, ModifierKeys, MouseButton;
+        import cherry.ui.controls;
+        import cherry.ui.testing : makeWindow;
+        import cherry.ui.theme : Theme, ThemeMode;
+        import cherry.ui.themes.fluent : FluentTheme;
+        import std.conv : text;
+
+        enum width = 260, height = 150;
+
+        Theme.current = new FluentTheme;
+        scope (exit)
+        {
+            Theme.current = null;
+            Theme.mode = ThemeMode.system;
+        }
+
+        foreach (seed; 0 .. 12)
+        {
+            auto random = Mt19937(seed);
+            int any(int from, int to) { return uniform(from, to, random); }
+
+            auto w = makeWindow();
+            w.window.width = width;
+            w.window.height = height;
+
+            ToggleButton[] buttons;
+            StackPanel[3] columns;
+            auto all = new StackPanel;
+            all.orientation = Orientation.horizontal;
+            all.margin = Thickness(4);
+            w.window.content = all;
+
+            foreach (i, ref column; columns)
+            {
+                column = new StackPanel;
+                column.margin = Thickness(4, 0, 4, 0);
+                all.children.add(column);
+
+                foreach (k; 0 .. 4)
+                {
+                    ToggleButton button = i == 0 ? new CheckBox : i == 1 ? new RadioButton : new ToggleButton;
+                    button.content = ["One", "Two", "Three", "Four"][k];
+                    column.children.add(button);
+                    buttons ~= button;
+                }
+            }
+
+            auto canvas = new Canvas(width, height);
+            auto host = w.platform.host;
+            host.onFocusChanged(true);
+
+            void frame()
+            {
+                w.window.updateLayout();
+
+                Region waiting;
+                foreach (part; w.platform.invalidatedRegions)
+                    waiting.add(part.empty ? Rect(0, 0, width, height) : part);
+                w.platform.invalidatedRegions = null;
+
+                foreach (part; waiting.rects)
+                {
+                    canvas.pushClip(part.whole);
+                    canvas.clear(Color.white);
+                    w.window.renderSubtree(canvas, part.whole);
+                    canvas.popClip();
+                }
+            }
+
+            bool isRight()
+            {
+                auto whole = new Canvas(width, height);
+                w.window.renderSubtree(whole);
+                return whole.pixels == canvas.pixels;
+            }
+
+            string log;
+            int x, y, partly;
+            bool isDown;
+
+            string change()
+            {
+                auto button = buttons[any(0, cast(int) $)];
+
+                final switch (any(0, 14))
+                {
+                    case 0, 1, 2:
+                        x = any(0, width);
+                        y = any(0, height);
+                        host.onMouseMove(x, y);
+                        return text("mouse ", x, ",", y);
+                    case 3, 4:
+                        isDown = !isDown;
+                        if (isDown)
+                            host.onMouseDown(MouseButton.left, x, y);
+                        else
+                            host.onMouseUp(MouseButton.left, x, y);
+                        return isDown ? "down" : "up";
+                    case 5:
+                        host.onMouseLeave();
+                        return "leave";
+                    case 6, 7, 8:
+                    {
+                        immutable key = [Key.tab, Key.tab, Key.down, Key.up, Key.space, Key.enter][any(0, 6)];
+                        host.onKeyDown(key, any(0, 4) ? ModifierKeys.none : ModifierKeys.shift, false);
+                        if (any(0, 3))
+                            host.onKeyUp(key, ModifierKeys.none);
+                        return text(key);
+                    }
+                    case 9:
+                        button.checked = !button.checked;
+                        return "checked";
+                    case 10:
+                        if (auto box = cast(CheckBox) button)
+                            box.mixed = !box.mixed;
+                        return "mixed";
+                    case 11:
+                        button.enabled = !button.enabled;
+                        return "enabled";
+                    case 12:
+                        if (any(0, 3) == 0)
+                            button.content = null;
+                        else
+                            button.content = ["One", "Another one", "A"][any(0, 3)];
+                        return "content";
+                    case 13:
+                        if (any(0, 4) == 0)
+                            Theme.mode = any(0, 2) ? ThemeMode.dark : ThemeMode.light;
+                        else
+                            button.visible = !button.visible;
+                        return "theme or visible";
+                }
+            }
+
+            foreach (step; 0 .. 80)
+            {
+                log ~= text("\n", step, ":");
+                foreach (i; 0 .. any(1, 4))
+                    log ~= " " ~ change();
+
+                canvas.drawn = 0;
+                frame();
+                partly += canvas.drawn > 0 && canvas.drawn < 20;
+                assert(isRight, text("seed ", seed, log));
+            }
+
+            assert(partly > 20, "most of it was not drawn, most of the time");
+        }
     });
 }
