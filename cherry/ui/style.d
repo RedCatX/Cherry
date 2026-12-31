@@ -176,6 +176,9 @@ private:
  *
  * It can be changed until the first control uses it.  From then on it is shared
  * and stays as it is, and a change means making another one.
+ *
+ * What it gives is one for all the controls, so a brush or anything else that can be
+ * frozen is frozen as soon as it is given to it.
  */
 abstract class SetterList : DispatcherObject
 {
@@ -211,6 +214,7 @@ abstract class SetterList : DispatcherObject
                 throw new Exception("The value given to property '" ~ property.name
                     ~ "' failed validation.");
 
+        freezeIn(value);
         put(new Setter(property, value, null));
     }
 

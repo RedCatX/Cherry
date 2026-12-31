@@ -11,6 +11,7 @@ module cherry.ui.style_test;
 
 version (unittest):
 
+import cherry.core.binding : bindProperty;
 import cherry.core.juice.compiler : JuiceCompiler;
 import cherry.core.obj : ValueOrigin;
 import cherry.core.property : Property;
@@ -21,6 +22,7 @@ import cherry.ui.controls;
 import cherry.ui.element;
 import cherry.ui.input : MouseButton;
 import cherry.ui.media.brush : Brush, SolidColorBrush;
+import cherry.ui.media.pen : Pen;
 import cherry.ui.palette : Palette;
 import cherry.ui.style;
 import cherry.ui.styledelement : StyledElement;
@@ -433,6 +435,48 @@ unittest
     page.detach();
     assert(page.one.palette is null && page.one.background is null);
     assert(page.two.palette !is null && page.two.palette.window is null);
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+
+    // What a style or a template gives is one for all the controls, and cannot be
+    // changed for them later on.
+    static SolidColorBrush white()
+    {
+        return new SolidColorBrush(Color.white);
+    }
+
+    auto plain = white(), hot = white(), inside = white(), ink = white();
+
+    auto style = new StyleFor!Button;
+    style.background = plain;
+    style.when(b => b.isMouseOver).background = hot;
+    style.focusPen = new Pen(ink, 2);
+
+    auto look = new TemplateFor!Button;
+    look.add!Border.background = inside;
+
+    assert(plain.isFrozen && hot.isFrozen && inside.isFrozen && ink.isFrozen);
+
+    // What a control is given itself remains its own.
+    auto button = new Button;
+    auto own = white();
+    button.background = own;
+    own.color = Color.black;
+    assert(!own.isFrozen);
+
+    // One that follows something cannot be for all, and is not taken.
+    auto bound = new SolidColorBrush;
+    bindProperty(bound, SolidColorBrush.colorProperty, own, SolidColorBrush.colorProperty);
+    assertThrown(style.background = bound);
+
+    button = new Button;
+    button.style = style;
+    assert(button.background is plain);
+    own.color = Color.white;
+    assert(bound.color == Color.white);
 }
 
 unittest

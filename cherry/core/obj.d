@@ -1192,9 +1192,8 @@ protected:
     {
         void look(ref Value value)
         {
-            if (value.typeinfo.type == Rtti.Type.Class)
-                if (auto part = cast(DispatcherObject) value.get!Object)
-                    visit(part);
+            if (auto part = objectIn!DispatcherObject(value))
+                visit(part);
         }
 
         foreach (ref value; _values)
@@ -1234,6 +1233,23 @@ private:
             freezable.gather(all);
         });
     }
+}
+
+/**
+ * Freezes the object that a value holds, if it holds one that can be frozen.
+ *
+ * For whoever keeps the value for others, any number of them and at any time.
+ */
+package(cherry) void freezeIn(ref Value value)
+{
+    if (auto freezable = objectIn!Freezable(value))
+        freezable.freeze();
+}
+
+/// The object that a value holds, or null if it is not of this class or no object.
+private T objectIn(T)(ref Value value)
+{
+    return value.typeinfo.type == Rtti.Type.Class ? cast(T) value.get!Object : null;
 }
 
 /// What onPropertyChanged hands a subscriber.
