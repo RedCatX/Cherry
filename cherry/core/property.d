@@ -896,6 +896,13 @@ final class PropertyRegistry
         }
     }
 
+    /// The property with this id, which has to be one that was given out.
+    immutable(Property) find(uint id) const
+    {
+        synchronized ( PropertyRegistry.classinfo )
+            return _properties[id].property;
+    }
+
 protected:
    /*
     * Under the same lock as setFlag.  What is left here -- isPotentiallyInherited

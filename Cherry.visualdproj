@@ -783,6 +783,7 @@
     </Folder>
     <File path="cherry\core\application.d" />
     <File path="cherry\core\binding.d" />
+    <File path="cherry\core\freezable_test.d" />
     <File path="cherry\core\multicast.d" />
     <File path="cherry\core\obj.d" />
     <File path="cherry\core\obj_test.d" />

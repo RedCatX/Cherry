@@ -82,7 +82,7 @@ interface PropertyBinding
  *
  * Deriving from DispatcherObject binds every instance to the dispatcher of
  * the thread that created it, which is what makes the affinity checks below
- * meaningful.
+ * meaningful.  Only a frozen object belongs to none; see Freezable.
  */
 class CherryObject : DispatcherObject
 {
@@ -182,7 +182,7 @@ class CherryObject : DispatcherObject
         assert(property !is null);
     }
     do {
-        verifyAccess();
+        verifyOpen();
 
         if (property.isReadOnly)
             throw new Exception("Property '" ~ property.name
@@ -241,7 +241,7 @@ class CherryObject : DispatcherObject
         assert(property !is null);
     }
     do {
-        verifyAccess();
+        verifyOpen();
 
         // What an animation shows meanwhile does not matter, as in setValue.
         auto binding = bindingInEffect(property, ValueOrigin.local);
@@ -277,7 +277,7 @@ class CherryObject : DispatcherObject
             return;
         }
 
-        verifyAccess();
+        verifyOpen();
 
         if (property.isReadOnly)
             throw new Exception("Property '" ~ property.name
@@ -298,7 +298,7 @@ class CherryObject : DispatcherObject
         assert(key !is null);
     }
     do {
-        verifyAccess();
+        verifyOpen();
 
         store(key.property, ValueOrigin.local, value);
     }
@@ -329,7 +329,7 @@ class CherryObject : DispatcherObject
         assert(origin > ValueOrigin.inherited, "nothing can be put there");
     }
     do {
-        verifyAccess();
+        verifyOpen();
 
         // Taking a value away changes the property as surely as giving it one.
         if (property.isReadOnly)
@@ -402,10 +402,16 @@ class CherryObject : DispatcherObject
     *
     * The property is handed over rather than its name, so a subscriber compares
     * identities instead of strings.
+    *
+    * A frozen object has no changes to tell of and takes no subscribers.  Taking
+    * one off is always possible, so nobody has to ask first whether it has been
+    * frozen in the meantime.
     */
     @event auto onPropertyChanged()
     {
-        return eventAccessor(&_propertyChanged);
+        return hasThread
+            ? eventAccessor(&_propertyChanged)
+            : EventAccessor!PropertyChangedHandler(&refuseSubscriber, (PropertyChangedHandler) { });
     }
 
    /**
@@ -428,7 +434,7 @@ class CherryObject : DispatcherObject
         assert(binding !is null);
     }
     do {
-        verifyAccess();
+        verifyOpen();
 
         if (property.isReadOnly)
             throw new Exception("Property '" ~ property.name
@@ -600,7 +606,7 @@ protected:
         assert(property !is null);
     }
     do {
-        verifyAccess();
+        verifyOpen();
 
         auto metadata = metadataFor(property, this);
         auto coerce = metadata.onCoerceValue;
@@ -1078,6 +1084,26 @@ private:
         return property.id << 3 | origin;
     }
 
+    /// ditto, the other way round
+    static immutable(Property) propertyOfKey(uint key)
+    {
+        return PropertyRegistry.get().find(key >> 3);
+    }
+
+    /// Whether the calling thread may change the object, and whether anybody may.
+    void verifyOpen() const
+    {
+        verifyAccess();
+
+        if (!hasThread)
+            throw new Exception(typeid(this).name ~ " is frozen and cannot be changed.");
+    }
+
+    void refuseSubscriber(PropertyChangedHandler) const
+    {
+        throw new Exception(typeid(this).name ~ " is frozen and has no changes to tell of.");
+    }
+
     // What the program assigned, by property id.
     Value[uint] _values;
 
@@ -1097,6 +1123,117 @@ private:
     // what leaves getValue -- the hottest path in the framework -- untouched.
     // Keyed by property and origin together; see bindingKey.
     PropertyBinding[uint] _bindings;
+}
+
+/**
+ * An object that can be frozen: from then on it stays as it is, and every thread may
+ * read it.
+ *
+ * It is for what is made once and used in many places at a time, the way a brush is.
+ * Until it is frozen it is an object like any other, belongs to the thread that has
+ * made it and can be filled in, changed and bound there.  There is no way back.
+ *
+ * **Freezing goes all the way down.**  What the object is made of is frozen with it, a
+ * pen with its brush.  If that is not possible for a part of it, nothing is frozen at
+ * all.
+ *
+ * **What follows something else cannot be frozen.**  A brush whose colour is bound
+ * would stop following without a word, so whoever asks for that gets an exception.
+ *
+ * **Nobody is told of anything any more**, so those who listened are let go, and a
+ * binding that comes past a frozen object reads it and does not subscribe.  That is
+ * what lets one brush serve any number of elements without keeping them in memory.
+ *
+ * To give one to another thread, freeze it first and hand it over by something that
+ * keeps the order of the two, as Dispatcher.invokeAsync does.  A class with fields of
+ * its own has to leave them alone once it is frozen: only what is in properties is
+ * looked after here.
+ */
+abstract class Freezable : CherryObject
+{
+    /// Whether it stays as it is from now on.
+    final @property bool isFrozen() const pure nothrow @nogc
+    {
+        // One and the same thing, so there is no moment at which other threads may
+        // read it and this one may still change it.
+        return !hasThread;
+    }
+
+   /**
+    * Freezes the object with everything it is made of.  Does nothing if it is frozen
+    * already.
+    *
+    * Throws if a property of it is bound, or if a part of it cannot be frozen.
+    * Everything is as it was before then.
+    */
+    final void freeze()
+    {
+        if (isFrozen)
+            return;
+
+        Freezable[] all;
+        gather(all);
+
+        foreach (part; all)
+        {
+            part._propertyChanged = typeof(_propertyChanged).init;
+            part.leaveThread();
+        }
+    }
+
+protected:
+   /**
+    * Visits the objects that this one is made of, which are frozen along with it.
+    *
+    * Those in its properties are found here.  A class that keeps others somewhere else
+    * adds them.
+    */
+    void eachPart(scope void delegate(DispatcherObject part) visit)
+    {
+        void look(ref Value value)
+        {
+            if (value.typeinfo.type == Rtti.Type.Class)
+                if (auto part = cast(DispatcherObject) value.get!Object)
+                    visit(part);
+        }
+
+        foreach (ref value; _values)
+            look(value);
+
+        foreach (ref layer; _layers)
+            look(layer.value);
+    }
+
+private:
+    /// Adds itself and its parts to the list, unless one of them cannot be frozen.
+    void gather(ref Freezable[] all)
+    {
+        if (isFrozen)
+            return;
+
+        // Two of them may be made of each other.
+        foreach (known; all)
+            if (known is this)
+                return;
+
+        verifyAccess();
+
+        foreach (key, binding; _bindings)
+            throw new Exception(typeid(this).name ~ " cannot be frozen: its property '"
+                ~ propertyOfKey(key).name ~ "' is bound.");
+
+        all ~= this;
+
+        eachPart((DispatcherObject part) {
+            auto freezable = cast(Freezable) part;
+
+            if (freezable is null)
+                throw new Exception(typeid(this).name ~ " cannot be frozen: it is made of a "
+                    ~ typeid(part).name ~ ", which cannot be frozen.");
+
+            freezable.gather(all);
+        });
+    }
 }
 
 /// What onPropertyChanged hands a subscriber.
