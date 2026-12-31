@@ -2,7 +2,8 @@ module cherry.ui.repaint_test;
 
 /*
  * The one thing that must hold however little of a window is drawn: the picture is
- * the one that drawing all of it would have given.
+ * the one that drawing all of it would have given.  And the same for the mouse, which
+ * is not looked for where nothing is drawn: it finds what it would have found.
  */
 
 version (unittest):
@@ -16,6 +17,7 @@ import cherry.ui.controls.scrollpresenter : ScrollPresenter;
 import cherry.ui.controls.scrollviewer : ScrollBarMode, ScrollViewer;
 import cherry.ui.element : Element, HorizontalAlignment, TestContainer, VerticalAlignment;
 import cherry.ui.templates : Template;
+import cherry.ui.visual : Visual;
 
 import std.random : Mt19937, uniform;
 
@@ -247,6 +249,30 @@ final class Surface : TestContainer
     }
 }
 
+/// Whether what is found at these points is what a search everywhere finds.
+bool isFound(Visual top, Point[] points...)
+{
+    static void forget(Visual visual)
+    {
+        visual.forgetReach();
+        foreach (i; 0 .. visual.visualChildCount)
+            forget(visual.visualChild(i));
+    }
+
+    Visual[] found;
+    foreach (point; points)
+        found ~= top.hitTest(point);
+
+    forget(top);
+    scope (exit) top.updateReach();
+
+    foreach (i, point; points)
+        if (top.hitTest(point) !is found[i])
+            return false;
+
+    return true;
+}
+
 unittest
 {
     // Whatever is done to a tree, in whatever order, several things at a time.
@@ -390,6 +416,8 @@ unittest
 
                 surface.frame();
                 assert(surface.isRight, text("seed ", seed, log));
+                foreach (i; 0 .. 5)
+                    assert(isFound(surface, Point(any(-5, across), any(-5, down))), text("seed ", seed, log));
             }
         }
     });
@@ -514,6 +542,8 @@ unittest
 
                 surface.frame();
                 assert(surface.isRight, text("seed ", seed, log));
+                foreach (i; 0 .. 5)
+                    assert(isFound(surface, Point(any(-5, across), any(-5, down))), text("seed ", seed, log));
             }
 
             assert(viewers[0].extent.height > viewers[0].viewport.height, "there was something to scroll");
@@ -556,6 +586,52 @@ unittest
         surface.frame();
         assert(surface.isRight);
         assert(surface.canvas.drawn == 4, "the rows that are seen");
+    });
+}
+
+unittest
+{
+    // The mouse asks those it is over, and not every row there is.
+    static class Row : Box
+    {
+        this(uint number) { super(number); }
+
+        static int asked;
+
+        override bool containsPoint(Point point)
+        {
+            ++asked;
+            return super.containsPoint(point);
+        }
+    }
+
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto surface = new Surface;
+        Row[] rows;
+        foreach (i; 0 .. 100)
+        {
+            auto row = new Row(i + 1);
+            row.width = 30;
+            row.height = 10;
+            row.margin = Thickness(0, 10 * i, 0, 0);
+            surface.children.add(row);
+            rows ~= row;
+        }
+
+        surface.frame();
+        assert(surface.hitTest(Point(5, 25)) is rows[2]);
+        assert(Row.asked == 1);
+
+        // One that goes there is found there after the next layout, and one that is out of
+        // the way without any.
+        rows[90].margin = Thickness(0, 25, 0, 0);
+        assert(surface.hitTest(Point(5, 25)) is rows[2]);
+        surface.frame();
+        assert(surface.hitTest(Point(5, 25)) is rows[90]);
+        rows[90].opacity = 0;
+        assert(surface.hitTest(Point(5, 25)) is rows[2]);
+        rows[90].opacity = 1;
+        assert(surface.hitTest(Point(5, 25)) is rows[90]);
     });
 }
 
@@ -793,6 +869,8 @@ unittest
                 frame();
                 partly += canvas.drawn > 0 && canvas.drawn < 20;
                 assert(isRight, text("seed ", seed, log));
+                foreach (i; 0 .. 5)
+                    assert(isFound(w.window, Point(any(0, width), any(0, height))), text("seed ", seed, log));
             }
 
             assert(partly > 20, "most of it was not drawn, most of the time");

@@ -615,9 +615,15 @@ class Visual : StyledElement
     * obvious thing to prune on and the wrong thing to prune on; clipToBounds is
     * what makes the pruning true rather than a guess, because it is the parent
     * saying that nothing outside it was drawn in the first place.
+    *
+    * What does prune, and in a long list nearly all of it, is the reach: where
+    * neither this visual nor anything under it is drawn there is nobody to be found.
     */
     Visual hitTest(Point point)
     {
+        if (_isReachKnown && !_reach.contains(point))
+            return null;
+
         // Three refusals for three different reasons, and the subtree goes with
         // each: one layer is not there at all, one is there and deaf, and one
         // has nothing on the screen to aim at.
@@ -870,7 +876,8 @@ protected:
     * it to cover the accents and descenders that overshoot the box -- and ink
     * is not a surface to interact with.  Nobody should be able to click the
     * overshoot of a letter.  A Shape will override this with its geometry, so
-    * that the inside of a circle is round rather than square.
+    * that the inside of a circle is round rather than square.  But never more than
+    * renderBounds: nobody is looked for where nothing of them is drawn.
     *
     * A visual that draws nothing still answers yes, which is what makes a panel
     * swallow the clicks that reach it.  That is WPF's base rule too, where the
