@@ -332,6 +332,66 @@ unittest
 
 unittest
 {
+    // One palette for the windows of several threads.  Each of these has a theme of its
+    // own, and all of them paint with the same brushes.
+    import core.thread : Thread;
+    import cherry.core.threading.testing : releaseAmbientDispatcher;
+    import cherry.platform.render : RecordingContext;
+
+    auto shared_ = new Palette;
+    shared_.window = Brush.fromJuice("#123456");
+    shared_.buttonBackground = Brush.fromJuice("#654321");
+    shared_.buttonBackgroundHot = Brush.fromJuice("#abcdef");
+    shared_.freeze();
+
+    static void show(Palette palette)
+    {
+        // Of the thread, and gone with it.
+        scope (exit) releaseAmbientDispatcher();
+
+        auto theme = new PlainTheme;
+        theme.light = palette;
+        Theme.useSystem(SystemColors.init);
+        Theme.current = theme;
+
+        auto w = makeWindow();
+        auto button = new Button;
+        w.window.content = button;
+        w.window.updateLayout();
+
+        // What the theme adds to it comes from the system, and is there as well.
+        assert(button.palette !is palette && button.palette.accent !is null);
+        assert(w.window.background is palette.window);
+
+        foreach (i; 0 .. 100)
+        {
+            immutable isHot = i % 2 == 1;
+            w.platform.host.onMouseMove(isHot ? 5 : -5, 5);
+            assert(button.background is (isHot ? palette.buttonBackgroundHot : palette.buttonBackground));
+
+            auto context = new RecordingContext;
+            w.window.renderSubtree(context);
+
+            size_t found;
+            foreach (ref entry; context.entries)
+                found += entry.color == button.background.colorOf;
+            assert(found == 1);
+        }
+    }
+
+    Thread[] threads;
+    foreach (i; 0 .. 3)
+        threads ~= new Thread({ show(shared_); });
+    foreach (thread; threads)
+        thread.start();
+    foreach (thread; threads)
+        thread.join();
+
+    assert(shared_.accent is null, "nothing of all that has changed it");
+}
+
+unittest
+{
     // The parts of a template have the look of the control and not one of their own,
     // apart from those that are controls.
     auto theme = new Theme;
