@@ -262,8 +262,11 @@ string juiceMissingColon(string file, uint line, string name)
  * their class is marked as `constant`, and so can what is behind a pointer or in
  * an associative array.
  */
-enum juiceIsCopy(T) = is(T == immutable) || hasUDA!(T, constant)
+enum juiceIsCopy(T) = is(T == immutable) || juiceIsFixed!T
     || !(is(T == class) || is(T == interface) || is(T == U*, U) || is(T == V[K], V, K));
+
+/// Whether an object of this class stays as it is, with everything it is made of.
+enum juiceIsFixed(T) = hasUDA!(T, constant);
 
 /// More of the words for what went wrong.
 string juiceNotBindableTarget(string file, uint line, string owner, string name)
@@ -314,6 +317,11 @@ unittest
     static assert(juiceIsCopy!(immutable Changing));
     static assert(!juiceIsCopy!Changing && !juiceIsCopy!(int*) && !juiceIsCopy!(int[string]));
     static assert(!juiceIsCopy!Derived, "it may have added something that does change");
+    static assert(juiceIsFixed!Fixed && !juiceIsFixed!Changing && !juiceIsFixed!int);
+
+    assert(juiceFixedBinding("m.juice", 9, "SolidColorBrush", "Palette")
+           == "m.juice(9): Juice Error: this `SolidColorBrush` is in a `Palette`, which stays as it is,"
+              ~ " so nothing in it can be bound");
 
     // They are used inside static assert messages, so they have to run while
     // the caller compiles.
@@ -666,6 +674,13 @@ string juiceStateAlone(string file, uint line, string type)
 string juiceSharedBinding(string file, uint line, string type)
 {
     return juiceError(file, line, "this `" ~ type ~ "` is one for all the controls,"
+                      ~ " so nothing in it can be bound");
+}
+
+/// ditto
+string juiceFixedBinding(string file, uint line, string type, string holder)
+{
+    return juiceError(file, line, "this `" ~ type ~ "` is in a `" ~ holder ~ "`, which stays as it is,"
                       ~ " so nothing in it can be bound");
 }
 

@@ -1374,7 +1374,7 @@ private:
         // an identifier, so the parser has already refused one.
         immutable twoWay = value.type == ValueToken.Type.doubleBinding;
 
-        string result = lineAt(line) ~ "\n";
+        string result = lineAt(line) ~ "\n" ~ verifyNotFixed(line);
         string target;
 
         // What makes a value for it out of what was read.  For an attached property
@@ -1431,6 +1431,32 @@ private:
              ~ (twoWay ? "BindingMode.twoWay" : "BindingMode.oneWay")
              ~ ", (ref Trail __trail) => " ~ convert ~ withPaths(value, readings) ~ place
              ~ "), " ~ write ~ "); }";
+    }
+
+   /*
+    * Has it checked that what is bound is no part of something that stays as it is,
+    * the way a brush in a palette is one.
+    *
+    * It goes up by the properties that the objects are the values of.  An element
+    * that stands in another one is a place of its own.
+    */
+    string verifyNotFixed(uint line)
+    {
+        string result;
+        size_t i = _stack.length - 2;
+
+        while (i >= 2 && _stack[i - 1].entity != Entity.object)
+        {
+            do
+                --i;
+            while (_stack[i].entity != Entity.object);
+
+            result ~= "static assert(!juiceIsFixed!(typeof(" ~ _stack[i].name
+                    ~ ")), juiceFixedBinding(__fn, " ~ text(line, ", typeof(", owner(), ").stringof, typeof(",
+                                                            _stack[i].name, ").stringof));\n");
+        }
+
+        return result;
     }
 
     /// The text of a binding with something else in place of every name in it.

@@ -11,7 +11,7 @@ module cherry.ui.style_test;
 
 version (unittest):
 
-import cherry.core.binding : bindProperty;
+import cherry.core.binding : Bindable, bindProperty;
 import cherry.core.juice.compiler : JuiceCompiler;
 import cherry.core.obj : ValueOrigin;
 import cherry.core.property : Property;
@@ -41,6 +41,7 @@ private class Page : StackPanel
     Style     base, derived;
     Template  look;
     Lamp      lamp, other;
+    Paints    paints;
 
     enum small = 3.0f;
 
@@ -48,6 +49,13 @@ private class Page : StackPanel
     {
         mixin(JuiceCompiler.loadFromText(markup, "t.juice", line));
     }
+}
+
+/// Something plain to bind to.
+private class Paints
+{
+    mixin Bindable!(Color, "tint",
+                    Brush, "brush");
 }
 
 /// A control with what the buttons do not have: an object as a value, a list of
@@ -493,6 +501,15 @@ unittest
     static assert(!builds!`Page { styles: [ Style { target: small, padding: 1 } ] }`);
     static assert( builds!`Page { Button { style: Style { target: Control, padding: 1 } } }`);
     static assert(!builds!`Page { Button { style: Style { target: Border, padding: 1 } } }`);
+
+    // What goes into a palette stays as it is, and so nothing in there follows anything.
+    // A brush on an element does, also on one inside of an element with a palette.
+    static assert( builds!`Page { Border { palette: { accent: SolidColorBrush { color: "#ffffff" } } } }`);
+    static assert( builds!`Page { Border { background: SolidColorBrush { color: @paints.tint } } }`);
+    static assert(!builds!`Page { Border { palette: { accent: SolidColorBrush { color: @paints.tint } } } }`);
+    static assert(!builds!`Page { Border { palette: { accent: @paints.brush } } }`);
+    static assert( builds!`Page { Border { palette: { text: "#ffffff" }, background: SolidColorBrush { color: @paints.tint } } }`);
+    static assert( builds!`Page { Border { palette: { text: "#ffffff" }, Border { background: SolidColorBrush { color: @paints.tint } } } }`);
 
     // The names and the types of properties, of values and of what is bound.
     static assert( style!`padding: "1,2"`);
