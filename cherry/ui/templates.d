@@ -930,8 +930,7 @@ unittest
     frame.prepare((Case made) { made.plain = made.plain * 10 + 2; });
     first.color = b => b.color;
 
-    @shareable static class Tint : StyledElement { }
-    static class Shade : Tint { }
+    static class Shade : Freezable { }
     static assert(look.owns!Box && !look.owns!Boxes && !frame.owns!Shade);
     static assert(is(typeof(frame).Described == Case));
     static assert(!__traits(compiles, frame.add!(Box, "outside")));

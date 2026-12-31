@@ -441,23 +441,9 @@ private:
     Rules   _rules;
 }
 
-/**
- * Marks a class whose objects have a parent and yet no place of their own.  One
- * of them can be the value of many properties at a time, the way a brush is.
- */
-enum shareable;
-
 /// Whether an object of this class can be in one place only, as everything with a
-/// parent can that is not shareable.
-template isOwned(T)
-{
-    import std.meta : anySatisfy;
-    import std.traits : BaseClassesTuple, hasUDA;
-
-    enum isMarked(C) = hasUDA!(C, shareable);
-    enum isOwned = __traits(hasMember, T, "logicalParent")
-                   && !anySatisfy!(isMarked, T, BaseClassesTuple!T);
-}
+/// parent can.  A brush has none, and is the value of many properties at a time.
+enum isOwned(T) = __traits(hasMember, T, "logicalParent");
 
 /**
  * A style written with the names of a class of controls.
