@@ -1,7 +1,6 @@
 module cherry.ui.palette;
 
 import cherry.core.binding : constant;
-import cherry.core.threading : DispatcherObject;
 import cherry.platform.render : SolidPaint;
 import cherry.ui.media.brush : Brush;
 
@@ -31,16 +30,21 @@ import cherry.ui.media.brush : Brush;
  * }
  * ---
  *
- * **It can be filled in until it is used** and stays as it is from then on, like a
- * style.  Another look means another palette.  Because of that nobody has to listen
- * to it, and it knows nothing of those it serves.
+ * **It can be filled in until it is used** and is frozen from then on, along with
+ * its brushes, each of which already is once it has been put here.  Another look
+ * means another palette.  Because of that nobody has to listen to it, and it knows
+ * nothing of those it serves.
+ *
+ * **A frozen one is good for every thread**, so one palette can serve the windows of
+ * all of them.  Freeze it before it is given to another one.  It is no Freezable
+ * itself, as that is for objects with properties, but goes by the same rules.
  *
  * The names are the same for all themes.  That is what lets a palette of the
  * program outlive a change of the theme, and what makes a misspelled colour an error
  * of the build.
  */
 @constant
-final class Palette : DispatcherObject
+final class Palette
 {
     /// All the names there are.
     static immutable string[] names = [
@@ -79,6 +83,20 @@ final class Palette : DispatcherObject
                @property void ", name, "(Brush value) { put(", i, ", value); }");
     }
 
+    /// Whether it stays as it is from now on.
+    @property bool isFrozen() const pure nothrow @nogc
+    {
+        return _isFrozen;
+    }
+
+    /// Makes it stay as it is.  Using it does the same.
+    void freeze() pure nothrow @nogc
+    {
+        // Not written again: by then other threads may be reading it.
+        if (!_isFrozen)
+            _isFrozen = true;
+    }
+
    /**
     * This palette with the colours it leaves open taken from another one, and
     * itself if there are none.
@@ -87,23 +105,28 @@ final class Palette : DispatcherObject
     */
     Palette over(Palette under)
     {
-        use();
+        freeze();
 
         if (under is null || under is this || isWhole)
             return this;
 
-        if (auto known = under in _over)
-            return *known;
+        under.freeze();
 
-        auto whole = new Palette;
+        // Two threads may ask at a time, and are to be told the same.
+        synchronized (this)
+        {
+            if (auto known = under in _over)
+                return *known;
 
-        foreach (i, brush; _brushes)
-            whole._brushes[i] = brush is null ? under._brushes[i] : brush;
+            auto whole = new Palette;
 
-        under.use();
-        whole.use();
+            foreach (i, brush; _brushes)
+                whole._brushes[i] = brush is null ? under._brushes[i] : brush;
 
-        return _over[under] = whole;
+            whole.freeze();
+
+            return _over[under] = whole;
+        }
     }
 
     /// Whether it has a colour for everything.
@@ -130,29 +153,24 @@ final class Palette : DispatcherObject
         return 0.299f * color.r + 0.587f * color.g + 0.114f * color.b < 0.5f;
     }
 
-package(cherry.ui):
-    /// From now on it stays as it is.
-    void use() pure nothrow @nogc
-    {
-        _inUse = true;
-    }
-
 private:
     void put(size_t index, Brush value)
     {
-        verifyAccess();
+        if (_isFrozen)
+            throw new Exception("A palette is frozen once it is used and cannot be changed.");
 
-        if (_inUse)
-            throw new Exception("A palette cannot be changed once it is used.");
+        if (value !is null)
+            value.freeze();
 
         _brushes[index] = value;
     }
 
     Brush[names.length] _brushes;
-    bool                _inUse;
+    bool                _isFrozen;
 
     // What it has come to over other palettes.  There are as many of those as a
-    // program has themes and modes.
+    // program has themes and modes, and threads with windows.  The only thing here
+    // that is written once it is frozen, and that under a lock.
     Palette[Palette]    _over;
 }
 
@@ -195,8 +213,94 @@ unittest
     assertThrown(red.text = brush);
     assertThrown(light.text = brush);
     assertThrown(red.over(light).text = brush);
+    assert(red.isFrozen && light.isFrozen && red.over(light).isFrozen);
 
     auto striped = new Palette;
     striped.window = new LinearGradientBrush(Color.black, Color.black);
     assert(!striped.isDark, "nobody can say");
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+    import cherry.core.binding : bindProperty;
+    import cherry.platform.render : Color;
+    import cherry.ui.media.brush : SolidColorBrush;
+
+    // A brush stays as it is as soon as it is in there, and a palette when it is told
+    // to or used.
+    auto palette = new Palette;
+    auto brush = new SolidColorBrush(Color.white);
+    palette.window = brush;
+    assert(brush.isFrozen && !palette.isFrozen);
+
+    palette.window = null;
+    palette.accent = brush;
+    palette.text = brush;
+    palette.freeze();
+    assert(palette.isFrozen);
+    assertThrown(palette.window = brush);
+
+    // One that follows something would stop doing so without a word, and is refused.
+    auto source = new SolidColorBrush(Color.black), bound = new SolidColorBrush;
+    bindProperty(bound, SolidColorBrush.colorProperty, source, SolidColorBrush.colorProperty);
+
+    auto other = new Palette;
+    assertThrown(other.accent = bound);
+    assert(other.accent is null && !bound.isFrozen);
+
+    // What was not taken by a frozen one is not frozen, either.
+    auto late = new SolidColorBrush;
+    assertThrown(palette.window = late);
+    assert(!late.isFrozen);
+}
+
+unittest
+{
+    import core.thread : Thread;
+    import cherry.platform.render : Color;
+    import cherry.ui.media.brush : SolidColorBrush;
+
+    // One palette for the windows of all threads: they see the same colours, and what
+    // it comes to over another one is one and the same object for them, whoever asks
+    // first.
+    auto light = new Palette;
+    light.window = new SolidColorBrush(Color.white);
+    light.freeze();
+
+    Palette[] own;
+    foreach (i; 0 .. 200)
+    {
+        own ~= new Palette;
+        own[$ - 1].accent = new SolidColorBrush(Color.black);
+        own[$ - 1].freeze();
+    }
+
+    Palette[][4] seen;
+    bool[4] isRight;
+
+    static Thread asking(Palette[] own, Palette light, ref Palette[] seen, ref bool isRight)
+    {
+        auto answers = &seen;
+        auto right = &isRight;
+
+        return new Thread({
+            foreach (palette; own)
+                *answers ~= palette.over(light);
+
+            auto last = (*answers)[$ - 1];
+            *right = !last.isDark && (cast(SolidColorBrush) last.accent).color == Color.black;
+        });
+    }
+
+    Thread[] threads;
+    foreach (i; 0 .. seen.length)
+        threads ~= asking(own, light, seen[i], isRight[i]);
+    foreach (thread; threads)
+        thread.start();
+    foreach (thread; threads)
+        thread.join();
+
+    foreach (i; 0 .. seen.length)
+        assert(isRight[i] && seen[i] == seen[0]);
 }

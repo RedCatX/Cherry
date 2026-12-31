@@ -2379,7 +2379,7 @@ private:
     static Value usedPalette(Object, Value value)
     {
         if (auto palette = paletteIn(value))
-            palette.use();
+            palette.freeze();
 
         return value;
     }

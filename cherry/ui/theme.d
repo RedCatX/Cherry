@@ -377,7 +377,7 @@ private:
     // Of the program, and set before main.
     __gshared Theme function() s_default;
 
-    // Of the thread, like the brushes in a theme.
+    // Of the thread, as a theme is.
     static Theme             s_current;
     static ThemeMode         s_mode;
     static SystemColors      s_system;
