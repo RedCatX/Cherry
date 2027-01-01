@@ -40,7 +40,86 @@ AeroTheme {
         AeroTheme.leftShadow: LinearGradientBrush {
             end: "1,0",
             stops: ["#80333333 0", "#00333333 1"]
-        }
+        },
+
+        CheckBox.background: "#f4f4f4",
+        CheckBox.backgroundHot: "#def9fa",
+        CheckBox.backgroundPressed: "#c2e4f6",
+        CheckBox.backgroundDisabled: "#f4f4f4",
+        CheckBox.border: "#8e8f8f",
+        CheckBox.borderHot: "#3c7fb1",
+        CheckBox.borderPressed: "#2c628b",
+        CheckBox.borderDisabled: "#adb2b5",
+
+        // The light comes from the upper left.  What is sunken is dark there, and what is
+        // raised is bright.
+        AeroTheme.inside: LinearGradientBrush { end: "1,1", stops: ["#cbcfd5 0.2", "#f7f7f7 0.8"] },
+        AeroTheme.insideHot: LinearGradientBrush { end: "1,1", stops: ["#b1dffd 0.2", "#e9f7fe 0.8"] },
+        AeroTheme.insidePressed: LinearGradientBrush { end: "1,1", stops: ["#7fbadc 0.2", "#d6edf9 0.8"] },
+        AeroTheme.insideBorder: LinearGradientBrush {
+            end: "1,1",
+            stops: ["#aeb3b9 0.25", "#c2c4c6 0.5", "#eaebeb 1"]
+        },
+        AeroTheme.insideBorderHot: LinearGradientBrush {
+            end: "1,1",
+            stops: ["#79c6f9 0.5", "#d2edfd 1"]
+        },
+        AeroTheme.insideBorderPressed: LinearGradientBrush {
+            end: "1,1",
+            stops: ["#54a6d5 0.3", "#5eb5e4 0.5", "#c4e5f6 1"]
+        },
+        AeroTheme.insideBorderDisabled: LinearGradientBrush {
+            end: "1,1",
+            stops: ["#e1e3e5 0.25", "#e8e9ea 0.5", "#f3f3f3 1"]
+        },
+
+        AeroTheme.mark: "#31347c",
+        AeroTheme.markHot: "#31347c",
+        AeroTheme.markPressed: "#31347c",
+        AeroTheme.markDisabled: "#aeb7cf",
+        AeroTheme.halo: "#ffffff",
+
+        AeroTheme.mixed: LinearGradientBrush { end: "1,1", stops: ["#2fa8d5 0.2", "#25598c 0.8"] },
+        AeroTheme.mixedHot: LinearGradientBrush { end: "1,1", stops: ["#33d7ed 0.2", "#2094ce 0.8"] },
+        AeroTheme.mixedPressed: LinearGradientBrush { end: "1,1", stops: ["#17447a 0.2", "#218bc3 0.8"] },
+        AeroTheme.mixedDisabled: LinearGradientBrush { end: "1,1", stops: ["#c0e5f3 0.2", "#bdcddc 0.8"] },
+        AeroTheme.mixedBorder: LinearGradientBrush {
+            end: "1,1",
+            stops: ["#2a628d 0.25", "#245479 0.5", "#193b55 1"]
+        },
+        AeroTheme.mixedBorderPressed: LinearGradientBrush {
+            end: "1,1",
+            stops: ["#193b55 0.25", "#245479 0.5", "#29628d 1"]
+        },
+        AeroTheme.mixedBorderDisabled: LinearGradientBrush {
+            end: "1,1",
+            stops: ["#bfd0dd 0", "#bdcbd7 0.5", "#bac4cc 1"]
+        },
+        AeroTheme.shine: LinearGradientBrush { end: "1,1", stops: ["#80ffffff 0", "#00ffffff 0.5"] },
+        AeroTheme.shineHot: LinearGradientBrush {
+            end: "1,1",
+            stops: ["#80ffffff 0", "#00ffffff 0.5", "#003333a0 0.5", "#803333a0 1"]
+        },
+        AeroTheme.shinePressed: LinearGradientBrush { end: "1,1", stops: ["#00ffffff 0.5", "#20ffffff 1"] },
+
+        AeroTheme.dot: RadialGradientBrush {
+            center: "0.25,0.25", radius: 0.75,
+            stops: ["#e5e5e5 0.1", "#5dcedd 0.35", "#0b82c7 1"]
+        },
+        AeroTheme.dotHot: RadialGradientBrush {
+            center: "0.25,0.25", radius: 0.75,
+            stops: ["#ffffff 0.1", "#74ffff 0.35", "#0da0f3 1"]
+        },
+        AeroTheme.dotPressed: RadialGradientBrush {
+            center: "0.25,0.25", radius: 0.75,
+            stops: ["#95d9fc 0", "#3a84aa 0.35", "#075483 1"]
+        },
+        AeroTheme.dotDisabled: RadialGradientBrush {
+            center: "0.25,0.25", radius: 0.75,
+            stops: ["#b3c9d5de 0", "#b3c0e3e8 0.35", "#b3b0d4e9 1"]
+        },
+        AeroTheme.dotBorder: "#193b55",
+        AeroTheme.dotBorderDisabled: "#a2aeb9"
     },
 
     Style {
@@ -197,6 +276,260 @@ AeroTheme {
             background: @palette.controlPressed,
             borderBrush: @palette.controlBorderPressed,
             foreground: @palette.controlTextPressed
+        }
+    }
+
+    // What a check box and a radio button have in common.  The background and the border
+    // are those of the box, which stays in line with the first row of the text.
+    boxes: Style {
+        target: ToggleButton,
+
+        background: @palette.CheckBox.background,
+        borderBrush: @palette.CheckBox.border,
+        foreground: @palette.text,
+        borderThickness: 1,
+        padding: "4,1,2,1",
+
+        // Without a text it is no wider than the box.
+        State { when: @{ content.empty }, padding: 0 }
+
+        State {
+            when: @isMouseOver,
+            background: @palette.CheckBox.backgroundHot,
+            borderBrush: @palette.CheckBox.borderHot
+        }
+        State {
+            when: @isPressed,
+            background: @palette.CheckBox.backgroundPressed,
+            borderBrush: @palette.CheckBox.borderPressed
+        }
+        State {
+            when: @{ !isEnabled },
+            background: @palette.CheckBox.backgroundDisabled,
+            borderBrush: @palette.CheckBox.borderDisabled,
+            foreground: @palette.controlTextDisabled
+        }
+    },
+
+    Style {
+        target: CheckBox,
+        basedOn: boxes,
+
+        template: Template {
+            Grid {
+                Grid => bullet {
+                    width: 13,
+                    height: 13,
+                    margin: "0,1,0,3",
+                    horizontalAlignment: "left",
+                    verticalAlignment: "top",
+
+                    Border => box {
+                        background: @background,
+                        borderBrush: @borderBrush,
+                        borderThickness: @borderThickness,
+                        cornerRadius: @cornerRadius,
+                        padding: 1,
+
+                        Border => inside {
+                            background: @palette.AeroTheme.inside,
+                            borderBrush: @palette.AeroTheme.insideBorder,
+                            borderThickness: 1,
+
+                            Border => shine {
+                                borderBrush: @palette.AeroTheme.shine,
+                                borderThickness: 1,
+                                visible: false
+                            }
+                        }
+                    }
+
+                    // The mark, and the same one three quarters of a unit larger all round
+                    // but where the border is.
+                    Polygon => halo {
+                        points: ["8.57,1", "9.16,1", "11.6,2.96", "7.47,11.42", "4.97,11.42",
+                                 "2.58,8.43", "2.58,6.23", "5.13,5.67", "5.85,6.59"],
+                        fill: @palette.AeroTheme.halo,
+                        visible: false
+                    }
+                    Polygon => mark {
+                        points: ["9,1.83", "10.67,3.17", "7,10.67", "5.33,10.67",
+                                 "3.33,8.17", "3.33,6.83", "4.83,6.5", "6,8"],
+                        fill: @palette.AeroTheme.mark,
+                        visible: false
+                    }
+                }
+
+                Border {
+                    margin: "13,0,0,0",
+
+                    ContentPresenter {
+                        margin: @padding,
+                        horizontalAlignment: @horizontalContentAlignment,
+                        verticalAlignment: @verticalContentAlignment
+                    }
+                }
+
+                Border => ring {
+                    margin: "14,0,0,0",
+                    borderBrush: @palette.focus,
+                    borderThickness: 1,
+                    borderDash: "dot",
+                    isHitTestVisible: false,
+                    visible: false
+                }
+            }
+
+            // It goes round the text, or into the box if there is none.
+            State { when: @isFocusVisible, ring.visible: true }
+            State {
+                when: @{ content.empty },
+                bullet.margin: 0,
+                ring.margin: 1,
+                ring.width: 11,
+                ring.height: 11,
+                ring.horizontalAlignment: "left",
+                ring.verticalAlignment: "top"
+            }
+
+            // The mark is there as soon as the button is down.
+            State { when: @{ checked || isPressed }, mark.visible: true, halo.visible: true }
+            State {
+                when: @isMouseOver,
+                inside.background: @palette.AeroTheme.insideHot,
+                inside.borderBrush: @palette.AeroTheme.insideBorderHot,
+                mark.fill: @palette.AeroTheme.markHot
+            }
+            State {
+                when: @isPressed,
+                inside.background: @palette.AeroTheme.insidePressed,
+                inside.borderBrush: @palette.AeroTheme.insideBorderPressed,
+                mark.fill: @palette.AeroTheme.markPressed
+            }
+            State {
+                when: @{ !isEnabled },
+                inside.background: @background,
+                inside.borderBrush: @palette.AeroTheme.insideBorderDisabled,
+                mark.fill: @palette.AeroTheme.markDisabled,
+                halo.visible: false
+            }
+
+            State {
+                when: @mixed,
+                mark.visible: false,
+                halo.visible: false,
+                shine.visible: true,
+                inside.background: @palette.AeroTheme.mixed,
+                inside.borderBrush: @palette.AeroTheme.mixedBorder
+            }
+            State {
+                when: @{ mixed && isMouseOver },
+                inside.background: @palette.AeroTheme.mixedHot,
+                shine.borderBrush: @palette.AeroTheme.shineHot
+            }
+            State {
+                when: @{ mixed && isPressed },
+                inside.background: @palette.AeroTheme.mixedPressed,
+                inside.borderBrush: @palette.AeroTheme.mixedBorderPressed,
+                shine.borderBrush: @palette.AeroTheme.shinePressed
+            }
+            State {
+                when: @{ mixed && !isEnabled },
+                inside.background: @palette.AeroTheme.mixedDisabled,
+                inside.borderBrush: @palette.AeroTheme.mixedBorderDisabled
+            }
+        }
+    }
+
+    Style {
+        target: RadioButton,
+        basedOn: boxes,
+        cornerRadius: 6.5,
+
+        template: Template {
+            Grid {
+                Grid => bullet {
+                    width: 13,
+                    height: 13,
+                    margin: "0,1,0,3",
+                    horizontalAlignment: "left",
+                    verticalAlignment: "top",
+
+                    Border => circle {
+                        background: @background,
+                        borderBrush: @borderBrush,
+                        borderThickness: @borderThickness,
+                        cornerRadius: @cornerRadius,
+                        padding: 1,
+
+                        Border => inside {
+                            background: @palette.AeroTheme.inside,
+                            borderBrush: @palette.AeroTheme.insideBorder,
+                            borderThickness: 1,
+                            cornerRadius: 4.5
+                        }
+                    }
+                    Border => dot {
+                        margin: 2.5,
+                        background: @palette.AeroTheme.dot,
+                        borderBrush: @palette.AeroTheme.dotBorder,
+                        borderThickness: 1,
+                        cornerRadius: 4,
+                        visible: false
+                    }
+                }
+
+                Border {
+                    margin: "13,0,0,0",
+
+                    ContentPresenter {
+                        margin: @padding,
+                        horizontalAlignment: @horizontalContentAlignment,
+                        verticalAlignment: @verticalContentAlignment
+                    }
+                }
+
+                Border => ring {
+                    margin: "14,0,0,0",
+                    borderBrush: @palette.focus,
+                    borderThickness: 1,
+                    borderDash: "dot",
+                    isHitTestVisible: false,
+                    visible: false
+                }
+            }
+
+            State { when: @isFocusVisible, ring.visible: true }
+            State {
+                when: @{ content.empty },
+                bullet.margin: 0,
+                ring.margin: 1,
+                ring.width: 11,
+                ring.height: 11,
+                ring.horizontalAlignment: "left",
+                ring.verticalAlignment: "top"
+            }
+
+            State { when: @{ checked || isPressed }, dot.visible: true }
+            State {
+                when: @isMouseOver,
+                inside.background: @palette.AeroTheme.insideHot,
+                inside.borderBrush: @palette.AeroTheme.insideBorderHot,
+                dot.background: @palette.AeroTheme.dotHot
+            }
+            State {
+                when: @isPressed,
+                inside.background: @palette.AeroTheme.insidePressed,
+                inside.borderBrush: @palette.AeroTheme.insideBorderPressed,
+                dot.background: @palette.AeroTheme.dotPressed
+            }
+            State {
+                when: @{ !isEnabled },
+                inside.background: @background,
+                inside.borderBrush: @palette.AeroTheme.insideBorderDisabled,
+                dot.background: @palette.AeroTheme.dotDisabled,
+                dot.borderBrush: @palette.AeroTheme.dotBorderDisabled
+            }
         }
     }
 }
