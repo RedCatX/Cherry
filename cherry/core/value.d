@@ -1097,6 +1097,8 @@ unittest
 
 unittest
 {
+    import std.exception : assertThrown;
+
     static class K {}
 
     // Regression: this goes through opAssign!(const K) -> getRtti!(const K),
@@ -1104,6 +1106,17 @@ unittest
     const K k = new K;
     Value v = k;
     assert(v.get!(const K) is k);
+
+    // Something derived is read as const by way of its base just as well.
+    static class Derived : K {}
+    auto derived = new Derived;
+    assert(Value(derived).get!(const K) is derived);
+    assert(Value(derived).get!(const Object) is derived);
+
+    // But it does not lose a const on the way.
+    const Derived kept = derived;
+    assert(Value(kept).get!(const K) is kept);
+    assertThrown!ValueTypeMismatchException(Value(kept).get!K);
 }
 
 unittest

@@ -704,11 +704,19 @@ class RttiClassType : Rtti
     * Whether derived inherits from this class, or implements this interface, directly or
     * by way of others.  A class is not its own base.
     *
+    * Qualifiers do not enter into it, neither these nor those of derived: const(Base) is
+    * what Derived inherits from as well.  Whether they allow an assignment is for
+    * isAssignableFrom to say.
+    *
     * Every value read as something more general than it was stored as comes through here,
     * so nothing is allocated on the way up.
     */
     bool isBaseOf(immutable(RttiClassType) derived) pure const nothrow @nogc
     {
+        // The bases of a class are listed without qualifiers, whatever it has itself.
+        if (_unqualified !is null)
+            return (cast(immutable(RttiClassType)) _unqualified).isBaseOf(derived);
+
         foreach (base; derived._baseTypes)
             if (isSameClass(base) || isBaseOf(base))
                 return true;
@@ -1338,6 +1346,30 @@ unittest
     assert(again.isBaseOf(top));
     assert(getRtti!Bottom.isBaseOf(makeRtti!Top()));
     assert(!makeRtti!Aside().isBaseOf(top));
+}
+
+unittest
+{
+    import std.meta : AliasSeq, staticMap;
+
+    // A reference goes where D lets it go, by what it refers to and by the qualifiers of
+    // both.
+    interface Face {}
+    static class Base : Face {}
+    static class Derived : Base {}
+    static class Stranger {}
+
+    alias Qualified(T) = AliasSeq!(T, const T, immutable T, shared T, shared const T,
+                                   inout T, inout const T, shared inout T, shared inout const T);
+    alias All = staticMap!(Qualified, AliasSeq!(Face, Base, Derived, Stranger));
+
+    static foreach (To; All)
+        static foreach (From; All)
+            assert(getRtti!To.isAssignableFrom(getRtti!From) == is(From : To),
+                   To.stringof ~ " from " ~ From.stringof);
+
+    assert(getRtti!(const Base).isBaseOf(getRtti!Derived));
+    assert(!getRtti!(const Base).isBaseOf(getRtti!Base));
 }
 
 unittest
