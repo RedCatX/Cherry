@@ -859,6 +859,7 @@
      <File path="cherry\ui\themes\fluent_test.d" />
     </Folder>
     <File path="cherry\ui\application.d" />
+    <File path="cherry\ui\application_test.d" />
     <File path="cherry\ui\element.d" />
     <File path="cherry\ui\event.d" />
     <File path="cherry\ui\input.d" />
@@ -871,6 +872,7 @@
     <File path="cherry\ui\style_test.d" />
     <File path="cherry\ui\styledelement.d" />
     <File path="cherry\ui\templates.d" />
+    <File path="cherry\ui\testing.d" />
     <File path="cherry\ui\theme.d" />
     <File path="cherry\ui\theme_test.d" />
     <File path="cherry\ui\visual.d" />
