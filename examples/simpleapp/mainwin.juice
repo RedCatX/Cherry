@@ -1,5 +1,76 @@
 MainWindow => mainWnd {
     title: @model.caption,
     width: 800,
-    height: 600
+    height: 600,
+
+    StackPanel {
+        margin: 24,
+        spacing: 24,
+
+        StackPanel {
+            spacing: 8,
+
+            TextBlock { text: "Theme", fontWeight: "semiBold" }
+
+            StackPanel {
+                orientation: "horizontal",
+                spacing: 16,
+
+                RadioButton => fluent { content: "Windows 11", checked: true }
+                RadioButton => aero { content: "Windows 7" }
+            }
+
+            // Windows 7 is always light.
+            StackPanel {
+                orientation: "horizontal",
+                spacing: 16,
+                enabled: @fluent.checked,
+
+                RadioButton => system { content: "As in Windows", checked: true }
+                RadioButton => light { content: "Light" }
+                RadioButton => dark { content: "Dark" }
+            }
+        }
+
+        StackPanel {
+            orientation: "horizontal",
+            spacing: 8,
+
+            Button { content: "Button" }
+            Button { content: "Disabled", enabled: false }
+            ToggleButton { content: "Toggle", checked: true }
+        }
+
+        StackPanel {
+            orientation: "horizontal",
+            spacing: 16,
+
+            CheckBox { content: "Off" }
+            CheckBox { content: "On", checked: true }
+            CheckBox { content: "Mixed", mixed: true }
+            CheckBox { content: "Disabled", checked: true, enabled: false }
+        }
+
+        // More than there is room for, both ways.
+        ScrollViewer {
+            width: 320,
+            height: 200,
+            horizontalAlignment: "left",
+            horizontalBar: "asNeeded",
+
+            StackPanel {
+                width: 480,
+                spacing: 8,
+
+                Button { content: "One" }
+                Button { content: "Two" }
+                Button { content: "Three" }
+                Button { content: "Four" }
+                Button { content: "Five" }
+                Button { content: "Six" }
+                Button { content: "Seven" }
+                Button { content: "Eight" }
+            }
+        }
+    }
 }
