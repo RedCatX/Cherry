@@ -1,0 +1,202 @@
+AeroTheme {
+    light: Palette {
+        window: "#ffffff",
+        text: "#000000",
+        accent: "#3399ff",
+        accentHot: "#3399ff",
+        accentPressed: "#3399ff",
+        accentDisabled: "#f0f0f0",
+        accentText: "#ffffff",
+        accentTextPressed: "#ffffff",
+        accentTextDisabled: "#6d6d6d",
+        focus: "#000000",
+
+        // Two gradients that meet in the middle, which makes it look like glass.
+        control: LinearGradientBrush {
+            stops: ["#f3f3f3 0", "#ebebeb 0.5", "#dddddd 0.5", "#cdcdcd 1"]
+        },
+        controlHot: LinearGradientBrush {
+            stops: ["#eaf6fd 0", "#d9f0fc 0.5", "#bee6fd 0.5", "#a7d9f5 1"]
+        },
+        controlPressed: LinearGradientBrush {
+            stops: ["#c2e4f6 0.5", "#abdaf3 0.5", "#90cbeb 1"]
+        },
+        controlDisabled: "#f4f4f4",
+
+        controlBorder: "#707070",
+        controlBorderHot: "#3c7fb1",
+        controlBorderPressed: "#2c628b",
+        controlBorderDisabled: "#adb2b5",
+
+        // Disabled it is darker than in WPF, where it can hardly be read.
+        controlText: "#000000",
+        controlTextHot: "#000000",
+        controlTextPressed: "#000000",
+        controlTextDisabled: "#838383",
+
+        AeroTheme.innerBorder: LinearGradientBrush { stops: ["#faffffff 0", "#85ffffff 1"] },
+        AeroTheme.innerBorderFocused: "#f900ccff",
+        AeroTheme.topShadow: LinearGradientBrush { stops: ["#80333333 0", "#00333333 1"] },
+        AeroTheme.leftShadow: LinearGradientBrush {
+            end: "1,0",
+            stops: ["#80333333 0", "#00333333 1"]
+        }
+    },
+
+    Style {
+        target: Window,
+        background: @palette.window,
+        foreground: @palette.text
+    }
+
+    // With one line of text it is 23 high, as buttons are in Windows 7.
+    Style => buttons {
+        target: ButtonBase,
+
+        background: @palette.control,
+        borderBrush: @palette.controlBorder,
+        foreground: @palette.controlText,
+        borderThickness: 1,
+        cornerRadius: 3.25,
+        padding: "11,3",
+        horizontalContentAlignment: "center",
+        verticalContentAlignment: "center",
+
+        template: Template {
+            Border {
+                background: @background,
+                borderBrush: @borderBrush,
+                borderThickness: @borderThickness,
+                cornerRadius: @cornerRadius,
+
+                Grid {
+                    Border => topShadow {
+                        height: 2,
+                        verticalAlignment: "top",
+                        background: @palette.AeroTheme.topShadow,
+                        visible: false
+                    }
+                    Border => leftShadow {
+                        width: 2,
+                        horizontalAlignment: "left",
+                        background: @palette.AeroTheme.leftShadow,
+                        visible: false
+                    }
+                    Border => inner {
+                        borderBrush: @palette.AeroTheme.innerBorder,
+                        borderThickness: 1,
+                        cornerRadius: 2.25
+                    }
+                    ContentPresenter {
+                        margin: @padding,
+                        horizontalAlignment: @horizontalContentAlignment,
+                        verticalAlignment: @verticalContentAlignment
+                    }
+                    Border => ring {
+                        margin: 1,
+                        borderBrush: @palette.focus,
+                        borderThickness: 1,
+                        borderDash: "dot",
+                        isHitTestVisible: false,
+                        visible: false
+                    }
+                }
+            }
+
+            State { when: @isFocused, inner.borderBrush: @palette.AeroTheme.innerBorderFocused }
+            State { when: @isFocusVisible, ring.visible: true }
+            State {
+                when: @isPressed,
+                inner.visible: false,
+                topShadow.visible: true,
+                leftShadow.visible: true
+            }
+        }
+
+        // From the weakest to the strongest: a button that is pressed has the
+        // mouse over it as well.
+        State {
+            when: @isMouseOver,
+            background: @palette.controlHot,
+            borderBrush: @palette.controlBorderHot,
+            foreground: @palette.controlTextHot
+        }
+        State {
+            when: @isPressed,
+            background: @palette.controlPressed,
+            borderBrush: @palette.controlBorderPressed,
+            foreground: @palette.controlTextPressed
+        }
+        State {
+            when: @{ !isEnabled },
+            background: @palette.controlDisabled,
+            borderBrush: @palette.controlBorderDisabled,
+            foreground: @palette.controlTextDisabled
+        }
+    }
+
+    // While it is on it stays down, whatever the mouse does.  The template is the one
+    // above but for that.
+    Style {
+        target: ToggleButton,
+        basedOn: buttons,
+
+        template: Template {
+            Border {
+                background: @background,
+                borderBrush: @borderBrush,
+                borderThickness: @borderThickness,
+                cornerRadius: @cornerRadius,
+
+                Grid {
+                    Border => topShadow {
+                        height: 2,
+                        verticalAlignment: "top",
+                        background: @palette.AeroTheme.topShadow,
+                        visible: false
+                    }
+                    Border => leftShadow {
+                        width: 2,
+                        horizontalAlignment: "left",
+                        background: @palette.AeroTheme.leftShadow,
+                        visible: false
+                    }
+                    Border => inner {
+                        borderBrush: @palette.AeroTheme.innerBorder,
+                        borderThickness: 1,
+                        cornerRadius: 2.25
+                    }
+                    ContentPresenter {
+                        margin: @padding,
+                        horizontalAlignment: @horizontalContentAlignment,
+                        verticalAlignment: @verticalContentAlignment
+                    }
+                    Border => ring {
+                        margin: 1,
+                        borderBrush: @palette.focus,
+                        borderThickness: 1,
+                        borderDash: "dot",
+                        isHitTestVisible: false,
+                        visible: false
+                    }
+                }
+            }
+
+            State { when: @isFocused, inner.borderBrush: @palette.AeroTheme.innerBorderFocused }
+            State { when: @isFocusVisible, ring.visible: true }
+            State {
+                when: @{ isPressed || (checked && isEnabled) },
+                inner.visible: false,
+                topShadow.visible: true,
+                leftShadow.visible: true
+            }
+        }
+
+        State {
+            when: @{ checked && isEnabled },
+            background: @palette.controlPressed,
+            borderBrush: @palette.controlBorderPressed,
+            foreground: @palette.controlTextPressed
+        }
+    }
+}

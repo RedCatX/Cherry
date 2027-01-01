@@ -851,6 +851,9 @@
      <File path="cherry\ui\media\pen.d" />
     </Folder>
     <Folder name="themes">
+     <File path="cherry\ui\themes\aero.d" />
+     <File path="cherry\ui\themes\aero.juice" />
+     <File path="cherry\ui\themes\aero_test.d" />
      <File path="cherry\ui\themes\fluent.d" />
      <File path="cherry\ui\themes\fluent.juice" />
      <File path="cherry\ui\themes\fluent_test.d" />
