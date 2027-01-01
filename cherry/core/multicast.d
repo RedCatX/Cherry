@@ -60,11 +60,10 @@ if (isDelegate!D || isFunctionPointer!D)
 
     @property inout(D[]) delegates() inout nothrow pure @nogc @trusted
 	{
-		const mask = _accessMask;
-		cast() _accessMask &= ~needsCopyBit;
-		inout(D[]) ret = _delegates;
-		cast() _accessMask = mask;
-		return ret;
+		// Read past the copy bit and never written, not even to take the bit off for
+		// a moment.  Several threads may call one list at a time: the handlers of a
+		// property are the same for all windows, whatever thread they are on.
+		return _delegates.ptr[0 .. _accessMask & ~needsCopyBit];
 	}
 
 	@property ref auto delegates(D[] dls) nothrow pure @nogc @trusted
@@ -188,16 +187,9 @@ if (isDelegate!D || isFunctionPointer!D)
 
 	ReturnType!D _invokeImpl(Parameters!D params) const @trusted
 	{
-		const copyBit = (_accessMask & needsCopyBit) != 0;
-		cast() _accessMask &= ~needsCopyBit;
-		const ptr = _delegates.ptr;
-		scope (exit)
-			if (copyBit && _delegates.ptr == ptr)
-				cast() _accessMask |= needsCopyBit;
-
 		// Read the list once: a handler may subscribe or unsubscribe while the
 		// event is being delivered, which replaces the field mid-iteration.
-		auto handlers = _delegates;
+		auto handlers = delegates;
 
 		// Raising an event nobody listens to is a no-op rather than an error.
 		// The alternative makes every call site guard with empty, and forgetting
@@ -682,4 +674,22 @@ unittest
     counter.onChanged -= handler;   // removes every registration of handler
     counter.bump();
     assert(notified == 3);
+}
+
+@system unittest
+{
+    // A call changes nothing about the list, not even while it is going on: another
+    // thread may be calling the same one.
+    static Multicast!(void function()) s_list;
+    static bool s_isShared;
+    static void look() { s_isShared = (s_list._accessMask & needsCopyBit) != 0; }
+
+    Multicast!(void function()) first;
+    first ~= &look;
+    s_list = first;
+    assert(s_list._accessMask & needsCopyBit, "a copy knows that it shares its handlers");
+
+    s_list();
+    assert(s_isShared);
+    assert(s_list.delegates.length == 1 && s_list._accessMask & needsCopyBit);
 }
