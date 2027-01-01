@@ -325,16 +325,7 @@ private final class D2DDrawingContext : DrawingContext
 
     void drawLine(Point from, Point to, Stroke stroke)
     {
-        // A gradient reads its ends as fractions of what is being filled, and
-        // for a line that is the box the segment spans.  A line running the
-        // other way therefore gets the ramp the other way round, which is what
-        // anybody drawing one would expect.
-        immutable span = Rect(from.x < to.x ? from.x : to.x,
-                              from.y < to.y ? from.y : to.y,
-                              from.x < to.x ? to.x - from.x : from.x - to.x,
-                              from.y < to.y ? to.y - from.y : from.y - to.y);
-
-        if (auto brush = deviceBrush(stroke.paint, span))
+        if (auto brush = deviceBrush(stroke.paint, outside(from, to, stroke)))
             _target.DrawLine(D2D1_POINT_2F(from.x, from.y), D2D1_POINT_2F(to.x, to.y),
                              brush, stroke.thickness, deviceStrokeStyle(stroke));
     }
@@ -592,6 +583,31 @@ private:
 
         return Rect(line.x - half, line.y - half,
                     line.width + stroke.thickness, line.height + stroke.thickness);
+    }
+
+    /// ditto
+    static Rect outside(Point from, Point to, ref const Stroke stroke)
+    {
+        import std.math : sqrt;
+
+        immutable across = to.x - from.x, down = to.y - from.y;
+        immutable length = sqrt(across * across + down * down);
+        immutable half = stroke.thickness / 2;
+
+        if (!(length > 0))
+            return outside(Rect(from.x, from.y, 0, 0), stroke);
+
+        // Half a width along the line.  The same turned by a right angle is how far its
+        // two sides are from it, and a cap reaches as far past an end.
+        immutable x = across / length * half, y = down / length * half;
+        immutable start = stroke.startCap == LineCap.flat ? 0 : 1;
+        immutable end = stroke.endCap == LineCap.flat ? 0 : 1;
+
+        immutable Point[4] corners = [Point(from.x - start * x - y, from.y - start * y + x),
+                                      Point(from.x - start * x + y, from.y - start * y - x),
+                                      Point(to.x + end * x - y, to.y + end * y + x),
+                                      Point(to.x + end * x + y, to.y + end * y - x)];
+        return Rect.around(corners[]);
     }
 
    /*
@@ -978,4 +994,22 @@ private:
     // said".  An int rather than the enum, because "none of them" is a state
     // the enum has no business naming.
     int _appliedRendering = -1;
+}
+
+unittest
+{
+    // A line covers as much to its sides as it is thick, and past an end where it has a cap.
+    alias outside = D2DDrawingContext.outside;
+    auto stroke = Stroke(null, 10);
+
+    assert(outside(Point(10, 50), Point(90, 50), stroke) == Rect(10, 45, 80, 10));
+    assert(outside(Point(50, 90), Point(50, 10), stroke) == Rect(45, 10, 10, 80));
+    assert(outside(Point(0, 0), Point(30, 40), stroke) == Rect(-4, -3, 38, 46));
+
+    stroke.endCap = LineCap.round;
+    assert(outside(Point(10, 50), Point(90, 50), stroke) == Rect(10, 45, 85, 10));
+    assert(outside(Point(90, 50), Point(10, 50), stroke) == Rect(5, 45, 85, 10));
+
+    // No direction, and nothing to divide by.
+    assert(outside(Point(10, 50), Point(10, 50), stroke) == Rect(5, 45, 10, 10));
 }

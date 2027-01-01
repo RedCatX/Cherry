@@ -1618,10 +1618,10 @@ interface DrawingContext
    /**
     * Fills with a paint, strokes with a Stroke.
     *
-    * A paint that is a gradient reads its ends as fractions of what is being
+    * A paint that is a gradient reads its place as fractions of what is being
     * filled, so every one of these hands the paint its own geometry: the
     * rectangle for the rectangles and the ellipses, out to the outer edge of the
-    * stroke where it is a stroke, and the segment's bounding box for a line.
+    * stroke where it is a stroke, and the box around the stroke for a line.
     * That is the whole reason a fill has to know what it is filling and cannot
     * simply be handed a colour.
     *
