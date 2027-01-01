@@ -165,6 +165,14 @@ struct D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES
     D2D1_POINT_2F endPoint;
 }
 
+struct D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES
+{
+    D2D1_POINT_2F center;
+    D2D1_POINT_2F gradientOriginOffset;     // from the center
+    float radiusX;
+    float radiusY;
+}
+
 struct D2D1_STROKE_STYLE_PROPERTIES
 {
     int   startCap;     // D2D1_CAP_STYLE
@@ -334,6 +342,21 @@ extern (Windows):
     void GetGradientStopCollection(ID2D1GradientStopCollection* gradientStopCollection);
 }
 
+interface ID2D1RadialGradientBrush : ID2D1Brush
+{
+extern (Windows):
+    void SetCenter(D2D1_POINT_2F center);
+    void SetGradientOriginOffset(D2D1_POINT_2F gradientOriginOffset);
+    void SetRadiusX(float radiusX);
+    void SetRadiusY(float radiusY);
+    // Never called, like those of the linear one, and with the same hidden pointers.
+    void GetCenter(D2D1_POINT_2F* result);
+    void GetGradientOriginOffset(D2D1_POINT_2F* result);
+    float GetRadiusX();
+    float GetRadiusY();
+    void GetGradientStopCollection(ID2D1GradientStopCollection* gradientStopCollection);
+}
+
 interface ID2D1RenderTarget : ID2D1Resource
 {
 extern (Windows):
@@ -355,9 +378,10 @@ extern (Windows):
                                       const(D2D1_BRUSH_PROPERTIES)* brushProperties,
                                       ID2D1GradientStopCollection gradientStopCollection,
                                       ID2D1LinearGradientBrush* linearGradientBrush);
-    HRESULT CreateRadialGradientBrush(const(void)* radialGradientBrushProperties,
+    HRESULT CreateRadialGradientBrush(const(D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES)* radialGradientBrushProperties,
                                       const(D2D1_BRUSH_PROPERTIES)* brushProperties,
-                                      void* gradientStopCollection, void** radialGradientBrush);
+                                      ID2D1GradientStopCollection gradientStopCollection,
+                                      ID2D1RadialGradientBrush* radialGradientBrush);
     HRESULT CreateCompatibleRenderTarget(const(D2D1_SIZE_F)* desiredSize,
                                          const(D2D1_SIZE_U)* desiredPixelSize,
                                          const(D2D1_PIXEL_FORMAT)* desiredFormat,

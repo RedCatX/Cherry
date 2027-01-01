@@ -614,6 +614,9 @@ private:
         if (auto linear = cast(LinearGradientPaint) paint)
             return linearGradientBrush(linear, bounds);
 
+        if (auto radial = cast(RadialGradientPaint) paint)
+            return radialGradientBrush(radial, bounds);
+
         return null;
     }
 
@@ -733,8 +736,8 @@ private:
     *
     * Two things happen here and they are worth telling apart.  The stop
     * collection and the brush are expensive and are built once per paint, kept
-    * until its revision moves or the target goes.  The start and end points are
-    * cheap and are set on every fill, because they are fractions of what is
+    * until its revision moves or the target goes.  The place of the ramp is
+    * cheap and is set on every fill, because it is in fractions of what is
     * being filled and the same brush paints a button and a window differently.
     *
     * The cache holds its paints alive until the target is released, so a brush
@@ -744,32 +747,54 @@ private:
     */
     ID2D1Brush linearGradientBrush(LinearGradientPaint paint, Rect bounds)
     {
-        auto key = cast(Object) paint;
-        auto cached = key in _gradients;
+        auto brush = cachedBrush(_linearGradients, paint);
 
-        if (cached is null || cached.revision != paint.revision)
+        if (brush !is null)
         {
-            if (cached !is null)
-                cached.brush.Release();
-
-            auto made = createGradientBrush(paint);
-            if (made is null)
-            {
-                if (cached !is null)
-                    _gradients.remove(key);
-
-                return null;
-            }
-
-            _gradients[key] = CachedGradient(made, paint.revision);
-            cached = key in _gradients;
+            immutable ramp = rampOf(paint, bounds);
+            brush.SetStartPoint(D2D1_POINT_2F(ramp[0].x, ramp[0].y));
+            brush.SetEndPoint(D2D1_POINT_2F(ramp[1].x, ramp[1].y));
         }
 
-        immutable ramp = rampOf(paint, bounds);
-        cached.brush.SetStartPoint(D2D1_POINT_2F(ramp[0].x, ramp[0].y));
-        cached.brush.SetEndPoint(D2D1_POINT_2F(ramp[1].x, ramp[1].y));
+        return brush;
+    }
 
-        return cached.brush;
+    /// ditto
+    ID2D1Brush radialGradientBrush(RadialGradientPaint paint, Rect bounds)
+    {
+        auto brush = cachedBrush(_radialGradients, paint);
+
+        if (brush !is null)
+        {
+            immutable ramp = rampOf(paint, bounds);
+            brush.SetCenter(D2D1_POINT_2F(ramp.center.x, ramp.center.y));
+            brush.SetGradientOriginOffset(D2D1_POINT_2F(ramp.origin.x - ramp.center.x,
+                                                        ramp.origin.y - ramp.center.y));
+            brush.SetRadiusX(ramp.radiusX);
+            brush.SetRadiusY(ramp.radiusY);
+        }
+
+        return brush;
+    }
+
+    Native cachedBrush(Native)(ref CachedGradient!Native[Object] cache, GradientPaint paint)
+    {
+        auto key = cast(Object) paint;
+
+        if (auto cached = key in cache)
+        {
+            if (cached.revision == paint.revision)
+                return cached.brush;
+
+            cached.brush.Release();
+            cache.remove(key);
+        }
+
+        auto made = createGradientBrush!Native(paint);
+        if (made !is null)
+            cache[key] = CachedGradient!Native(made, paint.revision);
+
+        return made;
     }
 
    /*
@@ -780,7 +805,7 @@ private:
     * The placeholder ends are replaced before every fill; what matters at
     * creation is only that they are valid numbers.
     */
-    ID2D1LinearGradientBrush createGradientBrush(LinearGradientPaint paint)
+    Native createGradientBrush(Native)(GradientPaint paint)
     {
         auto stops = paint.stops;
         if (stops.length == 0)
@@ -799,11 +824,20 @@ private:
 
         scope (exit) collection.Release();
 
-        auto properties = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES(D2D1_POINT_2F(0, 0),
-                                                                D2D1_POINT_2F(0, 1));
+        Native brush;
 
-        ID2D1LinearGradientBrush brush;
-        hr = _target.CreateLinearGradientBrush(&properties, null, collection, &brush);
+        static if (is(Native == ID2D1LinearGradientBrush))
+        {
+            auto properties = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES(D2D1_POINT_2F(0, 0),
+                                                                    D2D1_POINT_2F(0, 1));
+            hr = _target.CreateLinearGradientBrush(&properties, null, collection, &brush);
+        }
+        else
+        {
+            auto properties = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES(D2D1_POINT_2F(0, 0),
+                                                                    D2D1_POINT_2F(0, 0), 1, 1);
+            hr = _target.CreateRadialGradientBrush(&properties, null, collection, &brush);
+        }
 
         return hr == S_OK ? brush : null;
     }
@@ -830,10 +864,14 @@ private:
     */
     void releaseCaches()
     {
-        foreach (entry; _gradients)
+        foreach (entry; _linearGradients)
             entry.brush.Release();
 
-        _gradients = null;
+        foreach (entry; _radialGradients)
+            entry.brush.Release();
+
+        _linearGradients = null;
+        _radialGradients = null;
 
         foreach (style; _strokeStyles)
             style.Release();
@@ -902,10 +940,10 @@ private:
     }
 
     /// One gradient's device resource and the revision it was built from.
-    static struct CachedGradient
+    static struct CachedGradient(Native)
     {
-        ID2D1LinearGradientBrush brush;
-        ulong                    revision;
+        Native brush;
+        ulong  revision;
     }
 
     ID2D1Factory              _factory;
@@ -913,7 +951,8 @@ private:
     ID2D1SolidColorBrush      _brush;
     IDWriteRenderingParams    _displayParams;
     IDWriteRenderingParams    _idealParams;
-    CachedGradient[Object]    _gradients;
+    CachedGradient!ID2D1LinearGradientBrush[Object] _linearGradients;
+    CachedGradient!ID2D1RadialGradientBrush[Object] _radialGradients;
     ID2D1StrokeStyle[StrokeShape] _strokeStyles;
     TransformStack            _transforms;
 

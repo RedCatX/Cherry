@@ -1083,6 +1083,25 @@ interface LinearGradientPaint : GradientPaint
 }
 
 /**
+ * A ramp from a point outwards, up to an ellipse around `center`.
+ *
+ * The ellipse is as far from its center as `radius` says, in parts of the width across
+ * and of the height down.  So it is a circle on something square, and 0.5 around the
+ * middle touches all four sides.
+ */
+interface RadialGradientPaint : GradientPaint
+{
+    @property Point center() const;
+
+    /// Where the ramp begins, or NaN for the center.  Away from it the ramp is steeper on
+    /// the one side than on the other, as on a ball with the light falling from there.
+    @property Point origin() const;
+
+    /// ditto
+    @property float radius() const;
+}
+
+/**
  * Where the ramp of a gradient begins and ends on something with these bounds.
  *
  * Here and not in a backend, because it says what the numbers of a gradient mean, and
@@ -1108,6 +1127,27 @@ Point[2] rampOf(const LinearGradientPaint paint, Rect bounds)
 
     immutable part = wanted / whole;
     return [from, Point(from.x + across * part, from.y + down * part)];
+}
+
+/// A radial ramp on something of a known size: where it begins, and the ellipse it goes to.
+struct RadialRamp
+{
+    Point origin;
+    Point center;
+    float radiusX = 0;
+    float radiusY = 0;
+}
+
+/// ditto
+RadialRamp rampOf(const RadialGradientPaint paint, Rect bounds)
+{
+    import std.math : isNaN;
+
+    immutable center = paint.center, origin = paint.origin, radius = paint.radius;
+    immutable isCentered = isNaN(origin.x) || isNaN(origin.y);
+
+    return RadialRamp(pointOn(bounds, isCentered ? center : origin), pointOn(bounds, center),
+                      radius * bounds.width, radius * bounds.height);
 }
 
 private Point pointOn(Rect bounds, Point fraction) pure nothrow @nogc
@@ -1158,6 +1198,41 @@ unittest
     assert(rampOf(new Ramp(Point(0, 0), Point(0, 0), 3), bounds) == [Point(10, 20), Point(10, 20)]);
     assert(rampOf(new Ramp(Point(0, 0), Point(0, 1), 3), Rect(10, 20, 100, 0))
            == [Point(10, 20), Point(10, 20)]);
+}
+
+unittest
+{
+    static final class Ramp : RadialGradientPaint
+    {
+        this(Point center, float radius, Point origin = Point(float.nan, float.nan))
+        {
+            _center = center;
+            _origin = origin;
+            _radius = radius;
+        }
+
+        @property ulong revision() const { return 1; }
+        @property Point center() const { return _center; }
+        @property Point origin() const { return _origin; }
+        @property float radius() const { return _radius; }
+        @property const(GradientStop)[] stops() const { return null; }
+        @property GradientSpread spread() const { return GradientSpread.pad; }
+
+        Point _center, _origin;
+        float _radius;
+    }
+
+    immutable bounds = Rect(10, 20, 100, 40);
+
+    // From the middle to all four sides, which is an ellipse as the bounds are no square.
+    assert(rampOf(new Ramp(Point(0.5, 0.5), 0.5), bounds)
+           == RadialRamp(Point(60, 40), Point(60, 40), 50, 20));
+
+    // It begins where the center is, wherever that is, until it is told a place.
+    assert(rampOf(new Ramp(Point(0.25, 0.25), 0.75), bounds)
+           == RadialRamp(Point(35, 30), Point(35, 30), 75, 30));
+    assert(rampOf(new Ramp(Point(0.5, 0.5), 0.5, Point(0.25, 0)), bounds)
+           == RadialRamp(Point(35, 20), Point(60, 40), 50, 20));
 }
 
 unittest
