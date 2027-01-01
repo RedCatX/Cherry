@@ -15,7 +15,8 @@ import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Color, GradientPaint, GradientSpread, GradientStop,
-                                LinearGradientPaint, Paint, Point, SolidPaint;
+                                LinearGradientPaint, Paint, Point, RadialGradientPaint,
+                                SolidPaint;
 
 /**
  * Something to fill a shape with: a colour, a ramp between colours, and later
@@ -305,6 +306,110 @@ private:
     }
 }
 
+/**
+ * A ramp from a point outwards: a spot of light, or something round that is lit from a
+ * side.
+ * ---
+ * RadialGradientBrush {
+ *     center: "0.25,0.25", radius: 0.75,
+ *     stops: ["#e5e5e5 0.1", "#5dcedd 0.35", "#0b82c7 1"]
+ * }
+ * ---
+ *
+ * Everything is in fractions of whatever is being filled, as in the linear one, and the
+ * defaults go from the middle to all four sides.  On something that is no square the
+ * ramp is an ellipse for that reason.
+ */
+class RadialGradientBrush : GradientBrush, RadialGradientPaint
+{
+    shared static this()
+    {
+        PropertyMetadata centerMeta;
+        centerMeta.defaultValue = Value(Point(0.5, 0.5));
+
+        centerProperty = Property.register("center",
+            getRtti!Point(), getRtti!RadialGradientBrush(), centerMeta);
+
+        // NaN is for "not said", as it is for the length of a linear gradient.
+        PropertyMetadata originMeta;
+        originMeta.defaultValue = Value(Point(float.nan, float.nan));
+
+        originProperty = Property.register("origin",
+            getRtti!Point(), getRtti!RadialGradientBrush(), originMeta);
+
+        PropertyMetadata radiusMeta;
+        radiusMeta.defaultValue = Value(0.5f);
+
+        radiusProperty = Property.register("radius",
+            getRtti!float(), getRtti!RadialGradientBrush(), radiusMeta, &isUsableRadius);
+    }
+
+    static immutable(Property) centerProperty;
+    static immutable(Property) originProperty;
+    static immutable(Property) radiusProperty;
+
+    this()
+    {
+    }
+
+    /// The two-colour case: from one colour in the middle to another at the sides.
+    this(Color from, Color to)
+    {
+        stops = [GradientStop(0, from), GradientStop(1, to)];
+    }
+
+    /// The middle of the ellipse that the ramp goes to.
+    @property Point center() const
+    {
+        return getValue(centerProperty).get!Point;
+    }
+
+    /// ditto
+    @property void center(Point value)
+    {
+        setValue(centerProperty, Value(value));
+    }
+
+   /**
+    * Where the ramp begins.  NaN, which is what it is to begin with, is for the center,
+    * wherever that is.  WPF has the middle of the whole instead, and so wants to be told
+    * the same place twice by whoever moves the center.
+    *
+    * It should be inside of the ellipse.  From a place outside there is no ramp to most
+    * of its edge.
+    */
+    @property Point origin() const
+    {
+        return getValue(originProperty).get!Point;
+    }
+
+    /// ditto
+    @property void origin(Point value)
+    {
+        setValue(originProperty, Value(value));
+    }
+
+    /// How far from the center the ramp ends, as a fraction of the width across and of
+    /// the height down.
+    @property float radius() const
+    {
+        return getValue(radiusProperty).get!float;
+    }
+
+    /// ditto
+    @property void radius(float value)
+    {
+        setValue(radiusProperty, Value(value));
+    }
+
+private:
+    static bool isUsableRadius(const(Value) value)
+    {
+        immutable radius = value.get!float;
+        return radius > 0 && radius < float.infinity;
+    }
+}
+
 unittest
 {
     // A brush with nothing said about it, and the revision that a cache reads.
@@ -383,6 +488,60 @@ unittest
     // Registered under the names they are read by, which markup goes by.
     assert(propertyOf!(LinearGradientBrush, "start").name == "start");
     assert(propertyOf!(LinearGradientBrush, "end").name == "end");
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+    import std.math : isNaN;
+    import cherry.platform.render : RadialRamp, Rect, rampOf;
+
+    // From the middle outwards, and with nothing said about where it begins.
+    auto brush = new RadialGradientBrush(Color.white, Color.black);
+    assert(brush.center == Point(0.5, 0.5) && brush.radius == 0.5f);
+    assert(isNaN(brush.origin.x) && isNaN(brush.origin.y));
+    assert(brush.spread == GradientSpread.pad && brush.stops.length == 2);
+    assert(new RadialGradientBrush().stops.length == 0);
+
+    // Each of its properties makes it look different.
+    ulong was = brush.revision;
+
+    void expectChange()
+    {
+        assert(brush.revision > was);
+        was = brush.revision;
+    }
+
+    brush.center = Point(0.25, 0.25);
+    expectChange();
+    brush.radius = 0.75;
+    expectChange();
+
+    immutable bounds = Rect(0, 0, 8, 8);
+    assert(rampOf(brush, bounds) == RadialRamp(Point(2, 2), Point(2, 2), 6, 6),
+           "the beginning goes with the center");
+
+    brush.origin = Point(0.5, 0.25);
+    expectChange();
+    assert(rampOf(brush, bounds) == RadialRamp(Point(4, 2), Point(2, 2), 6, 6));
+
+    // There is no ramp of nothing, or one that never ends.
+    foreach (wrong; [0, -1, float.infinity, float.nan])
+        assertThrown(brush.radius = wrong);
+
+    assert(brush.radius == 0.75f);
+
+    // The drawing model sees a gradient, and not a linear one.
+    Paint seen = brush;
+    assert(cast(RadialGradientPaint) seen !is null && cast(GradientPaint) seen !is null);
+    assert(cast(LinearGradientPaint) seen is null);
+
+    brush.freeze();
+    assertThrown(brush.center = Point(0, 0));
+    assertThrown(brush.origin = Point(0, 0));
+    assertThrown(brush.radius = 1);
+    assertThrown(brush.stops = null);
+    assert(brush.revision == was);
 }
 
 unittest

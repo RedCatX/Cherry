@@ -24,7 +24,7 @@ import cherry.ui.controls.stackpanel : StackPanel;
 import cherry.ui.controls.textblock : TextBlock;
 import cherry.ui.element : Element, HorizontalAlignment, TestContainer, VerticalAlignment;
 import cherry.ui.layout : LayoutManager;
-import cherry.ui.media.brush : Brush, LinearGradientBrush, SolidColorBrush;
+import cherry.ui.media.brush : Brush, LinearGradientBrush, RadialGradientBrush, SolidColorBrush;
 import cherry.ui.media.pen : Pen;
 import cherry.ui.templates : Template;
 import cherry.ui.visual : Visual;
@@ -1236,7 +1236,7 @@ class Paints
 /// Markup in which brushes follow something else, each in another place.
 class Painted : StackPanel
 {
-    Border    flat, ramp;
+    Border    flat, ramp, spot;
     TextBlock letters;
     Framed    framed;
     Paints    paints;
@@ -1254,7 +1254,13 @@ class Painted : StackPanel
                 TextBlock => letters { text: "text" }
             },
             Framed => framed { height: 10, frame: Pen { brush: SolidColorBrush { color: @{ paints.tint } } } },
-            Border { height: 10, background: "#123456" }
+            Border { height: 10, background: "#123456" },
+            Border => spot {
+                height: 10,
+                background: RadialGradientBrush {
+                    center: @{ paints.end }, radius: 0.75, stops: ["#ffffff 0.1", "#000000 1"]
+                }
+            }
         }}, "painted.juice", __LINE__));
     }
 }
@@ -1268,7 +1274,7 @@ unittest
         paints.tint = Color.white;
         auto painted = new Painted(paints);
         r.window.window.content = painted;
-        r.rows.length = 5;
+        r.rows.length = 6;
         r.settle();
         assert(r.drawn is null);
 
@@ -1279,7 +1285,11 @@ unittest
         assert(r.drawn is null);
 
         paints.end = Point(1, 1);
-        assert(r.drawn == [1]);
+        assert(r.drawn == [1, 5]);
+
+        auto spot = cast(RadialGradientBrush) painted.spot.background;
+        assert(spot.center == Point(1, 1) && spot.radius == 0.75f);
+        assert(spot.stops == [GradientStop(0.1, Color.white), GradientStop(1, Color.black)]);
 
         // One that is replaced by a brush from elsewhere does so no longer.
         painted.flat.background = new SolidColorBrush(Color.white);
