@@ -9,13 +9,19 @@ module cherry.ui.repaint_test;
 version (unittest):
 
 import cherry.core.juice.compiler : JuiceCompiler;
+import cherry.core.property : Property, PropertyMetadata;
+import cherry.core.rtti : getRtti;
 import cherry.core.threading : Dispatcher;
 import cherry.core.threading.testing : withDispatcher;
+import cherry.core.value : Value;
 import cherry.platform.eventloop : ManualEventLoop;
 import cherry.platform.render;
 import cherry.ui.controls.scrollpresenter : ScrollPresenter;
 import cherry.ui.controls.scrollviewer : ScrollBarMode, ScrollViewer;
 import cherry.ui.element : Element, HorizontalAlignment, TestContainer, VerticalAlignment;
+import cherry.ui.layout : LayoutManager;
+import cherry.ui.media.brush : Brush, LinearGradientBrush, SolidColorBrush;
+import cherry.ui.media.pen : Pen;
 import cherry.ui.templates : Template;
 import cherry.ui.visual : Visual;
 
@@ -131,8 +137,8 @@ private:
             return;
         }
 
-        // Any other one is told by which object it is.
-        auto number = cast(uint) (cast(Object) paint).toHash;
+        // Any other one is told by which object it is, and how often that has changed.
+        auto number = cast(uint) (cast(Object) paint).toHash + 31 * cast(uint) paint.revision;
         foreach (part; [rect.x, rect.y, rect.width, rect.height] ~ numbers)
             number = number * 31 + *cast(uint*) &part;
 
@@ -801,6 +807,15 @@ unittest
                 return whole.pixels == canvas.pixels;
             }
 
+            // Brushes that are changed while something is painted with them, one of them
+            // all letters of a column and one the frame around whoever has the keyboard.
+            SolidColorBrush[3] brushes;
+            foreach (ref brush; brushes)
+                brush = new SolidColorBrush(Color.white);
+            columns[1].setValue(TextBlock.foregroundProperty, Value(brushes[0]));
+            foreach (button; buttons)
+                button.focusPen = new Pen(brushes[1], 2);
+
             string log;
             int x, y, partly;
             bool isDown;
@@ -809,7 +824,7 @@ unittest
             {
                 auto button = buttons[any(0, cast(int) $)];
 
-                final switch (any(0, 14))
+                final switch (any(0, 18))
                 {
                     case 0, 1, 2:
                         x = any(0, width);
@@ -856,6 +871,27 @@ unittest
                         else
                             button.visible = !button.visible;
                         return "theme or visible";
+                    case 14, 15:
+                    {
+                        auto brush = brushes[any(0, 3)];
+                        if (!brush.isFrozen)
+                            brush.color = Color.rgb(any(0, 2), any(0, 2), any(0, 2));
+                        return "color";
+                    }
+                    case 16:
+                        if (any(0, 3) == 0)
+                            button.clearValue(Control.backgroundProperty);
+                        else
+                            button.background = brushes[any(0, 3)];
+                        return "brush";
+                    case 17:
+                        // The last one may be frozen at any time, and there is another one then.
+                        if (!brushes[2].isFrozen && any(0, 2))
+                            brushes[2].color = Color.rgb(0.5, 0.5, any(0, 2));
+                        brushes[2].freeze();
+                        if (any(0, 2))
+                            brushes[2] = new SolidColorBrush(Color.white);
+                        return "freeze";
                 }
             }
 
@@ -875,5 +911,313 @@ unittest
 
             assert(partly > 20, "most of it was not drawn, most of the time");
         }
+    });
+}
+
+/// Something whose size goes by the pen it is drawn with.
+class Framed : TestContainer
+{
+    shared static this()
+    {
+        PropertyMetadata meta;
+        meta.defaultValue = Value(cast(Pen) null);
+        meta.affectsMeasure = true;
+        meta.affectsRender = true;
+        frameProperty = Property.register("frame", getRtti!Pen(), getRtti!Framed(), meta);
+    }
+
+    static immutable(Property) frameProperty;
+
+    @property Pen frame() const { return getValue(frameProperty).get!Pen; }
+    @property void frame(Pen value) { setValue(frameProperty, Value(value)); }
+
+    /// Something to be done once, in the middle of a layout.
+    void delegate() whileMeasured, whileAsked;
+
+    protected override Size measureOverride(Size available)
+    {
+        once(whileMeasured);
+
+        immutable thickness = frame is null ? 0 : frame.thickness;
+        return Size(2 * thickness, 2 * thickness);
+    }
+
+    override @property Rect renderBounds()
+    {
+        once(whileAsked);
+        return super.renderBounds;
+    }
+
+    private static void once(ref void delegate() what)
+    {
+        auto now = what;
+        what = null;
+        if (now !is null)
+            now();
+    }
+}
+
+/// A window with a few rows of ten, one below the other, and what was asked of it.
+struct Rows
+{
+    import cherry.ui.controls : Border, StackPanel;
+    import cherry.ui.testing : makeWindow, TestWindow;
+
+    TestWindow window;
+    StackPanel panel;
+    Border[]   rows;
+
+    static Rows make(int count)
+    {
+        auto made = Rows(makeWindow(), new StackPanel);
+        made.window.window.content = made.panel;
+
+        foreach (i; 0 .. count)
+        {
+            auto row = new Border;
+            row.height = 10;
+            made.panel.children.add(row);
+            made.rows ~= row;
+        }
+
+        made.settle();
+        return made;
+    }
+
+    void settle()
+    {
+        window.window.updateLayout();
+        window.platform.invalidatedRegions = null;
+    }
+
+    /// Which rows are drawn again once there has been a layout.
+    int[] drawn()
+    {
+        window.window.updateLayout();
+        scope (exit) window.platform.invalidatedRegions = null;
+
+        int[] numbers;
+        foreach (i; 0 .. cast(int) rows.length)
+            foreach (part; window.platform.invalidatedRegions)
+                if (!part.intersect(Rect(0, 10 * i, 1, 10)).empty)
+                {
+                    numbers ~= i;
+                    break;
+                }
+
+        return numbers;
+    }
+}
+
+unittest
+{
+    // What is painted with a brush is drawn again when that brush changes, whatever it is
+    // that changes about it.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        import cherry.ui.controls : Border;
+
+        auto r = Rows.make(6);
+        bool isPending() { return LayoutManager.forCurrentThread().isPassPending; }
+
+        auto flat = new SolidColorBrush(Color.white);
+        flat.color = Color.black;
+        assert(!isPending, "nobody is painted with it");
+
+        r.rows[1].background = flat;
+        r.rows[4].borderBrush = flat;
+        assert(r.drawn == [1, 4]);
+
+        flat.color = Color.white;
+        assert(isPending);
+        flat.color = Color.black;
+        assert(r.drawn == [1, 4]);
+        assert(r.drawn is null && !isPending);
+        flat.color = Color.black;
+        assert(!isPending, "it was that already");
+
+        auto ramp = new LinearGradientBrush(Color.black, Color.white);
+        r.rows[2].background = ramp;
+        r.settle();
+        ramp.end = Point(1, 1);
+        assert(r.drawn == [2]);
+        ramp.stops = null;
+        assert(r.drawn == [2]);
+
+        // One and the same change may be seen in several windows.
+        auto other = Rows.make(3);
+        other.rows[0].background = flat;
+        other.settle();
+        flat.color = Color.white;
+        assert(other.drawn == [0]);
+        r.window.window.updateLayout();
+        assert(r.drawn == [1, 4], "one layout is for all of them");
+
+        other.window.window.close();
+        other.window.platform.invalidatedRegions = null;
+        flat.color = Color.black;
+        assert(r.drawn == [1, 4] && other.window.platform.invalidatedRegions is null);
+
+        // It is the brush that is there now that counts.
+        r.rows[1].background = new SolidColorBrush(Color.white);
+        r.rows[4].clearValue(Border.borderBrushProperty);
+        r.settle();
+        flat.color = Color.white;
+        assert(r.drawn is null);
+
+        // To freeze it changes nothing, and does not hide what has changed before.
+        ramp.end = Point(0, 1);
+        ramp.freeze();
+        assert(r.drawn == [2]);
+        flat.color = Color.black;
+        assert(r.drawn is null);
+    });
+}
+
+unittest
+{
+    // The same for a pen and the brush in it, and for what comes down the tree.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        import cherry.ui.controls : TextBlock;
+
+        auto r = Rows.make(4);
+        auto framed = new Framed;
+        r.rows[1].child = framed;
+
+        auto ink = new SolidColorBrush(Color.black);
+        auto pen = new Pen(ink, 1);
+        framed.frame = pen;
+        r.settle();
+        assert(framed.desiredSize == Size(2, 2));
+
+        ink.color = Color.white;
+        assert(r.drawn == [1]);
+        pen.thickness = 3;
+        assert(r.drawn == [1]);
+        assert(framed.desiredSize == Size(6, 6), "and laid out again where the size goes by it");
+
+        auto next = new SolidColorBrush(Color.black);
+        pen.brush = next;
+        assert(r.drawn == [1]);
+        ink.color = Color.black;
+        assert(r.drawn is null);
+        next.color = Color.white;
+        assert(r.drawn == [1]);
+
+        auto letters = new SolidColorBrush(Color.black);
+        r.rows[3].setValue(TextBlock.foregroundProperty, Value(letters));
+        auto text = new TextBlock;
+        text.text = "text";
+        r.rows[3].child = text;
+        r.settle();
+        letters.color = Color.white;
+        assert(r.drawn == [3]);
+    });
+}
+
+unittest
+{
+    // It does not matter when and where the brush has come to the element.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        import cherry.ui.controls : Border;
+
+        auto r = Rows.make(3);
+        auto brush = new SolidColorBrush(Color.white);
+
+        // Deep down in something that is put into the window later.
+        auto outer = new Border, middle = new Border, inner = new Border;
+        inner.background = brush;
+        middle.child = inner;
+        outer.child = middle;
+        r.rows[1].child = outer;
+        r.settle();
+        brush.color = Color.black;
+        assert(r.drawn == [1]);
+
+        // Out of the window there is nothing to draw, and back in it all is as before.
+        r.rows[1].child = null;
+        r.settle();
+        brush.color = Color.white;
+        assert(r.drawn is null);
+        r.rows[2].child = outer;
+        assert(r.drawn == [2]);
+        brush.color = Color.black;
+        assert(r.drawn == [2]);
+
+        // And where there was nothing of the kind for a while.
+        inner.background = null;
+        brush.color = Color.white;
+        r.settle();
+        inner.background = brush;
+        r.settle();
+        brush.color = Color.black;
+        assert(r.drawn == [2]);
+    });
+}
+
+unittest
+{
+    // A brush may be changed in the middle of a layout as well.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto r = Rows.make(3);
+        auto brush = new SolidColorBrush(Color.white);
+        auto framed = new Framed;
+        r.rows[0].child = framed;
+        r.rows[2].background = brush;
+        r.settle();
+
+        framed.whileMeasured = { brush.color = Color.black; };
+        framed.invalidateMeasure();
+        assert(r.drawn == [2]);
+
+        // By the time an element says how far it draws the others have been asked already,
+        // so that is for the next one.
+        framed.whileAsked = { brush.color = Color.white; };
+        framed.invalidateVisual();
+        r.settle();
+        assert(framed.whileAsked is null);
+        assert(LayoutManager.forCurrentThread().isPassPending);
+        assert(r.drawn == [2]);
+        assert(!LayoutManager.forCurrentThread().isPassPending);
+    });
+}
+
+unittest
+{
+    // A brush keeps nobody in memory who was painted with it, and nor does the window.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        import core.memory : GC;
+        import cherry.ui.controls : Border;
+
+        static size_t s_gone;
+        static class Passing : Border
+        {
+            ~this() { ++s_gone; }
+        }
+
+        static void pass(ref Rows r, SolidColorBrush brush, Color color)
+        {
+            foreach (i; 0 .. 50)
+            {
+                auto passing = new Passing;
+                passing.background = brush;
+                r.panel.children.add(passing);
+            }
+
+            r.settle();
+            brush.color = color;
+            r.settle();
+            r.panel.children.clear();
+            r.settle();
+        }
+
+        auto r = Rows.make(0);
+        auto brush = new SolidColorBrush(Color.white);
+        foreach (i; 0 .. 4)
+            pass(r, brush, i % 2 ? Color.white : Color.black);
+
+        // A pointer left behind on the stack can still hold one round of them, but not all
+        // four.
+        GC.collect();
+        assert(s_gone >= 100);
     });
 }

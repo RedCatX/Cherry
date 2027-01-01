@@ -1140,7 +1140,7 @@ unittest
  * The class met last is remembered on its own, because layout and rendering ask
  * one object for a dozen properties in a row.
  */
-package immutable(PropertyMetadata)* metadataFor(immutable(Property) property, const(CherryObject) object)
+package(cherry) immutable(PropertyMetadata)* metadataFor(immutable(Property) property, const(CherryObject) object)
 in {
     assert(property !is null && object !is null);
 }

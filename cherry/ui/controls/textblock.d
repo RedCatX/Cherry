@@ -75,12 +75,6 @@ mixin template TextProperties()
     * answer Width gives, for the same reason.
     *
     * Assigning null asks for the default ink here, whatever is set further up.
-    *
-    * Assigning a brush and later changing that brush's colour does **not**
-    * repaint anything today: affectsRender fires when the property changes,
-    * and a colour inside an object it already holds is not a change to the
-    * property.  Fixing it means the element subscribing to its brush, which is
-    * its own piece of work; until then, assign a different brush.
     */
     @property Brush foreground() const
     {

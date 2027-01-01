@@ -860,6 +860,10 @@ protected:
     * draw against: renderSubtree has applied it already, and a visual that
     * reads it here draws itself twice as far from home as it meant to.
     *
+    * It is called again when a property has changed that affectsRender, or when
+    * something in its value has: the colour of a brush.  Of a brush in a plain field
+    * nobody knows, so whoever changes that one calls invalidateVisual as well.
+    *
     * The default draws nothing; controls override this.
     */
     void onRender(DrawingContext context)

@@ -78,7 +78,8 @@ protected:
     * A brush has nothing to invalidate -- it does not know who is painted with
     * it, and deliberately: a brush shared by fifty elements would otherwise
     * have to keep fifty back-references alive.  All it does is admit that it
-    * has changed, and leave whoever cares to notice.
+    * has changed, and leave whoever cares to notice.  An element that has it in
+    * a property does so before the next frame; see Element.catchUp.
     */
     override void propertyChangedInternal(immutable(Property) property,
                                           ref immutable(PropertyMetadata) metadata,

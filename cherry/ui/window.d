@@ -22,6 +22,7 @@ import cherry.ui.controls.content : ContentControl;
 import cherry.ui.element;
 import cherry.ui.event;
 import cherry.ui.input;
+import cherry.ui.layout : LayoutManager;
 import cherry.ui.palette : Palette;
 import cherry.ui.theme : Theme;
 import cherry.ui.visual : Visual;
@@ -162,6 +163,7 @@ class Window : ContentControl
 
         settleWindowTheme();
         Theme.follow(&settleWindowTheme);
+        LayoutManager.forCurrentThread().addSurface(this);
 
         // Lay the tree out once here, so an element added to a brand new
         // window can be asked for its actualWidth without first waiting for
@@ -1179,6 +1181,8 @@ private:
     {
         _destroyed = true;
         Theme.unfollow(&settleWindowTheme);
+        if (auto manager = LayoutManager.forCurrentThread())
+            manager.removeSurface(this);
         endCapture();
         dropFocus();
         settleDefaulted();

@@ -25,6 +25,7 @@ module cherry.ui.layout;
  * gave it.
  */
 
+import cherry.core.obj : Freezable;
 import cherry.core.threading;
 import cherry.platform.render : Rect, Region;
 import cherry.ui.element;
@@ -107,6 +108,12 @@ final class LayoutManager : DispatcherObject
             _pending = null;
         }
 
+        // Being asked for its bounds, an element may still have changed something.  That is
+        // too late for this pass.
+        scope (success)
+            if (isBehind)
+                schedulePass();
+
         _inPass = true;
         scope (exit) _inPass = false;
 
@@ -123,7 +130,7 @@ final class LayoutManager : DispatcherObject
 
         int turns;
 
-        while (_measureQueue.length || _arrangeQueue.length || _revealQueue.length)
+        while (isBehind)
         {
             if (++turns > maxTurns)
             {
@@ -136,6 +143,16 @@ final class LayoutManager : DispatcherObject
                     ~ "every turn.  A handler for a size change that changes a "
                     ~ "size, or an arrangeOverride that invalidates what it has "
                     ~ "just arranged, is the usual cause.");
+            }
+
+            // First, because it is what may put something else out of date.
+            if (_hasWatchedChange)
+            {
+                // Before anybody is asked, as they may change something in turn.
+                _hasWatchedChange = false;
+
+                foreach (surface; _surfaces)
+                    surface.catchUp();
             }
 
             // Measure is drained to the bottom before anything is arranged.
@@ -211,6 +228,36 @@ final class LayoutManager : DispatcherObject
     }
 
 package:
+    this()
+    {
+        Freezable.onWatchedChange(&watchedHasChanged);
+    }
+
+   /*
+    * Has the elements in a window catch up with what has changed about their brushes.  The
+    * window says when it is there and when it is gone, and is kept in memory in between.
+    *
+    * Whatever else overrides repaintAsRoot to have a surface of its own does the same.
+    */
+    void addSurface(Element root)
+    {
+        root.verifyAccess();
+
+        _surfaces ~= root;
+    }
+
+    /// ditto
+    void removeSurface(Element root)
+    {
+        Element[] others;
+
+        foreach (surface; _surfaces)
+            if (surface !is root)
+                others ~= surface;
+
+        _surfaces = others;
+    }
+
    /*
     * Records an element whose size has to be worked out again, and makes sure
     * a pass is coming.
@@ -279,6 +326,18 @@ package:
     }
 
 private:
+    /// Whether there is something to do before the surfaces can be told what to repaint.
+    @property bool isBehind() const pure nothrow @nogc
+    {
+        return _hasWatchedChange || _measureQueue.length || _arrangeQueue.length || _revealQueue.length;
+    }
+
+    void watchedHasChanged()
+    {
+        _hasWatchedChange = true;
+        schedulePass();
+    }
+
     void schedulePass()
     {
         // The pass under way will reach it before it ends.
@@ -310,6 +369,7 @@ private:
         _arrangeQueue = null;
         _revealQueue = null;
         _visualQueue = null;
+        _hasWatchedChange = false;
     }
 
    /*
@@ -483,6 +543,10 @@ private:
     // Never part of the while condition above: a repaint is not layout work
     // and must not keep the pass spinning.
     VisualRequest[]             _visualQueue;
+    // The windows, and whether something may have changed that is painted there.  See
+    // Element.catchUp.
+    Element[]                   _surfaces;
+    bool                        _hasWatchedChange;
     shared(DispatcherOperation) _pending;
     bool                        _inPass;
 }

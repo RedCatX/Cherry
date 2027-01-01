@@ -1963,6 +1963,13 @@ protected:
                 settlePalette();
         }
 
+        lookInside(property, metadata, newValue);
+        invalidateFor(metadata);
+    }
+
+    /// What is out of date once the value of a property is, or something in it.
+    private void invalidateFor(ref immutable(PropertyMetadata) metadata)
+    {
         // Measure subsumes arrange, so the cheaper request is only worth
         // making when the dearer one was not.
         if (metadata.affectsMeasure)
@@ -2095,6 +2102,9 @@ protected:
             return;
 
         child._visualParent = this;
+
+        if (child._leadsToLive)
+            leadToLive();
 
         invalidateMeasure();
         child.invalidateMeasure();
@@ -2258,6 +2268,61 @@ package(cherry.ui):
             rest = shown[i] ~ rest;
 
         return ChildrenView(rest);
+    }
+
+   /*
+    * Puts out of date what goes by something that has changed inside of a value: the
+    * colour of the brush that an element is painted with.  For this element and all it
+    * shows; the layout pass calls it on every surface.
+    *
+    * An element does not hear of such a change.  The brush would have to know the element
+    * for that and would keep it in memory, long after it has left the window.  So the
+    * brush only says that it has changed, and here everybody looks after his own.
+    *
+    * Only what leads to something that can change is gone through, and nothing else in
+    * the tree.  Returns whether this element still does.
+    */
+    final bool catchUp()
+    {
+        import std.algorithm.searching : any;
+
+        if (!_leadsToLive)
+            return false;
+
+        // Taken back first and not at the end: what is called here may bring something
+        // that can change to a place that has been gone through already.
+        _leadsToLive = false;
+        scope (failure) _leadsToLive = true;
+
+        foreach (ref entry; _live)
+        {
+            if (entry.value is null)
+                continue;
+
+            immutable last = entry.value.lastChange;
+            immutable isNew = last > entry.seen;
+            entry.seen = last;
+
+            // For the last time.
+            if (entry.value.isFrozen)
+                entry.value = null;
+            if (isNew)
+                invalidateFor(*metadataFor(entry.property, this));
+        }
+
+        bool isLive = _live.any!(entry => entry.value !is null);
+
+        if (!isLive)
+            _live = null;
+
+        foreach (child; visualChildren)
+            if (child.catchUp())
+                isLive = true;
+
+        if (isLive)
+            _leadsToLive = true;
+
+        return _leadsToLive;
     }
 
     /// Whether someone shows the element, or it is a root and needs nobody to.
@@ -2558,6 +2623,52 @@ private:
         return LayoutManager.forCurrentThread();
     }
 
+    /// What a property has for a value, as long as that is not frozen, or null.  And up to
+    /// when its changes have been seen to.
+    static struct LiveValue
+    {
+        immutable(Property) property;
+        Freezable           value;
+        ulong               seen;
+    }
+
+    /// Notes down the new value of a property if it can change from the inside, and if
+    /// that matters to the picture.
+    void lookInside(immutable(Property) property, ref immutable(PropertyMetadata) metadata,
+                    const(Value) value)
+    {
+        if (!metadata.affectsRender && !metadata.affectsMeasure && !metadata.affectsArrange)
+            return;
+
+        auto live = liveIn(value);
+        bool isKnown;
+
+        foreach (ref entry; _live)
+        {
+            if (entry.property is property)
+            {
+                entry.value = live;
+                entry.seen = Freezable.now;
+                isKnown = true;
+            }
+        }
+
+        if (live is null)
+            return;
+        if (!isKnown)
+            _live ~= LiveValue(property, live, Freezable.now);
+
+        live.watch();
+        leadToLive();
+    }
+
+    /// ditto
+    void leadToLive() pure nothrow @nogc
+    {
+        for (auto e = this; e !is null && !e._leadsToLive; e = e._visualParent)
+            e._leadsToLive = true;
+    }
+
    /*
     * Marks an element that has just left the tree.
     *
@@ -2628,6 +2739,13 @@ private:
 
     // The style of the theme at work here, and null until there has been one.
     Styling              _themeStyling;
+
+    // The values that can change without the property hearing of it, and null while there
+    // are none.  See catchUp.
+    LiveValue[]          _live;
+    // Whether there are any, here or in something that is shown here.  What shows an
+    // element of which this is true says so too.
+    bool                 _leadsToLive;
 
     Element              _parent;
     Element              _visualParent;
