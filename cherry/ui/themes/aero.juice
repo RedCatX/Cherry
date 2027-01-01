@@ -119,7 +119,89 @@ AeroTheme {
             stops: ["#b3c9d5de 0", "#b3c0e3e8 0.35", "#b3b0d4e9 1"]
         },
         AeroTheme.dotBorder: "#193b55",
-        AeroTheme.dotBorderDisabled: "#a2aeb9"
+        AeroTheme.dotBorderDisabled: "#a2aeb9",
+
+        ScrollBar.background: "#ededed",
+        ScrollBar.backgroundHot: "#ededed",
+        // For a program with a template of its own.  Here it is a gradient, and another one
+        // for each way a scroll bar goes: AeroTheme.thumb.
+        ScrollBar.thumb: "#c9c9cc",
+        ScrollBar.arrow: LinearGradientBrush { end: "0.75,0.75", stops: ["#707070 0.5", "#767676 0.7", "#cbcbcb 1"] },
+
+        AeroTheme.trackShade: LinearGradientBrush {
+            end: "1,0",
+            stops: ["#0d000000 0", "#00000000 0.2", "#00000000 0.8", "#0b000000 1"]
+        },
+        AeroTheme.trackShadeAcross: LinearGradientBrush {
+            stops: ["#0d000000 0", "#00000000 0.2", "#00000000 0.8", "#0b000000 1"]
+        },
+        AeroTheme.trackDisabled: "#f4f4f4",
+        AeroTheme.corner: "#f0f0f0",
+
+        AeroTheme.thumb: LinearGradientBrush {
+            end: "1,0",
+            stops: ["#f3f3f3 0", "#e8e8e9 0.5", "#d6d6d8 0.5", "#bcbdc0 1"]
+        },
+        AeroTheme.thumbAcross: LinearGradientBrush {
+            stops: ["#f3f3f3 0", "#e8e8e9 0.5", "#d6d6d8 0.5", "#bcbdc0 1"]
+        },
+        AeroTheme.thumbHot: LinearGradientBrush {
+            end: "1,0",
+            stops: ["#e3f4fc 0", "#d6eefb 0.5", "#a9dbf6 0.5", "#a4d5ef 1"]
+        },
+        AeroTheme.thumbHotAcross: LinearGradientBrush {
+            stops: ["#e3f4fc 0", "#d6eefb 0.5", "#a9dbf6 0.5", "#a4d5ef 1"]
+        },
+        AeroTheme.thumbPressed: LinearGradientBrush {
+            end: "1,0",
+            stops: ["#caecf9 0", "#afe1f7 0.5", "#6fcaf0 0.5", "#66badd 1"]
+        },
+        AeroTheme.thumbPressedAcross: LinearGradientBrush {
+            stops: ["#caecf9 0", "#afe1f7 0.5", "#6fcaf0 0.5", "#66badd 1"]
+        },
+        AeroTheme.thumbBorder: "#959595",
+        AeroTheme.thumbBorderHot: "#3c7fb1",
+        AeroTheme.thumbBorderPressed: "#15598a",
+        AeroTheme.thumbLight: "#a1ffffff",
+        AeroTheme.thumbShadow: "#80cfcfcf",
+
+        AeroTheme.grip: LinearGradientBrush {
+            end: "0.05,1",
+            stops: ["#000000 0.5", "#979797 0.7", "#cacaca 1"]
+        },
+        AeroTheme.gripAcross: LinearGradientBrush {
+            end: "1,0.05",
+            stops: ["#000000 0.5", "#979797 0.7", "#cacaca 1"]
+        },
+        AeroTheme.gripHot: LinearGradientBrush {
+            end: "0.05,1",
+            stops: ["#15303e 0.5", "#3c7fb1 0.7", "#9ccee9 1"]
+        },
+        AeroTheme.gripHotAcross: LinearGradientBrush {
+            end: "1,0.05",
+            stops: ["#15303e 0.5", "#3c7fb1 0.7", "#9ccee9 1"]
+        },
+        AeroTheme.gripPressed: LinearGradientBrush {
+            end: "0.05,1",
+            stops: ["#0f2430 0.5", "#2e7397 0.7", "#8fb8ce 1"]
+        },
+        AeroTheme.gripPressedAcross: LinearGradientBrush {
+            end: "1,0.05",
+            stops: ["#0f2430 0.5", "#2e7397 0.7", "#8fb8ce 1"]
+        },
+
+        AeroTheme.arrow: LinearGradientBrush {
+            end: "0.75,0.75",
+            stops: ["#212121 0.5", "#575757 0.7", "#b3b3b3 1"]
+        },
+        AeroTheme.arrowHot: LinearGradientBrush {
+            end: "0.75,0.75",
+            stops: ["#0d2a3a 0.5", "#1f638a 0.7", "#2e97cf 1"]
+        },
+        AeroTheme.arrowPressed: LinearGradientBrush {
+            end: "0.75,0.75",
+            stops: ["#0e222d 0.5", "#2f799e 0.7", "#6ba0bc 1"]
+        }
     },
 
     Style {
@@ -529,6 +611,378 @@ AeroTheme {
                 inside.borderBrush: @palette.AeroTheme.insideBorderDisabled,
                 dot.background: @palette.AeroTheme.dotDisabled,
                 dot.borderBrush: @palette.AeroTheme.dotBorderDisabled
+            }
+        }
+    }
+
+    // The arrows at the ends of a scroll bar.  They lie flat on it until it gives them a
+    // border, which it does while the mouse is there.
+    arrows: Style {
+        target: RepeatButton,
+
+        background: @palette.AeroTheme.thumb,
+        borderBrush: @palette.AeroTheme.thumbBorder,
+        foreground: @palette.AeroTheme.arrow,
+        borderThickness: 0,
+        padding: "1,0,0,0",
+        focusable: false,
+
+        template: Template {
+            Grid {
+                margin: @padding,
+
+                Border => shadow {
+                    margin: "0,2,0,0",
+                    borderBrush: @palette.AeroTheme.thumbShadow,
+                    borderThickness: @borderThickness,
+                    cornerRadius: 3.5
+                }
+                Border => face {
+                    margin: "0,0,1,1",
+                    background: @background,
+                    borderBrush: @borderBrush,
+                    borderThickness: @borderThickness,
+                    cornerRadius: 1.5,
+
+                    Border {
+                        borderBrush: @palette.AeroTheme.thumbLight,
+                        borderThickness: @borderThickness,
+                        cornerRadius: 1
+                    }
+                }
+                ContentPresenter {
+                    margin: "0,0,1,1",
+                    horizontalAlignment: "center",
+                    verticalAlignment: "center"
+                }
+            }
+
+            State {
+                when: @{ !isEnabled || borderThickness.left == 0 },
+                shadow.visible: false,
+                face.visible: false
+            }
+        }
+
+        State {
+            when: @isMouseOver,
+            background: @palette.AeroTheme.thumbHot,
+            borderBrush: @palette.AeroTheme.thumbBorderHot,
+            foreground: @palette.AeroTheme.arrowHot
+        }
+        State {
+            when: @isPressed,
+            background: @palette.AeroTheme.thumbPressed,
+            borderBrush: @palette.AeroTheme.thumbBorderPressed,
+            foreground: @palette.AeroTheme.arrowPressed
+        }
+        State {
+            when: @{ !isEnabled || borderThickness.left == 0 },
+            foreground: @palette.ScrollBar.arrow
+        }
+    },
+
+    arrowsAcross: Style {
+        target: RepeatButton,
+        basedOn: arrows,
+
+        background: @palette.AeroTheme.thumbAcross,
+        padding: "0,1,0,0",
+
+        State { when: @isMouseOver, background: @palette.AeroTheme.thumbHotAcross }
+        State { when: @isPressed, background: @palette.AeroTheme.thumbPressedAcross }
+    },
+
+    // What is dragged along a scroll bar.  The foreground is that of the lines on it.
+    thumbs: Style {
+        target: Thumb,
+
+        background: @palette.AeroTheme.thumb,
+        borderBrush: @palette.AeroTheme.thumbBorder,
+        foreground: @palette.AeroTheme.grip,
+        padding: "1,0,0,0",
+
+        template: Template {
+            Grid {
+                margin: @padding,
+
+                Border {
+                    margin: "0,2,0,0",
+                    borderBrush: @palette.AeroTheme.thumbShadow,
+                    borderThickness: 1,
+                    cornerRadius: 3.5
+                }
+                Border {
+                    margin: "0,0,1,1",
+                    background: @background,
+                    borderBrush: @borderBrush,
+                    borderThickness: 1,
+                    cornerRadius: 1.5,
+
+                    Border {
+                        borderBrush: @palette.AeroTheme.thumbLight,
+                        borderThickness: 1,
+                        cornerRadius: 1
+                    }
+                }
+                Border => grip {
+                    width: 8,
+                    height: 9,
+                    margin: "0,0,1,1",
+                    padding: 0.5,
+                    horizontalAlignment: "center",
+                    verticalAlignment: "center",
+                    background: @palette.AeroTheme.thumbLight,
+
+                    StackPanel {
+                        spacing: 1,
+                        Border { height: 2, background: @foreground }
+                        Border { height: 2, background: @foreground }
+                        Border { height: 2, background: @foreground }
+                    }
+                }
+            }
+        }
+
+        State {
+            when: @isMouseOver,
+            background: @palette.AeroTheme.thumbHot,
+            borderBrush: @palette.AeroTheme.thumbBorderHot,
+            foreground: @palette.AeroTheme.gripHot
+        }
+        State {
+            when: @isDragging,
+            background: @palette.AeroTheme.thumbPressed,
+            borderBrush: @palette.AeroTheme.thumbBorderPressed,
+            foreground: @palette.AeroTheme.gripPressed
+        }
+    },
+
+    thumbsAcross: Style {
+        target: Thumb,
+        basedOn: thumbs,
+
+        background: @palette.AeroTheme.thumbAcross,
+        foreground: @palette.AeroTheme.gripAcross,
+        padding: "0,1,0,0",
+
+        // The light comes from above for this one too, and so the shadow is where it is
+        // on the other.
+        template: Template {
+            Grid {
+                margin: @padding,
+
+                Border {
+                    margin: "0,2,0,0",
+                    borderBrush: @palette.AeroTheme.thumbShadow,
+                    borderThickness: 1,
+                    cornerRadius: 3.5
+                }
+                Border {
+                    margin: "0,0,1,1",
+                    background: @background,
+                    borderBrush: @borderBrush,
+                    borderThickness: 1,
+                    cornerRadius: 1.5,
+
+                    Border {
+                        borderBrush: @palette.AeroTheme.thumbLight,
+                        borderThickness: 1,
+                        cornerRadius: 1
+                    }
+                }
+                Border => grip {
+                    width: 9,
+                    height: 8,
+                    margin: "0,0,1,1",
+                    padding: 0.5,
+                    horizontalAlignment: "center",
+                    verticalAlignment: "center",
+                    background: @palette.AeroTheme.thumbLight,
+
+                    StackPanel {
+                        orientation: "horizontal",
+                        spacing: 1,
+                        Border { width: 2, background: @foreground }
+                        Border { width: 2, background: @foreground }
+                        Border { width: 2, background: @foreground }
+                    }
+                }
+            }
+        }
+
+        State {
+            when: @isMouseOver,
+            background: @palette.AeroTheme.thumbHotAcross,
+            foreground: @palette.AeroTheme.gripHotAcross
+        }
+        State {
+            when: @isDragging,
+            background: @palette.AeroTheme.thumbPressedAcross,
+            foreground: @palette.AeroTheme.gripPressedAcross
+        }
+    },
+
+    // As wide as Windows 7 had it.
+    Style {
+        target: ScrollBar,
+        background: @palette.ScrollBar.background,
+
+        template: Template {
+            Grid {
+                minWidth: 17,
+                minHeight: 17,
+
+                Border {
+                    background: @background,
+                    borderBrush: @borderBrush,
+                    borderThickness: @borderThickness,
+                    cornerRadius: @cornerRadius
+                }
+                Border => shade { background: @palette.AeroTheme.trackShade }
+
+                RepeatButton => back {
+                    style: arrows,
+                    minHeight: 17,
+                    verticalAlignment: "top",
+
+                    Polygon => backArrow { points: ["0,4", "3.5,0", "7,4"], fill: @back.foreground }
+                }
+
+                RepeatButton => forward {
+                    style: arrows,
+                    minHeight: 17,
+                    verticalAlignment: "bottom",
+
+                    Polygon => forwardArrow { points: ["0,0", "7,0", "3.5,4"], fill: @forward.foreground }
+                }
+
+                Track => track {
+                    margin: "0,17",
+                    orientation: @orientation,
+                    minimum: @minimum,
+                    maximum: @maximum,
+                    value: @value,
+                    viewport: @viewport,
+
+                    before: RepeatButton => pageBack {
+                        focusable: false,
+                        template: Template { Element { } }
+                    },
+
+                    thumb: Thumb => thumb { style: thumbs, minHeight: 17 },
+
+                    after: RepeatButton => pageForward {
+                        focusable: false,
+                        template: Template { Element { } }
+                    }
+                }
+            }
+
+            State {
+                when: @{ orientation == Orientation.horizontal },
+                shade.background: @palette.AeroTheme.trackShadeAcross,
+
+                back.style: arrowsAcross,
+                back.minHeight: 0,
+                back.minWidth: 17,
+                back.horizontalAlignment: "left",
+                back.verticalAlignment: "stretch",
+                backArrow.points: ["4,0", "0,3.5", "4,7"],
+
+                forward.style: arrowsAcross,
+                forward.minHeight: 0,
+                forward.minWidth: 17,
+                forward.horizontalAlignment: "right",
+                forward.verticalAlignment: "stretch",
+                forwardArrow.points: ["0,0", "4,3.5", "0,7"],
+
+                track.margin: "17,0",
+                thumb.style: thumbsAcross,
+                thumb.minHeight: 0,
+                thumb.minWidth: 17
+            }
+            State {
+                when: @{ isMouseOver || isDragging },
+                back.borderThickness: 1,
+                forward.borderThickness: 1
+            }
+
+            // There is nothing to scroll.
+            State {
+                when: @{ !(maximum > minimum) },
+                thumb.visible: false,
+                shade.visible: false,
+                back.borderThickness: 0,
+                forward.borderThickness: 0
+            }
+        }
+
+        State { when: @{ isMouseOver || isDragging }, background: @palette.ScrollBar.backgroundHot }
+        State { when: @{ !(maximum > minimum) }, background: @palette.AeroTheme.trackDisabled }
+    }
+
+    // The scroll bars are beside the content, which gets what they leave.
+    Style {
+        target: ScrollViewer,
+
+        template: Template {
+            Border {
+                background: @background,
+                borderBrush: @borderBrush,
+                borderThickness: @borderThickness,
+                cornerRadius: @cornerRadius,
+
+                Grid {
+                    Grid => room {
+                        ScrollPresenter { margin: @padding }
+
+                        // Around what is seen of the content, and not around the bars.
+                        Border => ring {
+                            margin: 1,
+                            borderBrush: @palette.focus,
+                            borderThickness: 1,
+                            borderDash: "dot",
+                            isHitTestVisible: false,
+                            visible: false
+                        }
+                    }
+
+                    ScrollBar => down {
+                        horizontalAlignment: "right",
+                        visible: @isVerticalBarShown,
+                        maximum: @{ extent.height - viewport.height },
+                        viewport: @{ viewport.height },
+                        value: @{ offset.y }
+                    }
+                    ScrollBar => across {
+                        orientation: "horizontal",
+                        verticalAlignment: "bottom",
+                        visible: @isHorizontalBarShown,
+                        maximum: @{ extent.width - viewport.width },
+                        viewport: @{ viewport.width },
+                        value: @{ offset.x }
+                    }
+                    Border => corner {
+                        width: 17,
+                        height: 17,
+                        horizontalAlignment: "right",
+                        verticalAlignment: "bottom",
+                        background: @palette.AeroTheme.corner,
+                        visible: false
+                    }
+                }
+            }
+
+            State { when: @isFocusVisible, ring.visible: true }
+            State { when: @isVerticalBarShown, room.margin: "0,0,17,0" }
+            State { when: @isHorizontalBarShown, room.margin: "0,0,0,17" }
+            State {
+                when: @{ isVerticalBarShown && isHorizontalBarShown },
+                room.margin: "0,0,17,17",
+                down.margin: "0,0,0,17",
+                across.margin: "0,0,17,0",
+                corner.visible: true
             }
         }
     }

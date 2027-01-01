@@ -5,7 +5,7 @@ module cherry.ui.themes.aero_test;
 version (unittest):
 
 import cherry.platform : SystemColors;
-import cherry.platform.render : Color, DashStyle, Rect, Thickness;
+import cherry.platform.render : Color, DashStyle, Point, Rect, Size, Thickness;
 import cherry.ui.controls.border : Border;
 import cherry.ui.controls.button : Button;
 import cherry.ui.controls.buttonbase : ButtonBase;
@@ -14,7 +14,12 @@ import cherry.ui.controls.grid : Grid;
 import cherry.ui.controls.polygon : Polygon;
 import cherry.ui.controls.radiobutton : RadioButton;
 import cherry.ui.controls.repeatbutton : RepeatButton;
+import cherry.ui.controls.scrollbar : ScrollBar;
+import cherry.ui.controls.scrollviewer : ScrollBarMode, ScrollViewer;
+import cherry.ui.controls.stackpanel : Orientation;
+import cherry.ui.controls.thumb : Thumb;
 import cherry.ui.controls.togglebutton : ToggleButton;
+import cherry.ui.controls.track : Track;
 import cherry.ui.element;
 import cherry.ui.input : Key, ModifierKeys, MouseButton;
 import cherry.ui.media.brush : Brush;
@@ -72,7 +77,7 @@ unittest
         assert(__traits(getMember, theme.light, name) !is null, name);
 
     // And so are those of the controls, with nothing standing in for anything.
-    static foreach (Owner; AliasSeq!(AeroTheme, CheckBox))
+    static foreach (Owner; AliasSeq!(AeroTheme, CheckBox, ScrollBar))
         static foreach (color; Owner.Colors.tupleof)
         {{
             enum own = __traits(identifier, color);
@@ -348,6 +353,288 @@ unittest
     });
 }
 
+private void click(TestWindow w, int x, int y)
+{
+    w.platform.host.onMouseMove(x, y);
+    w.platform.host.onMouseDown(MouseButton.left, x, y);
+    w.platform.host.onMouseUp(MouseButton.left, x, y);
+    w.window.updateLayout();
+}
+
+unittest
+{
+    // A scroll bar that goes down and one that lies.
+    static void check(TestWindow w, Orientation orientation)
+    {
+        immutable down = orientation == Orientation.vertical;
+        auto host = w.platform.host;
+        auto palette = w.window.palette;
+
+        // The same places for both, the first number being the one along the bar.
+        Rect rect(float along, float across, float length, float width)
+        {
+            return down ? Rect(across, along, width, length) : Rect(along, across, length, width);
+        }
+
+        void move(int along, int across)
+        {
+            host.onMouseMove(down ? across : along, down ? along : across);
+            w.window.updateLayout();
+        }
+
+        void press(int along)
+        {
+            host.onMouseDown(MouseButton.left, down ? 8 : along, down ? along : 8);
+            w.window.updateLayout();
+        }
+
+        void release(int along)
+        {
+            host.onMouseUp(MouseButton.left, down ? 8 : along, down ? along : 8);
+            w.window.updateLayout();
+        }
+
+        // The colour for this way.
+        Brush own(string name) { return named(palette, down ? name : name ~ "Across"); }
+
+        auto bar = new ScrollBar;
+        bar.orientation = orientation;
+        bar.horizontalAlignment = HorizontalAlignment.left;
+        bar.verticalAlignment = VerticalAlignment.top;
+        if (down)
+            bar.height = 100;
+        else
+            bar.width = 100;
+        bar.maximum = 100;
+        bar.viewport = 100;
+        w.window.content = bar;
+        w.window.updateLayout();
+
+        auto track = bar.part!Track("track");
+        auto thumb = bar.part!Thumb("thumb");
+        auto shade = bar.part!Border("shade");
+        auto back = bar.part!RepeatButton("back"), forward = bar.part!RepeatButton("forward");
+        auto backArrow = bar.part!Polygon("backArrow"), forwardArrow = bar.part!Polygon("forwardArrow");
+
+        void isArrow(RepeatButton button, Polygon arrow, string state)
+        {
+            immutable isRaised = state != "flat";
+            assert(button.part!Border("face").visible == isRaised);
+            assert(button.part!Border("shadow").visible == isRaised);
+            assert(arrow.fill is (isRaised ? named(palette, "arrow" ~ state)
+                                           : palette.of!ScrollBar.arrow), state);
+
+            if (isRaised)
+            {
+                assert(button.part!Border("face").background is own("thumb" ~ state), state);
+                assert(button.part!Border("face").borderBrush is named(palette, "thumbBorder" ~ state));
+            }
+        }
+
+        void isThumb(string state)
+        {
+            assert(thumb.background is own("thumb" ~ state), state);
+            assert(thumb.borderBrush is named(palette, "thumbBorder" ~ state), state);
+            assert(thumb.foreground is own("grip" ~ state), state);
+        }
+
+        assert(bar.arrangedRect == rect(0, 0, 100, 17));
+        assert(back.arrangedRect == rect(0, 0, 17, 17) && forward.arrangedRect == rect(83, 0, 17, 17));
+        assert(track.arrangedRect == rect(17, 0, 66, 17) && thumb.arrangedRect == rect(0, 0, 33, 17));
+        assert(bar.background is palette.of!ScrollBar.background);
+        assert(shade.visible && shade.background is own("trackShade"));
+
+        // They point away from each other, from the middle of what is raised later.
+        foreach (arrow; [backArrow, forwardArrow])
+            assert(arrow.visualParent.arrangedRect == rect(6, 4, 4, 7));
+
+        bool isWideAt(Polygon arrow, float along)
+        {
+            return arrow.containsPoint(down ? Point(1, along) : Point(along, 1));
+        }
+
+        assert(!isWideAt(backArrow, 0.5) && isWideAt(backArrow, 3.5));
+        assert(isWideAt(forwardArrow, 0.5) && !isWideAt(forwardArrow, 3.5));
+
+        // The arrows are flat until the mouse is there, and work before that as well.
+        isArrow(back, backArrow, "flat");
+        isArrow(forward, forwardArrow, "flat");
+        isThumb("");
+        press(95);
+        release(95);
+        assert(bar.value == 16);
+        bar.value = 0;
+
+        // Each is told by itself where the mouse is.
+        move(70, 8);
+        isArrow(back, backArrow, "");
+        isArrow(forward, forwardArrow, "");
+        isThumb("");
+        assert(bar.background is palette.of!ScrollBar.backgroundHot);
+
+        // The light is above, and so is what casts the shadow, whichever way the bar goes.
+        assert(back.part!Border("face").arrangedRect == rect(0, 0, 16, 15));
+        assert(back.part!Border("shadow").arrangedRect == Rect(0, 2, down ? 16 : 17, down ? 15 : 14));
+        move(8, 8);
+        isArrow(back, backArrow, "Hot");
+        isArrow(forward, forwardArrow, "");
+        move(90, 8);
+        isArrow(back, backArrow, "");
+        isArrow(forward, forwardArrow, "Hot");
+        press(90);
+        isArrow(forward, forwardArrow, "Pressed");
+        release(90);
+        isArrow(forward, forwardArrow, "Hot");
+        assert(bar.value == 16 && !forward.isFocused && !bar.isFocused);
+        bar.value = 0;
+        w.window.updateLayout();
+
+        // Taken hold of, it stays as it is wherever the mouse goes, and the arrows do.
+        move(30, 8);
+        isThumb("Hot");
+        press(30);
+        isThumb("Pressed");
+        move(46, 60);
+        assert(!bar.isMouseOver && bar.isDragging && bar.value > 48 && bar.value < 49);
+        isThumb("Pressed");
+        isArrow(back, backArrow, "");
+        host.onMouseUp(MouseButton.left, down ? 60 : 46, down ? 46 : 60);
+        w.window.updateLayout();
+        isThumb("");
+        isArrow(back, backArrow, "flat");
+
+        // What is between them goes a page.
+        bar.value = 0;
+        w.window.updateLayout();
+        move(75, 8);
+        press(75);
+        release(75);
+        assert(bar.value == 100);
+
+        // Not too short to be taken hold of.
+        bar.maximum = 1_000_000;
+        w.window.updateLayout();
+        assert(down ? thumb.actualHeight == 17 : thumb.actualWidth == 17);
+
+        // With nothing to scroll it is all flat, the mouse being there or not.
+        bar.maximum = 0;
+        w.window.updateLayout();
+        assert(bar.isMouseOver && !thumb.visible && !shade.visible);
+        assert(bar.background is palette.of!AeroTheme.trackDisabled);
+        isArrow(back, backArrow, "flat");
+        isArrow(forward, forwardArrow, "flat");
+
+        bar.maximum = 100;
+        w.window.updateLayout();
+        assert(thumb.visible && shade.visible && bar.background is palette.of!ScrollBar.backgroundHot);
+        isArrow(back, backArrow, "");
+        bar.enabled = false;
+        isArrow(back, backArrow, "flat");
+        host.onMouseLeave();
+    }
+
+    inAero((TestWindow w) {
+        check(w, Orientation.vertical);
+        check(w, Orientation.horizontal);
+    });
+}
+
+unittest
+{
+    // The scroll bars of a viewer are beside its content and take room from it.
+    inAero((TestWindow w) {
+        auto palette = w.window.palette;
+        auto sheet = new Border;
+        sheet.width = 50;
+        sheet.height = 40;
+
+        auto viewer = new ScrollViewer;
+        viewer.horizontalBar = ScrollBarMode.asNeeded;
+        viewer.horizontalAlignment = HorizontalAlignment.left;
+        viewer.verticalAlignment = VerticalAlignment.top;
+        viewer.width = 200;
+        viewer.height = 100;
+        viewer.content = sheet;
+        w.window.content = viewer;
+        w.window.updateLayout();
+
+        auto down = viewer.part!ScrollBar("down"), across = viewer.part!ScrollBar("across");
+        auto corner = viewer.part!Border("corner");
+
+        void resize(float width, float height)
+        {
+            sheet.width = width;
+            sheet.height = height;
+            w.window.updateLayout();
+        }
+
+        void isPlain()
+        {
+            assert(!down.visible && !across.visible && !corner.visible);
+            assert(viewer.viewport == Size(200, 100));
+        }
+
+        isPlain();
+
+        resize(50, 300);
+        assert(down.visible && !across.visible && !corner.visible);
+        assert(viewer.viewport == Size(183, 100) && down.arrangedRect == Rect(183, 0, 17, 100));
+
+        resize(400, 40);
+        assert(!down.visible && across.visible && !corner.visible);
+        assert(viewer.viewport == Size(200, 83) && across.arrangedRect == Rect(0, 83, 200, 17));
+
+        // Both of them, and what is between their ends.
+        resize(400, 300);
+        assert(down.visible && across.visible && corner.visible);
+        assert(viewer.viewport == Size(183, 83));
+        assert(down.arrangedRect == Rect(183, 0, 17, 83));
+        assert(across.arrangedRect == Rect(0, 83, 183, 17));
+        assert(corner.arrangedRect == Rect(183, 83, 17, 17));
+        assert(corner.background is palette.of!AeroTheme.corner);
+
+        // They say where it is, and it goes where they say.
+        viewer.offset = Point(20, 30);
+        assert(down.value == 30 && down.maximum == 217 && down.viewport == 83);
+        assert(across.value == 20 && across.maximum == 217 && across.viewport == 183);
+        w.window.updateLayout();
+        click(w, 191, 75);
+        assert(viewer.offset == Point(20, 46) && down.value == 46);
+        click(w, 175, 91);
+        assert(viewer.offset == Point(36, 46) && across.value == 36);
+
+        // One of them makes the other one necessary, but never both each other.
+        resize(190, 300);
+        assert(down.visible && across.visible && viewer.viewport == Size(183, 83));
+        resize(190, 90);
+        isPlain();
+        resize(200, 100);
+        isPlain();
+        resize(200, 101);
+        assert(down.visible && across.visible);
+
+        // The dots are around the content and not around the scroll bars.
+        auto ring = viewer.part!Border("ring");
+        viewer.isTabStop = true;
+        click(w, 50, 50);
+        assert(viewer.isFocused && !ring.visible);
+        viewer.unfocus();
+        w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
+        w.window.updateLayout();
+        assert(viewer.isFocused && ring.visible && ring.borderDash == DashStyle.dot);
+        assert(ring.toRootSpace(Point(0, 0)) == Point(1, 1));
+        assert(ring.actualWidth == 181 && ring.actualHeight == 81);
+        assert(w.window.hitTest(Point(1, 50)) !is ring);
+
+        // There whether it is needed or not.
+        viewer.verticalBar = ScrollBarMode.always;
+        resize(50, 40);
+        assert(down.visible && !across.visible && viewer.viewport == Size(183, 100));
+        assert(!down.part!Thumb("thumb").visible);
+        assert(down.background is palette.of!AeroTheme.trackDisabled);
+    });
+}
+
 unittest
 {
     // A contrast theme has no light and no shadows, and what matters is still to be seen.
@@ -363,7 +650,9 @@ unittest
         show(w, button);
 
         static foreach (name; AliasSeq!("innerBorder", "topShadow", "leftShadow", "inside",
-                                        "insideBorder", "halo", "mixedBorder", "shine", "dotBorder"))
+                                        "insideBorder", "halo", "mixedBorder", "shine", "dotBorder",
+                                        "trackShade", "trackShadeAcross", "trackDisabled", "corner",
+                                        "thumbLight", "thumbShadow"))
             assert(__traits(getMember, colors, name) is null, name);
 
         // What is in a box can be told from the box, whatever the mouse does.
@@ -377,6 +666,23 @@ unittest
         assert(palette.of!CheckBox.background is palette.control);
         assert(palette.of!CheckBox.backgroundHot is palette.controlHot);
         assert(palette.of!CheckBox.backgroundPressed is palette.accentPressed);
+
+        // The thumb and the arrows of a scroll bar are like buttons, whichever way it goes.
+        static foreach (state; AliasSeq!("", "Hot", "Pressed"))
+        {
+            static foreach (way; AliasSeq!("", "Across"))
+            {
+                assert(__traits(getMember, colors, "thumb" ~ state ~ way)
+                       is __traits(getMember, palette, "control" ~ state));
+                assert(__traits(getMember, colors, "grip" ~ state ~ way)
+                       is __traits(getMember, palette, "controlText" ~ state));
+            }
+            assert(__traits(getMember, colors, "thumbBorder" ~ state)
+                   is __traits(getMember, palette, "controlBorder" ~ state));
+            assert(__traits(getMember, colors, "arrow" ~ state)
+                   is __traits(getMember, palette, "controlText" ~ state));
+        }
+        assert(palette.of!ScrollBar.arrow is palette.controlText);
 
         w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
         assert(button.part!Border("ring").visible);
