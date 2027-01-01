@@ -231,6 +231,108 @@ unittest
 
 unittest
 {
+    // When it has changed last can be asked, and counts what it is made of.
+    auto box = new Box;
+    box.ink = new Ink(2);
+    box.spare = [new Ink(3)];
+
+    auto now = Freezable.now;
+    bool hasChanged()
+    {
+        scope (exit) now = Freezable.now;
+        return box.lastChange > now;
+    }
+
+    assert(!hasChanged);
+    box.ink.shade = 4;
+    assert(hasChanged && !hasChanged);
+    box.ink.shade = 4;
+    assert(!hasChanged, "it was that already");
+    box.spare[0].shade = 5;
+    assert(hasChanged);
+
+    // One that is no part of it any more does not count, and one that has come does.
+    auto former = box.ink;
+    box.ink = new Ink(6);
+    assert(hasChanged);
+    former.shade = 7;
+    assert(!hasChanged);
+    box.ink.shade = 8;
+    assert(hasChanged);
+
+    // Two may be made of each other, and of something else.
+    auto one = new Nib, two = new Nib;
+    box.rest = one;
+    one.rest = two;
+    two.rest = one;
+    one.ink = new Ink(1);
+    now = Freezable.now;
+    one.ink.shade = 2;
+    assert(two.lastChange > now && hasChanged);
+
+    // Freezing is no change, and hides none that was there before.
+    box.ink.shade = 9;
+    immutable last = box.lastChange;
+    box.freeze();
+    assert(box.lastChange == last && hasChanged && !hasChanged);
+}
+
+unittest
+{
+    // Whoever shows something live has its thread told when that changes.  On a thread of
+    // its own, because there is only one to tell on each.
+    static void listen()
+    {
+        int told;
+        Freezable.onWatchedChange({ ++told; });
+
+        int since()
+        {
+            scope (exit) told = 0;
+            return told;
+        }
+
+        auto box = new Box;
+        box.ink = new Ink(2);
+        box.spare = [new Ink(3)];
+        assert(since == 0, "nobody has asked for it");
+
+        box.watch();
+        box.ink.shade = 4;
+        box.spare[0].shade = 5;
+        assert(since == 2);
+        box.ink.shade = 4;
+        assert(since == 0);
+
+        // What becomes a part of it later is watched as well, and what that is made of.
+        auto inner = new Nib;
+        inner.ink = new Ink(1);
+        box.rest = inner;
+        assert(since == 1);
+        inner.ink.shade = 2;
+        assert(since == 1);
+
+        // The others are not, and what is frozen has nothing to tell.
+        auto other = new Ink(1);
+        other.shade = 2;
+        box.freeze();
+        box.watch();
+        assert(since == 0);
+
+        // Nobody is there on another thread, until somebody says so.
+        elsewhere({
+            auto ink = new Ink(1);
+            ink.watch();
+            ink.shade = 2;
+        });
+        assert(since == 0);
+    }
+
+    assert(elsewhere({ listen(); }) is null);
+}
+
+unittest
+{
     // A binding reads what is frozen and listens to what is not, on one and the same
     // path.
     auto nib = new Nib;

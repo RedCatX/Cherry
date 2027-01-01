@@ -6,6 +6,8 @@ import cherry.core.property;
 import cherry.core.threading;
 import cherry.core.multicast;
 
+import core.atomic : atomicLoad, atomicOp;
+
 /**
  * Where the value of a property comes from, weakest first.
  *
@@ -1174,6 +1176,10 @@ abstract class Freezable : CherryObject
         Freezable[] all;
         gather(all);
 
+        // Nobody goes through its parts any more to find that out.
+        foreach (part; all)
+            part._changedAt = part.lastChange;
+
         foreach (part; all)
         {
             part._propertyChanged = typeof(_propertyChanged).init;
@@ -1203,7 +1209,92 @@ protected:
             look(layer.value);
     }
 
+    override void propertyChangedInternal(immutable(Property) property,
+                                          ref immutable(PropertyMetadata) metadata,
+                                          const(Value) oldValue,
+                                          const(Value) newValue)
+    {
+        super.propertyChangedInternal(property, metadata, oldValue, newValue);
+
+        _changedAt = atomicOp!"+="(s_now, 1);
+
+        if (!_isWatched)
+            return;
+
+        if (auto part = liveIn(newValue))
+            part.watch();
+        if (s_tell !is null)
+            s_tell();
+    }
+
+package(cherry):
+   /*
+    * Has the thread told of every change from now on, of this object and of what it is
+    * made of.
+    *
+    * For whoever shows something that is not frozen.  The object does not learn who that
+    * is: it may serve any number of them, and would keep all of them in memory.  So they
+    * hear that something has changed, and find out by lastChange whether it was theirs.
+    */
+    final void watch()
+    {
+        if (isFrozen || _isWatched)
+            return;
+
+        _isWatched = true;
+        eachPart((DispatcherObject part) {
+            if (auto freezable = cast(Freezable) part)
+                freezable.watch();
+        });
+    }
+
+    /// When it has changed last, or something it is made of: a moment to compare with
+    /// `now`.
+    final @property ulong lastChange()
+    {
+        // Two of them may be made of each other.
+        if (isFrozen || _isAsked)
+            return _changedAt;
+
+        _isAsked = true;
+        scope (exit) _isAsked = false;
+
+        ulong latest = _changedAt;
+        eachPart((DispatcherObject part) {
+            if (auto freezable = cast(Freezable) part)
+            {
+                immutable changed = freezable.lastChange;
+                if (changed > latest)
+                    latest = changed;
+            }
+        });
+
+        return latest;
+    }
+
+    /// The moment of the last change that any of these objects has seen.
+    static @property ulong now() nothrow @nogc
+    {
+        return atomicLoad(s_now);
+    }
+
+    /// Whom to tell on this thread when something that is watched has changed.  There is
+    /// one of them at a time.
+    static void onWatchedChange(void delegate() tell) nothrow @nogc
+    {
+        s_tell = tell;
+    }
+
 private:
+    // Counts the changes.  One clock for all threads, because something frozen may come
+    // from another one.
+    shared static ulong    s_now;
+    static void delegate() s_tell;
+
+    ulong _changedAt;
+    bool  _isWatched;
+    bool  _isAsked;
+
     /// Adds itself and its parts to the list, unless one of them cannot be frozen.
     void gather(ref Freezable[] all)
     {
@@ -1246,10 +1337,20 @@ package(cherry) void freezeIn(ref Value value)
         freezable.freeze();
 }
 
+/// The object in a value that may still change, or null if there is none.
+package(cherry) Freezable liveIn(const(Value) value)
+{
+    auto held = Value(value);
+    auto freezable = objectIn!Freezable(held);
+
+    return freezable is null || freezable.isFrozen ? null : freezable;
+}
+
 /// The object that a value holds, or null if it is not of this class or no object.
 private T objectIn(T)(ref Value value)
 {
-    return value.typeinfo.type == Rtti.Type.Class ? cast(T) value.get!Object : null;
+    // Not by way of get, which would have the types compared first, a class at a time.
+    return value.typeinfo.type == Rtti.Type.Class ? cast(T) *cast(Object*) value.ptr : null;
 }
 
 /// What onPropertyChanged hands a subscriber.
