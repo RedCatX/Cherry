@@ -700,24 +700,28 @@ class RttiClassType : Rtti
         return super.isSameType(other) && other.name == name;
     }
 
-    bool isBaseOf(immutable(RttiClassType) derived) pure const nothrow
+   /**
+    * Whether derived inherits from this class, or implements this interface, directly or
+    * by way of others.  A class is not its own base.
+    *
+    * Every value read as something more general than it was stored as comes through here,
+    * so nothing is allocated on the way up.
+    */
+    bool isBaseOf(immutable(RttiClassType) derived) pure const nothrow @nogc
     {
-        immutable(RttiClassType)[] stack;
-        foreach (base; derived.baseTypes)
-            stack ~= base;
-
-        while (stack.length > 0)
-        {
-            immutable(RttiClassType) baseClass = stack[stack.length - 1];
-            if (isSameType(baseClass))
+        foreach (base; derived._baseTypes)
+            if (isSameClass(base) || isBaseOf(base))
                 return true;
 
-            --stack.length;
-            foreach (base; baseClass.baseTypes)
-                stack ~= base;
-        }
-
         return false;
+    }
+
+    // isSameType for two classes, which have their type and their size in common anyway.
+    // There is nearly always one instance for a class, but not for what was built during
+    // compilation, and then it takes the name to tell.
+    private bool isSameClass(immutable(RttiClassType) other) pure const nothrow @nogc
+    {
+        return this is other || (other._qualifiers == _qualifiers && other._name == _name);
     }
 
     @property immutable(RttiClassType) baseClass() pure const nothrow
@@ -1298,6 +1302,42 @@ unittest
 
     assert(at.baseClass.isSameType(xt));
     assert(bt.baseClass.isSameType(at));
+}
+
+unittest
+{
+    interface Named {}
+    interface Titled : Named {}
+    interface Other {}
+
+    static class Bottom {}
+    static class Middle : Bottom, Titled {}
+    static class Top : Middle, Other {}
+    static class Aside : Bottom {}
+
+    auto top = getRtti!Top;
+
+    // All the way up, by classes and by interfaces, those of a base class included.
+    assert(getRtti!Middle.isBaseOf(top));
+    assert(getRtti!Bottom.isBaseOf(top));
+    assert(getRtti!Object.isBaseOf(top));
+    assert(getRtti!Other.isBaseOf(top));
+    assert(getRtti!Titled.isBaseOf(top));
+    assert(getRtti!Named.isBaseOf(top));
+
+    // Not down, not sideways, and not itself.
+    assert(!top.isBaseOf(getRtti!Bottom));
+    assert(!top.isBaseOf(top));
+    assert(!getRtti!Aside.isBaseOf(top));
+    assert(!getRtti!Other.isBaseOf(getRtti!Middle));
+    assert(!getRtti!Object.isBaseOf(getRtti!Object));
+
+    // Another instance for the same class is that class all the same.
+    auto again = makeRtti!Bottom();
+    assert(again !is getRtti!Bottom);
+    assert(again.isBaseOf(top));
+    assert(getRtti!Bottom.isBaseOf(makeRtti!Top()));
+    assert(!makeRtti!Aside().isBaseOf(top));
 }
 
 unittest
