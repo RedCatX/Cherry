@@ -6,7 +6,7 @@
   <lib>1</lib>
   <subsystem>2</subsystem>
   <multiobj>0</multiobj>
-  <singleFileCompilation>0</singleFileCompilation>
+  <singleFileCompilation>2</singleFileCompilation>
   <oneobj>0</oneobj>
   <mscoff>1</mscoff>
   <trace>0</trace>
@@ -132,7 +132,7 @@
   <lib>1</lib>
   <subsystem>2</subsystem>
   <multiobj>0</multiobj>
-  <singleFileCompilation>0</singleFileCompilation>
+  <singleFileCompilation>2</singleFileCompilation>
   <oneobj>0</oneobj>
   <mscoff>1</mscoff>
   <trace>0</trace>
@@ -258,7 +258,7 @@
   <lib>1</lib>
   <subsystem>2</subsystem>
   <multiobj>0</multiobj>
-  <singleFileCompilation>0</singleFileCompilation>
+  <singleFileCompilation>2</singleFileCompilation>
   <oneobj>0</oneobj>
   <mscoff>0</mscoff>
   <trace>0</trace>
@@ -384,7 +384,7 @@
   <lib>1</lib>
   <subsystem>2</subsystem>
   <multiobj>0</multiobj>
-  <singleFileCompilation>0</singleFileCompilation>
+  <singleFileCompilation>2</singleFileCompilation>
   <oneobj>0</oneobj>
   <mscoff>0</mscoff>
   <trace>0</trace>
