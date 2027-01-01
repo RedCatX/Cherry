@@ -11,8 +11,11 @@ module cherry.ui.controls.border;
  */
 
 import cherry.core.juice.convert : juiceContent;
+import cherry.core.property : Property, PropertyMetadata;
+import cherry.core.rtti : getRtti;
 import cherry.core.value;
-import cherry.platform.render : DrawingContext, Rect, Size, SolidPaint, Stroke, Thickness;
+import cherry.platform.render : DashStyle, DrawingContext, LineCap, Point, Rect, Size, SolidPaint,
+                                Stroke, Thickness;
 import cherry.ui.element;
 import cherry.ui.media.brush : Brush;
 
@@ -220,6 +223,46 @@ class Border : Element
 {
     mixin BorderProperties;
 
+    shared static this()
+    {
+        PropertyMetadata dashMeta;
+        dashMeta.defaultValue = Value(DashStyle.solid);
+        dashMeta.affectsRender = true;
+
+        borderDashProperty = Property.register("borderDash",
+            getRtti!DashStyle(), getRtti!Border(), dashMeta);
+    }
+
+    static immutable(Property) borderDashProperty;
+
+   /**
+    * How the border is broken up along its length, like the dotted frame around what has
+    * the keyboard:
+    * ---
+    * Border { borderBrush: "#000000", borderThickness: 1, borderDash: "dot" }
+    * ---
+    *
+    * Dots are as long as the border is thick and dashes three times that, with a gap of
+    * one thickness after each.  What is behind the surface shows there, and not the
+    * background, which ends where the border begins.
+    *
+    * Dots of a single pixel want square corners.  Past a round one they no longer fall on
+    * whole pixels and run together into a grey line.
+    *
+    * It is for this class only.  The border of a control is drawn by its template, and
+    * that says what it is made of.
+    */
+    @property DashStyle borderDash() const
+    {
+        return getValue(borderDashProperty).get!DashStyle;
+    }
+
+    /// ditto
+    @property void borderDash(DashStyle value)
+    {
+        setValue(borderDashProperty, Value(value));
+    }
+
    /**
     * The element inside, or null for none.  Assigning one replaces the one that
     * was there, and `detach()` on it leaves the border empty.
@@ -295,7 +338,7 @@ protected:
     override void onRender(DrawingContext context)
     {
         paintBorder(context, Size(actualWidth, actualHeight),
-                    background, borderBrush, borderThickness, cornerRadius);
+                    background, borderBrush, borderThickness, cornerRadius, borderDash);
     }
 
 private:
@@ -314,7 +357,8 @@ private:
  * a heavier bottom than top; and a stroke straddles the line it is given,
  * putting half its width outside the rectangle and therefore outside the room
  * the layout granted.  Four filled bands sit exactly where they are told.  They
- * have no corners to round, and so the fill between them has none either.
+ * have no corners to round, and so the fill between them has none either.  Only where
+ * it is broken up each of them is a line along its middle, as long as the band.
  *
  * A border of one thickness is a stroke, pulled in by half its width so that it
  * lands inside the surface.  The radius follows it in, and the fill further in
@@ -322,10 +366,11 @@ private:
  *
  * Where both are of one colour they are one shape.  Apart, each of them covers the
  * pixels between them in part only, and along a round corner what is behind would be
- * seen there as a fine line.
+ * seen there as a fine line.  Not so with gaps in the border, which are there to be seen.
  */
 package void paintBorder(DrawingContext context, Size size, Brush background,
-                         Brush borderBrush, Thickness border, float radius)
+                         Brush borderBrush, Thickness border, float radius,
+                         DashStyle dash = DashStyle.solid)
 {
     if (!(size.width > 0) || !(size.height > 0))
         return;
@@ -344,7 +389,8 @@ package void paintBorder(DrawingContext context, Size size, Brush background,
                                 size.height - border.vertical);
         immutable corner = even ? atLeastZero(radius - border.left) : 0;
 
-        if (corner > 0 && !inside.empty && isOneColor(background, borderBrush))
+        if (corner > 0 && !inside.empty && dash == DashStyle.solid
+            && isOneColor(background, borderBrush))
         {
             context.fillRoundedRectangle(Rect(0, 0, size.width, size.height),
                                          radius, radius, background);
@@ -375,27 +421,59 @@ package void paintBorder(DrawingContext context, Size size, Brush background,
         immutable corner = atLeastZero(radius - half);
 
         if (corner > 0)
-            context.drawRoundedRectangle(line, corner, corner, Stroke(borderBrush, width));
+            context.drawRoundedRectangle(line, corner, corner, strokeOf(borderBrush, width, dash));
         else
-            context.drawRectangle(line, Stroke(borderBrush, width));
+            context.drawRectangle(line, strokeOf(borderBrush, width, dash));
 
         return;
+    }
+
+    void paintBand(Rect band, bool isAcross)
+    {
+        immutable length = isAcross ? band.width : band.height;
+        immutable width = isAcross ? band.height : band.width;
+        immutable half = width / 2;
+
+        if (!(width > 0) || !(length > 0))
+            return;
+
+        // The caps at its ends are in the band as well, which so has room for one dot
+        // at least.
+        if (dash == DashStyle.solid || length <= width)
+            context.fillRectangle(band, borderBrush);
+        else if (isAcross)
+            context.drawLine(Point(band.x + half, band.y + half), Point(band.right - half, band.y + half),
+                             strokeOf(borderBrush, width, dash));
+        else
+            context.drawLine(Point(band.x + half, band.y + half), Point(band.x + half, band.bottom - half),
+                             strokeOf(borderBrush, width, dash));
     }
 
     // Top and bottom run the full width; the sides fill what is left between
     // them, so no band overlaps another.
     immutable middle = atLeastZero(size.height - border.vertical);
 
-    if (border.top > 0)
-        context.fillRectangle(Rect(0, 0, size.width, border.top), borderBrush);
-    if (border.bottom > 0)
-        context.fillRectangle(Rect(0, size.height - border.bottom,
-                                   size.width, border.bottom), borderBrush);
-    if (border.left > 0)
-        context.fillRectangle(Rect(0, border.top, border.left, middle), borderBrush);
-    if (border.right > 0)
-        context.fillRectangle(Rect(size.width - border.right, border.top,
-                                   border.right, middle), borderBrush);
+    paintBand(Rect(0, 0, size.width, border.top), true);
+    paintBand(Rect(0, size.height - border.bottom, size.width, border.bottom), true);
+    paintBand(Rect(0, border.top, border.left, middle), false);
+    paintBand(Rect(size.width - border.right, border.top, border.right, middle), false);
+}
+
+/*
+ * A line for a border.  The caps are what a dot consists of, see DashStyle, and they
+ * take half a thickness off the gaps at either side.
+ */
+private Stroke strokeOf(Brush brush, float width, DashStyle dash)
+{
+    auto stroke = Stroke(brush, width);
+
+    if (dash != DashStyle.solid)
+    {
+        stroke.dashStyle = dash;
+        stroke.startCap = stroke.dashCap = stroke.endCap = LineCap.square;
+    }
+
+    return stroke;
 }
 
 private bool isOneColor(Brush one, Brush other)
@@ -574,6 +652,66 @@ unittest
 
 unittest
 {
+    // A border with gaps is a stroke with square caps, or there would be no dots to see.
+    auto border = new Border;
+    border.borderBrush = new SolidColorBrush(Color.black);
+    border.borderThickness = Thickness(2);
+    assert(paint(border, 100, 50).entries[0].stroke.hasPlainShape);
+
+    border.borderDash = DashStyle.dot;
+    auto dotted = paint(border, 100, 50);
+    assert(dotted.entries.length == 1 && dotted.entries[0].kind == Kind.drawRectangle);
+    assert(dotted.entries[0].rect == Rect(1, 1, 98, 48));
+    assert(dotted.entries[0].stroke.dashStyle == DashStyle.dot);
+    assert(dotted.entries[0].stroke.dashCap == LineCap.square);
+
+    border.cornerRadius = 6;
+    auto rounded = paint(border, 100, 50);
+    assert(rounded.entries[0].kind == Kind.drawRoundedRectangle);
+    assert(rounded.entries[0].stroke.dashStyle == DashStyle.dot);
+
+    // The gaps are to be seen in the colour of the fill as well, so the two stay apart.
+    border.background = new SolidColorBrush(Color.black);
+    auto black = paint(border, 100, 50);
+    assert(black.entries.length == 2 && black.entries[0].rect == Rect(2, 2, 96, 46));
+    assert(black.entries[1].stroke.dashStyle == DashStyle.dot);
+}
+
+unittest
+{
+    // With sides of their own each is a line, caps and all in the room of its band.
+    auto border = new Border;
+    border.borderBrush = new SolidColorBrush(Color.black);
+    border.borderThickness = Thickness(1, 2, 3, 4);
+    border.borderDash = DashStyle.dash;
+
+    auto context = paint(border, 100, 50);
+    assert(context.entries.length == 4);
+
+    static immutable Point[2][4] ends = [[Point(1, 1), Point(99, 1)], [Point(2, 48), Point(98, 48)],
+                                         [Point(0.5f, 2.5f), Point(0.5f, 45.5f)],
+                                         [Point(98.5f, 3.5f), Point(98.5f, 44.5f)]];
+
+    foreach (i, width; [2, 4, 1, 3])
+    {
+        auto entry = context.entries[i];
+        assert(entry.kind == Kind.line && entry.from == ends[i][0] && entry.to == ends[i][1]);
+        assert(entry.stroke.thickness == width && entry.stroke.dashStyle == DashStyle.dash);
+        assert(entry.stroke.startCap == LineCap.square && entry.stroke.endCap == LineCap.square);
+    }
+
+    // One side is a dotted line, and as much of one as there is room for.
+    border.borderThickness = Thickness(0, 0, 0, 4);
+    border.borderDash = DashStyle.dot;
+    assert(paint(border, 100, 50).entries.length == 1);
+
+    auto narrow = paint(border, 3, 50);
+    assert(narrow.entries.length == 1 && narrow.entries[0].kind == Kind.fillRectangle);
+    assert(narrow.entries[0].rect == Rect(0, 46, 3, 4));
+}
+
+unittest
+{
     // A radius is a length, and the refusal leaves what was there alone.
     auto border = new Border;
 
@@ -600,6 +738,10 @@ unittest
 
     border.cornerRadius = 4;
     assert(border.isMeasureValid && !border.isVisualValid, "a corner takes no room");
+    border.updateLayout();
+
+    border.borderDash = DashStyle.dot;
+    assert(border.isMeasureValid && !border.isVisualValid, "and neither does a gap");
     border.updateLayout();
 
     border.background = new SolidColorBrush(Color.white);
@@ -679,7 +821,7 @@ version (unittest)
                      background: "#ffffff",
                      borderThickness: "1,1,1,2",
                      padding: "12, 5",
-                     Border => inside { cornerRadius: 3, borderBrush: @background }
+                     Border => inside { cornerRadius: 3, borderBrush: @background, borderDash: "dot" }
                  }`,
                 "t.juice", __LINE__));
         }
@@ -694,4 +836,5 @@ unittest
     assert(card.borderThickness == Thickness(1, 1, 1, 2) && card.padding == Thickness(12, 5));
     assert(card.inside.cornerRadius == 3);
     assert(card.inside.borderBrush is card.background && card.background !is null);
+    assert(card.inside.borderDash == DashStyle.dot && card.borderDash == DashStyle.solid);
 }
