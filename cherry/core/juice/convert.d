@@ -18,6 +18,13 @@ module cherry.core.juice.convert;
  * converters it needs belongs here, wrapping the same `fromJuice` methods
  * juiceLiteral reaches at compile time.
  *
+ * What generated code calls for nearly every line of the markup is marked
+ * `pragma(inline, false)`.  All of that code is one function, the constructor, and
+ * for a theme it has thousands of lines.  The time dmd takes for a function grows
+ * much faster than its length, and with all of these put into it a release build
+ * of AeroTheme did not end within ten minutes.  It runs once, so a call more or
+ * less is nothing.
+ *
  * It is the only module of the package that knows the framework exists.
  */
 
@@ -390,7 +397,7 @@ template juiceLiteral(T, string lexeme)
     else static if (how == JuiceConversion.fromJuice)
     {
         static if (is(T == class) || is(T == interface))
-            @property T juiceLiteral() { return T.fromJuice(raw); }
+            pragma(inline, false) @property T juiceLiteral() { return T.fromJuice(raw); }
         else
             enum T juiceLiteral = T.fromJuice(raw);
     }
@@ -407,7 +414,7 @@ template juiceLiteral(T, string lexeme)
         // there is instead is Value's union storage, which CTFE will not write
         // through; the reference branch above takes this same shape, for its
         // own reason.
-        @property T juiceLiteral() { return Value(raw); }
+        pragma(inline, false) @property T juiceLiteral() { return Value(raw); }
     }
     else
     {
@@ -438,6 +445,7 @@ template juiceLiteral(T, string lexeme)
  * window is built rather than when it is compiled.  A lexeme keeps the
  * compile-time guarantee; a value never had one to lose.
  */
+pragma(inline, false)
 T juiceValue(T, R)(R source)
 {
     enum how = juiceConversion!(T, R);
@@ -632,6 +640,7 @@ private template isHeard(Owner, string path, bool isOwnerHeard = false)
 
 /// Gives a property the value of a literal, or says in a description that it is
 /// to have it.
+pragma(inline, false)
 void juiceGive(string property, string lexeme, R)(R receiver)
 {
     alias C = juiceDescribed!R;
@@ -648,6 +657,7 @@ void juiceGive(string property, string lexeme, R)(R receiver)
 }
 
 /// ditto, with a value that is there already
+pragma(inline, false)
 void juiceGiveBuilt(string property, R, V)(R receiver, V value)
 {
     alias C = juiceDescribed!R;
@@ -665,6 +675,7 @@ void juiceGiveBuilt(string property, R, V)(R receiver, V value)
 
 /// ditto, with an array.  Where it is not kept as a value each control gets an
 /// array of its own.
+pragma(inline, false)
 void juiceGiveArray(string property, R, Make)(R receiver, Make make)
 {
     alias C = juiceDescribed!R;

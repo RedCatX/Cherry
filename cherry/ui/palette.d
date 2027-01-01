@@ -80,12 +80,15 @@ final class Palette
         "controlText",   "controlTextHot",   "controlTextPressed",   "controlTextDisabled"
     ];
 
+    // Written once for every colour of a theme, and all of them in one function: see
+    // convert.d on why they are kept out of it.
     static foreach (i, name; names)
     {
         mixin("/// The brush of this name, or null where it has been left open.
                @property Brush ", name, "() pure nothrow @nogc { return _brushes[", i, "]; }
 
                /// ditto
+               pragma(inline, false)
                @property void ", name, "(Brush value) { put(", i, ", value); }");
     }
 
@@ -285,6 +288,7 @@ struct DeclaredColors(Colors)
                }
 
                /// ditto
+               pragma(inline, false)
                @property void ", __traits(identifier, color), "(Brush value)
                {
                    _palette.putDeclared!Colors(", i, ", value);
