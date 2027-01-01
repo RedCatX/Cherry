@@ -7,11 +7,11 @@ module cherry.platform.win32.d2d1;
  *
  * Two ABI rules observed here:
  *  - C++ instance methods returning aggregates (GetSize, GetPixelFormat,
- *    GetColor, ...) return them through a hidden pointer on Win64 even when
- *    the struct is small; such methods are declared with an explicit
- *    out-pointer parameter, matching the C interface in d2d1.h.
+ *    GetColor, ...) return them through a hidden pointer even when the struct
+ *    is small, on Win32 as well as on Win64; such methods are declared with an
+ *    explicit out-pointer parameter, matching the C interface in d2d1.h.
  *  - Small structs passed by value (D2D1_POINT_2F in DrawLine) follow the
- *    regular Win64 by-value rules, which DMD implements.
+ *    regular by-value rules of either, which DMD implements.
  *
  * Interfaces that the renderer never touches are declared as void* in
  * parameter lists; only the vtable slot order of the interfaces we DO call
@@ -189,11 +189,11 @@ enum D2D1_LAYER_OPTIONS_NONE = 0;
 /*
  * The layout here is ABI, exactly as a vtable's order is: PushLayer is handed
  * a pointer to one of these and reads the fields by their offsets.  The two
- * pointers are what make it worth checking rather than eyeballing -- each of
- * them pulls the alignment to eight and leaves a hole behind it that has to
- * fall in the same place the C compiler put it.  The asserts below are the
- * check, and they are why a mistake here is a build error instead of a window
- * full of noise.
+ * pointers are what make it worth checking rather than eyeballing -- on Win64
+ * each of them pulls the alignment to eight and leaves a hole behind it that
+ * has to fall in the same place the C compiler put it, and on Win32 there are
+ * no holes at all.  The asserts below are the check, and they are why a mistake
+ * here is a build error instead of a window full of noise.
  */
 struct D2D1_LAYER_PARAMETERS
 {
@@ -206,14 +206,28 @@ struct D2D1_LAYER_PARAMETERS
     int               layerOptions;       // D2D1_LAYER_OPTIONS
 }
 
-static assert(D2D1_LAYER_PARAMETERS.sizeof == 72);
-static assert(D2D1_LAYER_PARAMETERS.contentBounds.offsetof == 0);
-static assert(D2D1_LAYER_PARAMETERS.geometricMask.offsetof == 16);
-static assert(D2D1_LAYER_PARAMETERS.maskAntialiasMode.offsetof == 24);
-static assert(D2D1_LAYER_PARAMETERS.maskTransform.offsetof == 28);
-static assert(D2D1_LAYER_PARAMETERS.opacity.offsetof == 52);
-static assert(D2D1_LAYER_PARAMETERS.opacityBrush.offsetof == 56);
-static assert(D2D1_LAYER_PARAMETERS.layerOptions.offsetof == 64);
+version (Win64)
+{
+    static assert(D2D1_LAYER_PARAMETERS.sizeof == 72);
+    static assert(D2D1_LAYER_PARAMETERS.contentBounds.offsetof == 0);
+    static assert(D2D1_LAYER_PARAMETERS.geometricMask.offsetof == 16);
+    static assert(D2D1_LAYER_PARAMETERS.maskAntialiasMode.offsetof == 24);
+    static assert(D2D1_LAYER_PARAMETERS.maskTransform.offsetof == 28);
+    static assert(D2D1_LAYER_PARAMETERS.opacity.offsetof == 52);
+    static assert(D2D1_LAYER_PARAMETERS.opacityBrush.offsetof == 56);
+    static assert(D2D1_LAYER_PARAMETERS.layerOptions.offsetof == 64);
+}
+else
+{
+    static assert(D2D1_LAYER_PARAMETERS.sizeof == 60);
+    static assert(D2D1_LAYER_PARAMETERS.contentBounds.offsetof == 0);
+    static assert(D2D1_LAYER_PARAMETERS.geometricMask.offsetof == 16);
+    static assert(D2D1_LAYER_PARAMETERS.maskAntialiasMode.offsetof == 20);
+    static assert(D2D1_LAYER_PARAMETERS.maskTransform.offsetof == 24);
+    static assert(D2D1_LAYER_PARAMETERS.opacity.offsetof == 48);
+    static assert(D2D1_LAYER_PARAMETERS.opacityBrush.offsetof == 52);
+    static assert(D2D1_LAYER_PARAMETERS.layerOptions.offsetof == 56);
+}
 
 // ----------------------------------------------------------------- GUIDs --
 
@@ -333,8 +347,8 @@ interface ID2D1LinearGradientBrush : ID2D1Brush
 extern (Windows):
     void SetStartPoint(D2D1_POINT_2F startPoint);
     void SetEndPoint(D2D1_POINT_2F endPoint);
-    // Both of these return D2D1_POINT_2F by value in C++, which on Win64 means
-    // a hidden out-pointer -- the rule the banner at the top of this file is
+    // Both of these return D2D1_POINT_2F by value in C++, which means a hidden
+    // out-pointer -- the rule the banner at the top of this file is
     // about.  Declared with the pointer and never called: the framework sets
     // the ends on every fill and has no reason to read them back.
     void GetStartPoint(D2D1_POINT_2F* result);

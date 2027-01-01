@@ -8,7 +8,7 @@ module cherry.platform.win32.dwrite;
  * The same two ABI rules d2d1.d observes apply here, and neither bites: no
  * method of these four interfaces returns an aggregate by value, and the one
  * struct passed by value (DWRITE_TEXT_RANGE, eight bytes) follows the regular
- * Win64 rules that DMD implements.
+ * rules that DMD implements, on Win32 as well as on Win64.
  *
  * Interfaces that the text service never touches are declared as void* in
  * parameter lists, as in d2d1.d.  What must NOT be simplified is the number of
