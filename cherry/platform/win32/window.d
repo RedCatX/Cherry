@@ -14,6 +14,11 @@ pragma(lib, "user32");
 pragma(lib, "gdi32");
 pragma(lib, "dwmapi");
 
+// For colors.d, which asks for it in vain: in a static library each of its functions is an
+// object of its own, and the one that reads the registry does not say what it needs.  This
+// module is in every program that has a window.
+pragma(lib, "advapi32");
+
 // Not in druntime's headers.
 private enum LPARAM ENDSESSION_LOGOFF_ = 0x80000000;
 private extern (Windows) HRESULT DwmSetWindowAttribute(HWND hwnd, DWORD attribute,
