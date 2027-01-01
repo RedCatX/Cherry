@@ -8,6 +8,7 @@ module cherry.ui.repaint_test;
 
 version (unittest):
 
+import cherry.core.binding;
 import cherry.core.juice.compiler : JuiceCompiler;
 import cherry.core.property : Property, PropertyMetadata;
 import cherry.core.rtti : getRtti;
@@ -16,8 +17,11 @@ import cherry.core.threading.testing : withDispatcher;
 import cherry.core.value : Value;
 import cherry.platform.eventloop : ManualEventLoop;
 import cherry.platform.render;
+import cherry.ui.controls.border : Border;
 import cherry.ui.controls.scrollpresenter : ScrollPresenter;
 import cherry.ui.controls.scrollviewer : ScrollBarMode, ScrollViewer;
+import cherry.ui.controls.stackpanel : StackPanel;
+import cherry.ui.controls.textblock : TextBlock;
 import cherry.ui.element : Element, HorizontalAlignment, TestContainer, VerticalAlignment;
 import cherry.ui.layout : LayoutManager;
 import cherry.ui.media.brush : Brush, LinearGradientBrush, SolidColorBrush;
@@ -1220,4 +1224,110 @@ unittest
         GC.collect();
         assert(s_gone >= 100);
     });
+}
+
+/// Something plain that brushes go by.
+class Paints
+{
+    mixin Bindable!(Color, "tint",
+                    Point, "end");
+}
+
+/// Markup in which brushes follow something else, each in another place.
+class Painted : StackPanel
+{
+    Border    flat, ramp;
+    TextBlock letters;
+    Framed    framed;
+    Paints    paints;
+
+    this(Paints paints)
+    {
+        this.paints = paints;
+
+        mixin(JuiceCompiler.loadFromText(q{Painted {
+            Border => flat { height: 10, background: SolidColorBrush { color: @{ paints.tint } } },
+            Border => ramp { height: 10, background: LinearGradientBrush { end: @{ paints.end } } },
+            Border {
+                height: 10,
+                TextBlock.foreground: SolidColorBrush { color: @{ paints.tint } },
+                TextBlock => letters { text: "text" }
+            },
+            Framed => framed { height: 10, frame: Pen { brush: SolidColorBrush { color: @{ paints.tint } } } },
+            Border { height: 10, background: "#123456" }
+        }}, "painted.juice", __LINE__));
+    }
+}
+
+unittest
+{
+    // A brush in markup that follows something else takes the picture along.
+    withDispatcher((shared(Dispatcher) d, ManualEventLoop loop) {
+        auto r = Rows.make(0);
+        auto paints = new Paints;
+        paints.tint = Color.white;
+        auto painted = new Painted(paints);
+        r.window.window.content = painted;
+        r.rows.length = 5;
+        r.settle();
+        assert(r.drawn is null);
+
+        paints.tint = Color.black;
+        assert(r.drawn == [0, 2, 3]);
+        assert((cast(SolidColorBrush) painted.flat.background).color == Color.black);
+        paints.tint = Color.black;
+        assert(r.drawn is null);
+
+        paints.end = Point(1, 1);
+        assert(r.drawn == [1]);
+
+        // One that is replaced by a brush from elsewhere does so no longer.
+        painted.flat.background = new SolidColorBrush(Color.white);
+        r.settle();
+        paints.tint = Color.white;
+        assert(r.drawn == [2, 3]);
+    });
+}
+
+unittest
+{
+    // Every thread looks after the windows of its own, all of them at the same time.
+    import core.thread : Thread;
+    import cherry.core.threading.testing : releaseAmbientDispatcher;
+
+    auto frozen = new SolidColorBrush(Color.white);
+    frozen.freeze();
+
+    static void show(SolidColorBrush frozen)
+    {
+        // Of the thread, and gone with it.
+        scope (exit) releaseAmbientDispatcher();
+
+        auto r = Rows.make(4);
+        auto brush = new SolidColorBrush(Color.white);
+        auto pen = new Pen(frozen, 1);
+        auto framed = new Framed;
+        framed.frame = pen;
+        r.rows[0].background = frozen;
+        r.rows[1].background = brush;
+        r.rows[3].child = framed;
+        r.settle();
+
+        foreach (i; 0 .. 200)
+        {
+            brush.color = i % 2 ? Color.white : Color.black;
+            assert(r.drawn == [1]);
+            pen.thickness = 1 + i % 2;
+            assert(r.drawn == (i ? [3] : null), "the first one is what it was");
+            assert(r.drawn is null, "whatever the others are doing");
+        }
+    }
+
+    Thread[] threads;
+    foreach (i; 0 .. 3)
+        threads ~= new Thread({ show(frozen); });
+    foreach (thread; threads)
+        thread.start();
+    foreach (thread; threads)
+        thread.join();
 }
