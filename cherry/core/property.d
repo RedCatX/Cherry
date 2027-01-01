@@ -1056,7 +1056,7 @@ private:
     // the only things that can change an answer already given.
     shared static uint         s_revision;
 
-    ulong[string]              _propertyByName;
+    uint[string]               _propertyByName;
     PropertyContainer[]        _properties;
 }
 

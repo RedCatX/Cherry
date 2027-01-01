@@ -457,7 +457,11 @@ struct Value
         result._typeinfo = cast(Rtti) type;
         result._value = ValueStorage.init;
 
-        auto p = result._value.data.ptr;
+        // On Win32 a real does not fit into the storage.
+        if (type.size > result._value.data.length)
+            result._value.heap = new ubyte[type.size];
+
+        auto p = result.ptr;
 
         if (toFloat)
         {
