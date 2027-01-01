@@ -1,5 +1,8 @@
 module cherry.ui.palette;
 
+import std.algorithm.searching : canFind;
+import std.traits : getUDAs;
+
 import cherry.core.binding : constant;
 import cherry.platform.render : SolidPaint;
 import cherry.ui.media.brush : Brush;
@@ -29,6 +32,17 @@ import cherry.ui.media.brush : Brush;
  *     palette: { buttonBackgroundHot: "#c42b1c", buttonTextHot: "#ffffff" }
  * }
  * ---
+ *
+ * **The names are those that many controls share**, and there are no others.  What
+ * only one control or one theme paints with it declares itself, see `like`, and a
+ * palette keeps it under the name of that class:
+ * ---
+ * palette: { accent: "#0067c0", Rating.star: "#ffaa00" }
+ * ...
+ * background: @palette.Rating.star
+ * ---
+ * So a control that Cherry has never heard of has colours like all the others, and
+ * nothing has to be changed here for it.
  *
  * **It can be filled in until it is used** and is frozen from then on, along with
  * its brushes, each of which already is once it has been put here.  Another look
@@ -83,6 +97,18 @@ final class Palette
                @property void ", name, "(Brush value) { put(", i, ", value); }");
     }
 
+   /**
+    * The colours that a class has declared for itself, each under its name there.
+    * ---
+    * palette.of!Rating.star = new SolidColorBrush(Color.white);
+    * ---
+    */
+    @property DeclaredColors!(Owner.Colors) of(Owner)() pure nothrow @nogc
+    if (is(Owner.Colors == struct))
+    {
+        return DeclaredColors!(Owner.Colors)(this);
+    }
+
     /// Whether it stays as it is from now on.
     @property bool isFrozen() const pure nothrow @nogc
     {
@@ -120,8 +146,17 @@ final class Palette
 
             auto whole = new Palette;
 
-            foreach (i, brush; _brushes)
-                whole._brushes[i] = brush is null ? under._brushes[i] : brush;
+            whole._brushes = filled(_brushes, under._brushes);
+
+            // Nobody writes to these any more, so they need not be copied.
+            foreach (colors, brushes; under._declared)
+                whole._declared[colors] = brushes;
+
+            foreach (colors, brushes; _declared)
+            {
+                auto below = colors in under._declared;
+                whole._declared[colors] = below is null ? brushes : filled(brushes, *below);
+            }
 
             whole.freeze();
 
@@ -129,7 +164,8 @@ final class Palette
         }
     }
 
-    /// Whether it has a colour for everything.
+    /// Whether it has a colour for every name of its own.  What classes have declared is
+    /// no part of that, as there is always something to take in its place.
     @property bool isWhole() const pure nothrow @nogc
     {
         foreach (brush; _brushes)
@@ -156,22 +192,132 @@ final class Palette
 private:
     void put(size_t index, Brush value)
     {
+        prepare(value);
+        _brushes[index] = value;
+    }
+
+    void putDeclared(Colors)(size_t index, Brush value)
+    {
+        prepare(value);
+
+        if (typeid(Colors) !in _declared)
+            _declared[typeid(Colors)] = new Brush[Colors.tupleof.length];
+
+        _declared[typeid(Colors)][index] = value;
+    }
+
+    Brush declared(Colors)(size_t index)
+    {
+        auto brushes = typeid(Colors) in _declared;
+        return brushes is null ? null : (*brushes)[index];
+    }
+
+    /// Before a brush is put in.
+    void prepare(Brush value)
+    {
         if (_isFrozen)
             throw new Exception("A palette is frozen once it is used and cannot be changed.");
 
         if (value !is null)
             value.freeze();
+    }
 
-        _brushes[index] = value;
+    /// Some brushes, with others where there are none.
+    static Brush[] filled(Brush[] brushes, Brush[] under)
+    {
+        auto all = brushes.dup;
+
+        foreach (i, ref brush; all)
+            if (brush is null)
+                brush = under[i];
+
+        return all;
     }
 
     Brush[names.length] _brushes;
     bool                _isFrozen;
 
+    // What classes have declared, as far as it is named here: by the struct it is
+    // declared in, in the order it has there.
+    Brush[][TypeInfo_Struct] _declared;
+
     // What it has come to over other palettes.  There are as many of those as a
     // program has themes and modes, and threads with windows.  The only thing here
     // that is written once it is frozen, and that under a lock.
     Palette[Palette]    _over;
+}
+
+/**
+ * Names the colour of a palette that is taken for one a class has declared, as long as
+ * nobody has given that one a brush.
+ *
+ * Declaring colours takes a struct named `Colors` in the class, with a field for each
+ * of them.  It is there for its names, and nobody makes one:
+ * ---
+ * class Rating : Control
+ * {
+ *     static struct Colors
+ *     {
+ *         @like("accent")       Brush star;
+ *         @like("buttonBorder") Brush empty;
+ *         Brush glow;
+ *     }
+ * }
+ * ---
+ * A theme that knows the control says what they are in its palettes, `Rating.star:
+ * "#ffaa00"`, and one that does not still has an accent for the stars.  The same goes
+ * for the colours of a contrast theme.  Without a `like` there is no brush until
+ * somebody has named it, and nothing is painted.
+ *
+ * A theme declares what only its own styles paint with in the same way.
+ */
+struct like
+{
+    /// One of Palette.names.
+    string color;
+}
+
+/// The colours that a class has declared, as they are in one palette; see Palette.of.
+struct DeclaredColors(Colors)
+{
+    static foreach (i, color; Colors.tupleof)
+    {
+        static assert(is(typeof(color) == Brush), "`" ~ __traits(identifier, color)
+                      ~ "` is declared as a colour and has to be a Brush");
+
+        mixin("/// The brush of this name, or the one there is in its place.
+               @property Brush ", __traits(identifier, color), "()
+               {
+                   auto brush = _palette.declared!Colors(", i, ");
+                   return brush is null ? ", standIn!color, " : brush;
+               }
+
+               /// ditto
+               @property void ", __traits(identifier, color), "(Brush value)
+               {
+                   _palette.putDeclared!Colors(", i, ", value);
+               }");
+    }
+
+private:
+    /// What is taken for a colour without a brush, as D.
+    template standIn(alias color)
+    {
+        alias likes = getUDAs!(color, like);
+
+        static if (likes.length == 0)
+            enum standIn = "null";
+        else
+        {
+            static assert(likes.length == 1 && Palette.names.canFind(likes[0].color),
+                          "`" ~ __traits(identifier, color) ~ "` has to be like one colour of a"
+                          ~ " palette, and `" ~ likes[0].color ~ "` is none");
+
+            enum standIn = "_palette." ~ likes[0].color;
+        }
+    }
+
+    Palette _palette;
 }
 
 unittest
@@ -253,6 +399,77 @@ unittest
     auto late = new SolidColorBrush;
     assertThrown(palette.window = late);
     assert(!late.isFrozen);
+}
+
+unittest
+{
+    import std.exception : assertThrown;
+    import cherry.platform.render : Color;
+    import cherry.ui.media.brush : SolidColorBrush;
+
+    // What a class has declared, without a word about it in here.
+    static class Rating
+    {
+        static struct Colors
+        {
+            @like("accent") Brush star;
+            @like("text")   Brush empty;
+            Brush glow;
+        }
+    }
+
+    static class Stars : Rating { }
+    static class Dial { static struct Colors { Brush glow; } }
+
+    auto white = new SolidColorBrush(Color.white), black = new SolidColorBrush(Color.black);
+    auto red = new SolidColorBrush(Color.rgb(1, 0, 0));
+
+    // As long as there is no brush for it, the one it is like is taken.
+    auto theme = new Palette;
+    assert(theme.of!Rating.star is null);
+    theme.accent = black;
+    assert(theme.of!Rating.star is black && theme.of!Rating.glow is null);
+
+    // The same name in another class is another colour, and a derived class has those of
+    // its base.
+    theme.of!Rating.glow = white;
+    assert(white.isFrozen && theme.of!Rating.glow is white);
+    assert(theme.of!Dial.glow is null && theme.of!Stars.glow is white);
+
+    // Over another palette one by one, like all the others.
+    auto own = new Palette;
+    own.of!Rating.star = red;
+    own.of!Dial.glow = red;
+
+    auto both = own.over(theme);
+    assert(both.of!Rating.star is red && both.of!Rating.glow is white && both.of!Dial.glow is red);
+    assert(both.accent is black && both.of!Rating.empty is null);
+
+    // And neither of the two has got anything from the other.
+    assert(own.of!Rating.glow is null && own.of!Rating.empty is null);
+    assert(theme.of!Rating.star is black && theme.of!Dial.glow is null);
+
+    // What it is like may come from the upper one as well, but a name goes first.
+    auto blue = new Palette;
+    blue.accent = white;
+    assert(blue.over(theme).of!Rating.star is white && blue.over(both).of!Rating.star is red);
+
+    // Frozen is frozen.
+    assertThrown(both.of!Rating.star = white);
+    assertThrown(theme.of!Dial.glow = white);
+
+    // What the build refuses.
+    static class Wrong(T, string name)
+    {
+        static struct Colors { @like(name) T tint; }
+    }
+
+    static assert( __traits(compiles, { theme.of!(Wrong!(Brush, "accent")).tint = white; }));
+    static assert(!__traits(compiles, { theme.of!(Wrong!(Brush, "acent")).tint = white; }));
+    static assert(!__traits(compiles, { theme.of!(Wrong!(Brush, "isDark")).tint = white; }));
+    static assert(!__traits(compiles, { theme.of!(Wrong!(Color, "accent")).tint = Color.white; }));
+    static assert(!__traits(compiles, theme.of!Rating.stra));
+    static assert(!__traits(compiles, theme.of!Object));
 }
 
 unittest
