@@ -611,8 +611,8 @@ private:
         if (auto solid = cast(SolidPaint) paint)
             return recolor(solid.color);
 
-        if (auto gradient = cast(GradientPaint) paint)
-            return linearGradientBrush(gradient, bounds);
+        if (auto linear = cast(LinearGradientPaint) paint)
+            return linearGradientBrush(linear, bounds);
 
         return null;
     }
@@ -742,7 +742,7 @@ private:
     * That is worth fixing when there is something to measure; it is bounded by
     * how many distinct gradients an application makes, which is small.
     */
-    ID2D1Brush linearGradientBrush(GradientPaint paint, Rect bounds)
+    ID2D1Brush linearGradientBrush(LinearGradientPaint paint, Rect bounds)
     {
         auto key = cast(Object) paint;
         auto cached = key in _gradients;
@@ -780,7 +780,7 @@ private:
     * The placeholder ends are replaced before every fill; what matters at
     * creation is only that they are valid numbers.
     */
-    ID2D1LinearGradientBrush createGradientBrush(GradientPaint paint)
+    ID2D1LinearGradientBrush createGradientBrush(LinearGradientPaint paint)
     {
         auto stops = paint.stops;
         if (stops.length == 0)

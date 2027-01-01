@@ -1042,23 +1042,36 @@ interface SolidPaint : Paint
 }
 
 /**
- * A paint that ramps between colours along a line.
+ * A paint that ramps between colours: the part of it that is the same wherever the
+ * ramp runs, which is for the kinds below to say.
  *
- * **The ends are fractions of what is being filled**, not lengths: (0, 0) is
- * its top left corner and (1, 1) its bottom right, so `start` at (0, 0) and
- * `end` at (0, 1) is top to bottom whatever the shape turns out to be.  That is
- * WPF's RelativeToBoundingBox, and it is the only mode here because the other
- * one is useless to a control whose size the layout decides: a button cannot
+ * **They say it in fractions of what is being filled**, not in lengths: (0, 0) is
+ * its top left corner and (1, 1) its bottom right, whatever the shape turns out to
+ * be.  That is WPF's RelativeToBoundingBox, and it is the only mode here because the
+ * other one is useless to a control whose size the layout decides: a button cannot
  * name its own height in a brush written before it was measured.
- *
- * A ramp can be told how long it is, though, and then it stops there instead of
- * at `end`.  The ends are what gives it a place and a direction still, so 3 long
- * from (0, 1) towards (0, 0) is the lowest three points of whatever it fills.
  *
  * What it costs the backend is that the shape being filled has to reach the
  * paint -- a fill knows its own bounds, so the conversion happens there.
  */
 interface GradientPaint : Paint
+{
+    /// The ramp, in the order it was given.
+    @property const(GradientStop)[] stops() const;
+
+    /// What happens past the ends of the ramp.
+    @property GradientSpread spread() const;
+}
+
+/**
+ * A ramp along a line.  With `start` at (0, 0) and `end` at (0, 1) it goes from top to
+ * bottom.
+ *
+ * It can be told how long it is, though, and then it stops there instead of at `end`.
+ * The ends are what gives it a place and a direction still, so 3 long from (0, 1)
+ * towards (0, 0) is the lowest three points of whatever it fills.
+ */
+interface LinearGradientPaint : GradientPaint
 {
     @property Point start() const;
     /// ditto
@@ -1067,32 +1080,20 @@ interface GradientPaint : Paint
     /// How long the ramp is, in device-independent units, or NaN for one that goes
     /// from one end to the other.
     @property float length() const;
-
-    /// The ramp, in the order it was given.
-    @property const(GradientStop)[] stops() const;
-
-    /// What happens outside the span between the ends.
-    @property GradientSpread spread() const;
 }
 
 /**
  * Where the ramp of a gradient begins and ends on something with these bounds.
  *
- * Here and not in a backend, because it says what the numbers of a GradientPaint
- * mean, and that is the same for all of them.
+ * Here and not in a backend, because it says what the numbers of a gradient mean, and
+ * that is the same for all of them.
  */
-Point[2] rampOf(const GradientPaint paint, Rect bounds)
+Point[2] rampOf(const LinearGradientPaint paint, Rect bounds)
 {
     import std.math : isNaN, sqrt;
 
-    static Point on(Rect bounds, Point fraction)
-    {
-        return Point(bounds.x + fraction.x * bounds.width,
-                     bounds.y + fraction.y * bounds.height);
-    }
-
-    immutable from = on(bounds, paint.start);
-    immutable to = on(bounds, paint.end);
+    immutable from = pointOn(bounds, paint.start);
+    immutable to = pointOn(bounds, paint.end);
     immutable wanted = paint.length;
 
     if (isNaN(wanted))
@@ -1109,9 +1110,15 @@ Point[2] rampOf(const GradientPaint paint, Rect bounds)
     return [from, Point(from.x + across * part, from.y + down * part)];
 }
 
+private Point pointOn(Rect bounds, Point fraction) pure nothrow @nogc
+{
+    return Point(bounds.x + fraction.x * bounds.width,
+                 bounds.y + fraction.y * bounds.height);
+}
+
 unittest
 {
-    static final class Ramp : GradientPaint
+    static final class Ramp : LinearGradientPaint
     {
         this(Point start, Point end, float length = float.nan)
         {

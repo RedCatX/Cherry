@@ -8,7 +8,7 @@ import cherry.core.threading : Dispatcher;
 import cherry.core.threading.testing : withDispatcher;
 import cherry.platform : SystemColors;
 import cherry.platform.eventloop : ManualEventLoop;
-import cherry.platform.render : Color, GradientPaint, Point, Rect, Size, SolidPaint, Thickness;
+import cherry.platform.render : Color, LinearGradientPaint, Point, Rect, Size, SolidPaint, Thickness;
 import cherry.ui.controls.border : Border;
 import cherry.ui.controls.button : Button;
 import cherry.ui.controls.checkbox : CheckBox;
@@ -94,7 +94,7 @@ unittest
     assert(button.borderBrush is palette.controlBorder);
 
     // The shadow along the lower edge is three deep, whatever the height.
-    auto shadow = cast(GradientPaint) button.borderBrush;
+    auto shadow = cast(LinearGradientPaint) button.borderBrush;
     assert(shadow.length == 3 && shadow.start == Point(0, 1) && shadow.stops.length == 2);
 
     host.onMouseMove(50, 35);

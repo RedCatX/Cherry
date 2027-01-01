@@ -15,7 +15,7 @@ import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.platform.render : Color, GradientPaint, GradientSpread, GradientStop,
-                                Paint, Point, SolidPaint;
+                                LinearGradientPaint, Paint, Point, SolidPaint;
 
 /**
  * Something to fill a shape with: a colour, a ramp between colours, and later
@@ -213,7 +213,7 @@ abstract class GradientBrush : Brush, GradientPaint
  * }
  * ---
  */
-class LinearGradientBrush : GradientBrush
+class LinearGradientBrush : GradientBrush, LinearGradientPaint
 {
     shared static this()
     {
@@ -430,13 +430,14 @@ unittest
     // wants to read.
     assert(context.entries[0].color == Color.rgb(0.2, 0.4, 0.6));
     assert(cast(SolidPaint) context.entries[0].paint !is null);
+    assert(cast(GradientPaint) context.entries[0].paint is null);
 
     // A gradient has no one colour, so it says so and is read through its own
     // side of the seam.
     assert(context.entries[1].color == Color.transparent,
            "no single colour stands for a ramp");
 
-    auto seen = cast(GradientPaint) context.entries[1].paint;
+    auto seen = cast(LinearGradientPaint) context.entries[1].paint;
     assert(seen !is null);
     assert(seen.start == Point(0, 0) && seen.end == Point(1, 0), "left to right");
     assert(seen.spread == GradientSpread.repeat);
