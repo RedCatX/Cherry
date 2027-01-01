@@ -53,6 +53,12 @@ struct Subject
         return _trail.follow!path(owner);
     }
 
+    /// ditto, for what a class has declared; see Trail.followOf.
+    auto followOf(DeclaredBy, string name, Owner)(Owner owner)
+    {
+        return _trail.followOf!(DeclaredBy, name)(owner);
+    }
+
 private:
     void note(immutable(Property) property, size_t part)
     {
@@ -141,6 +147,14 @@ struct Watched(T)
             return opDispatch!name;
         else
             return _subject.follow!(path[name.length + 1 .. $])(opDispatch!name);
+    }
+
+    /// Reads what a class has declared from the object at the end of the path that
+    /// keeps it: `followOf!("palette", Rating, "star")`.
+    auto followOf(string path, DeclaredBy, string name)()
+    if (isPropertyOf!(T, firstOfPath(path)))
+    {
+        return _subject.followOf!(DeclaredBy, name)(follow!path);
     }
 
     /// Reads any property, for those attached to the control by others.

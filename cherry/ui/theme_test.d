@@ -20,7 +20,7 @@ import cherry.ui.controls.stackpanel : StackPanel;
 import cherry.ui.controls.textblock : TextBlock;
 import cherry.ui.element : Element;
 import cherry.ui.media.brush : Brush, SolidColorBrush;
-import cherry.ui.palette : Palette;
+import cherry.ui.palette : like, Palette;
 import cherry.ui.style : Style, StyleFor;
 import cherry.ui.templates : Template;
 import cherry.ui.testing : makeWindow;
@@ -328,6 +328,168 @@ unittest
 
     button.palette = null;
     assert(button.background.colorOf == hex("#444444") && button.palette is theme.palette);
+}
+
+/// A control that neither Cherry nor its themes have heard of.
+class Rating : Control
+{
+    static struct Colors
+    {
+        @like("accent")       Brush star;
+        @like("buttonBorder") Brush empty;
+        Brush glow;
+    }
+
+    this()
+    {
+        mixin(JuiceCompiler.loadFromText(`Rating {
+            style: {
+                background: @palette.Rating.star,
+                foreground: @palette.Rating.empty,
+                State { when: @isMouseOver, borderBrush: @palette.Rating.glow }
+                template: {
+                    Border => box {
+                        background: @background,
+                        borderBrush: @borderBrush,
+                        palette: { Rating.glow: "#00ff00" },
+                        Border => inner { height: 20 }
+                    }
+                    State { when: @isEnabled, inner.background: @box.palette.Rating.glow }
+                }
+            }
+        }`, "rating.juice", __LINE__));
+    }
+}
+
+/// A theme that has, with a colour that is of use to nobody but itself.
+class StarTheme : Theme
+{
+    static struct Colors
+    {
+        Brush gloss;
+    }
+
+    this()
+    {
+        mixin(JuiceCompiler.loadFromText(`StarTheme {
+            light: {
+                window: "#ffffff",
+                buttonBorder: "#808080",
+                Rating.star: "#ffaa00",
+                Rating.glow: "#ffeecc",
+                StarTheme.gloss: SolidColorBrush { color: "#abcdef" }
+            },
+            dark: { window: "#000000", Rating.star: "#aa5500" },
+
+            Style { target: Window, background: @palette.StarTheme.gloss }
+        }`, "stars.juice", __LINE__));
+    }
+}
+
+/// Markup of a program.
+class Page(string markup) : StackPanel
+{
+    Rating first, second;
+    Brush  brush;
+    double size = 0;
+
+    void load()()
+    {
+        mixin(JuiceCompiler.loadFromText(markup, "page.juice", __LINE__));
+    }
+
+    this()
+    {
+        load();
+    }
+}
+
+unittest
+{
+    // A control of somebody else has its colours in every theme.
+    SystemColors system;
+    system.accentOnLight = hex("#112233");
+    auto settings = Settings.of(system, new PlainTheme);
+    auto w = makeWindow();
+    auto page = new Page!`{
+        Rating => first {}
+        Rating => second { palette: { Rating.star: "#ff0000", accent: "#0000ff" } }
+        brush: second.palette.Rating.star
+    }`;
+    auto first = page.first, second = page.second;
+    w.window.content = page;
+    w.window.updateLayout();
+
+    // One that does not know it has an accent for the stars, and nothing that glows.
+    assert(first.background is w.window.palette.accent && first.background.colorOf == hex("#112233"));
+    assert(first.foreground is w.window.palette.buttonBorder);
+    w.platform.host.onMouseMove(5, 5);
+    assert(first.isMouseOver && first.borderBrush is null);
+
+    // One that does says what they are.
+    w.window.theme = new StarTheme;
+    assert(first.background.colorOf == hex("#ffaa00") && first.foreground.colorOf == hex("#808080"));
+    assert(first.borderBrush.colorOf == hex("#ffeecc"));
+    assert(w.window.background.colorOf == hex("#abcdef"));
+
+    Theme.mode = ThemeMode.dark;
+    assert(first.background.colorOf == hex("#aa5500") && first.borderBrush is null);
+    assert(w.window.background is null);
+
+    // What the program says of this one goes before both, and is read like anything else.
+    assert(second.background.colorOf == hex("#ff0000") && page.brush is second.background);
+    second.palette = null;
+    assert(second.background is first.background);
+
+    // So does a part that has colours of its own for what is in it.
+    auto box = cast(Border) first.visualChild(0), inner = cast(Border) box.child;
+    assert(inner.background.colorOf == hex("#00ff00"));
+
+    // In a contrast theme there is nothing of what the theme has thought up.
+    system.isContrast = true;
+    system.highlight = hex("#1aebff");
+    Theme.useSystem(system);
+    assert(first.background.colorOf == hex("#1aebff") && first.borderBrush is null);
+    assert(w.window.background is null);
+}
+
+unittest
+{
+    // What the build refuses, each beside the nearest thing that it does not.
+    enum builds(string markup) = __traits(compiles, (new Page!markup).load());
+
+    // In a palette.
+    static assert( builds!`{ palette: { Rating.star: "#ff0000" } }`);
+    static assert(!builds!`{ palette: { Rating.stra: "#ff0000" } }`);
+    static assert(!builds!`{ palette: { Button.star: "#ff0000" } }`);
+    static assert(!builds!`{ palette: { Ratign.star: "#ff0000" } }`);
+    static assert(!builds!`{ palette: { Rating.star: 5 } }`);
+    static assert(!builds!`{ palette: { Rating.star: { color: "#ff0000" } } }`);
+    static assert(!builds!`{ palette: { Rating.star: @background } }`);
+    static assert(!builds!`{ palette: { Rating.star: SolidColorBrush { color: @tint } } }`);
+
+    // Bound to, read once, and in a style and a template.
+    static assert( builds!`{ Rating { background: @palette.Rating.star } }`);
+    static assert(!builds!`{ Rating { background: @palette.Rating.stra } }`);
+    static assert(!builds!`{ Rating { background: @palette.Button.star } }`);
+    static assert(!builds!`{ Rating { background: @palette.Ratign.star } }`);
+    static assert(!builds!`{ Rating { width: @palette.Rating.star } }`);
+    static assert(!builds!`{ Rating { background: @@palette.Rating.star } }`);
+    static assert(!builds!`{ Rating { background: @@palette.accent } }`);
+    static assert( builds!`{ Rating { background: @@second.background } }`);
+
+    static assert( builds!`{ Rating { background: palette.Rating.star } }`);
+    static assert(!builds!`{ Rating { background: palette.Rating.stra } }`);
+
+    static assert( builds!`{ Rating { style: { background: @palette.Rating.star } } }`);
+    static assert(!builds!`{ Rating { style: { background: @palette.Rating.stra } } }`);
+    static assert(!builds!`{ Rating { style: { background: @palette.Button.star } } }`);
+
+    static assert( builds!`{ Rating { template: { Border { background: @palette.Rating.star } } } }`);
+    static assert(!builds!`{ Rating { template: { Border { background: @palette.Rating.stra } } } }`);
+
+    // Only what stays as it is keeps anything for others.
+    static assert(!builds!`{ Rating { background: @second.Rating.star } }`);
 }
 
 unittest

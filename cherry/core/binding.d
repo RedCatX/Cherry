@@ -95,6 +95,14 @@ struct Trail
             return follow!(path[name.length + 1 .. $])(followLink!(name, read)(this, owner));
     }
 
+    /// Reads what a class has declared and the object keeps for it, such as a colour in
+    /// a palette: `palette.of!Rating.star`.
+    auto followOf(DeclaredBy, string name, Owner)(Owner owner)
+    {
+        alias read = (Owner owner) => __traits(getMember, owner.of!DeclaredBy, name);
+        return followLink!(name, read)(this, owner);
+    }
+
     /// Reads a property that is not known by a name, but at run time only.
     Value get(CherryObject source, immutable(Property) property)
     {

@@ -124,6 +124,16 @@ module cherry.core.juice;
  * under exactly the name of its accessor**.  That is what lets the markup name
  * be the D name for an ordinary property, and the registry key for an attached
  * one; see Property.name.
+ *
+ * **In a palette a dotted name is a colour that a class has declared**, and it is
+ * read by the same name:
+ * ---
+ * palette: { accent: "#0067c0", Rating.star: "#ffaa00" }
+ * ...
+ * background: @palette.Rating.star
+ * ---
+ * In D this is `palette.of!Rating.star`, so both are checked by the build.  It works
+ * for any object that keeps something for other classes, see `juiceKeeps`.
  */
 
 public import cherry.core.juice.syntax;

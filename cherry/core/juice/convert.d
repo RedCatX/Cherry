@@ -319,6 +319,9 @@ unittest
     static assert(!juiceIsCopy!Derived, "it may have added something that does change");
     static assert(juiceIsFixed!Fixed && !juiceIsFixed!Changing && !juiceIsFixed!int);
 
+    assert(juiceNotWritable("m.juice", 8, "palette.accent", "Palette")
+           == "m.juice(8): Juice Error: `palette.accent` cannot be written to, as a `Palette` stays as it is;"
+              ~ " to read it takes one `@`");
     assert(juiceFixedBinding("m.juice", 9, "SolidColorBrush", "Palette")
            == "m.juice(9): Juice Error: this `SolidColorBrush` is in a `Palette`, which stays as it is,"
               ~ " so nothing in it can be bound");
@@ -564,6 +567,45 @@ template juiceOwns(R, C)
 enum juiceFitsIn(T, C) = is(C : T) || is(T == Value) || is(C : JuiceElementType!T);
 
 /**
+ * Whether objects of this class keep what other classes have declared, the way a
+ * palette keeps colours for controls: `palette.of!Rating.star` in D is
+ * `palette.Rating.star` in markup.
+ *
+ * Such an object stays as it is once it is used, or nobody would hear of a change.
+ */
+template juiceKeeps(T)
+{
+    static if (is(T == class) && __traits(hasMember, T, "of"))
+        enum juiceKeeps = juiceIsFixed!T && __traits(isTemplate, T.of);
+    else
+        enum juiceKeeps = false;
+}
+
+/// Takes an object that does, so that an expression can be asked whether it is one.
+void juiceKeeper(T)(T object)
+if (juiceKeeps!T)
+{
+}
+
+/// The type of what a path from an object leads to, or void when it leads nowhere.
+template juiceTypeAt(Owner, string path)
+{
+    private enum name = firstOfPath(path);
+
+    static if (!__traits(hasMember, Owner, name))
+        alias juiceTypeAt = void;
+    else
+    {
+        private alias Link = typeof(__traits(getMember, Owner.init, name));
+
+        static if (name.length == path.length)
+            alias juiceTypeAt = Link;
+        else
+            alias juiceTypeAt = juiceTypeAt!(Link, path[name.length + 1 .. $]);
+    }
+}
+
+/**
  * Whether a style or a template can go by a path that starts with a property of
  * the control, and has it listened to down to the last link.
  */
@@ -685,6 +727,13 @@ string juiceFixedBinding(string file, uint line, string type, string holder)
 }
 
 /// ditto
+string juiceNotWritable(string file, uint line, string path, string holder)
+{
+    return juiceError(file, line, "`" ~ path ~ "` cannot be written to, as a `" ~ holder
+                      ~ "` stays as it is; to read it takes one `@`");
+}
+
+/// ditto
 string juiceNotAPart(string file, uint line, string type)
 {
     return juiceError(file, line, "a template is made of elements, and `" ~ type ~ "` is none");
@@ -716,6 +765,8 @@ string juiceNotFollowed(Control, string path)(string file, uint line)
 {
     static if (!__traits(hasMember, Control, firstOfPath(path)))
         return juiceNoMember(file, line, Control.stringof, firstOfPath(path));
+    else static if (is(juiceTypeAt!(Control, path) == void))
+        return juiceNoPath(file, line, path);
     else
         return juiceNoBindingSource(file, line, path);
 }

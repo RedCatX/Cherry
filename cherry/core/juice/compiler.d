@@ -216,6 +216,10 @@ private:
 
             if (_stack[$-1].entity == Entity.property)
             {
+                if (_stack[$-1].owner.length)
+                    refuse(_parser.line, "`" ~ _parser.property ~ "` takes an object with its class:"
+                           ~ " `" ~ _parser.property ~ ": Something {`");
+
                 type = text("__T", _objectCount);
                 _output ~= "alias " ~ type ~ " = " ~ typeOfProperty() ~ ";";
                 verifyObjectType(type);
@@ -461,7 +465,7 @@ private:
                 _output ~= lineAt(_stack[$-1].line);
 
                 if (!_stack[$-1].owner.empty)
-                    _output ~= assignAttached(name);
+                    _output ~= assignAttached(name, assignBuilt(placeDeclared(), name));
                 else if (isDescribed(_stack[$-1].kind))
                     _output ~= "juiceGiveBuilt!" ~ dStringLiteral(property) ~ "(" ~ owner()
                              ~ ", " ~ name ~ ");";
@@ -602,7 +606,9 @@ private:
         _output ~= lineAt(line);
 
         if (_stack[$-1].owner.length)
-            _output ~= assignAttached(isNamed ? named(value, line) : value.text);
+            _output ~= assignAttached(isNamed ? named(value, line) : value.text,
+                                      placeDeclared() ~ " = "
+                                      ~ valueAs("typeof(" ~ placeDeclared() ~ ")", line) ~ ";");
         else if (isDescribed(_stack[$-1].kind))
             _output ~= isNamed
                 ? "juiceGiveBuilt!" ~ dStringLiteral(property) ~ "(" ~ owner() ~ ", "
@@ -627,7 +633,7 @@ private:
         string[] paths;
 
         foreach (name; value.names)
-            paths ~= pathInD(value.text[name.start .. name.start + name.length]);
+            paths ~= pathHere(pathInD(value.text[name.start .. name.start + name.length]));
 
         return "juiceThere(" ~ withPaths(value, paths) ~ ", __fn, "
              ~ text(line, ", ", dStringLiteral(value.text)) ~ ")";
@@ -646,7 +652,7 @@ private:
                 refuse(line, "`" ~ linksOf(path)[0] ~ "` is a part, another one for each control;"
                        ~ " what is said of it is bound: `@" ~ path ~ "`");
 
-            result ~= "static assert(is(typeof(" ~ pathInD(path) ~ ")), juiceNoPath(__fn, "
+            result ~= "static assert(is(typeof(" ~ pathHere(pathInD(path)) ~ ")), juiceNoPath(__fn, "
                     ~ text(line, ", ", dStringLiteral(path)) ~ "));";
         }
 
@@ -1125,17 +1131,35 @@ private:
             immutable first = linksOf(path)[0];
             immutable part = partNamed(first);
 
-            if (part.length)
-                readings ~= "__b[" ~ part ~ "].follow!"
-                          ~ dStringLiteral(pathInD(path[first.length + 1 .. $])) ~ "()";
+            immutable control = part.length ? describedPart(part) : _stack[home].control;
+            immutable from = part.length ? "__b[" ~ part ~ "]" : "__b";
+            immutable rest = pathInD(part.length ? path[first.length + 1 .. $] : path);
+            immutable followed = from ~ ".follow!" ~ dStringLiteral(rest) ~ "()";
+
+            string choice;
+
+            if (immutable declared = declaredIn(rest))
+                choice = declared.isKeptIn(control) ~ " ? `" ~ from ~ ".followOf!("
+                       ~ dStringLiteral(declared.way) ~ ", " ~ declared.by ~ ", "
+                       ~ dStringLiteral(declared.name) ~ ")()` : ";
+
+            // Anything but a property of the control is a constant.
+            if (part.empty)
+                choice ~= "isPropertyOf!(" ~ control ~ ", " ~ dStringLiteral(nameInD(first)) ~ ") ? `"
+                        ~ followed ~ "` : `" ~ rest ~ "`";
             else
-                // Anything but a property of the control is a constant.
-                readings ~= "mixin(isPropertyOf!(" ~ _stack[home].control ~ ", "
-                          ~ dStringLiteral(nameInD(first)) ~ ") ? `__b.follow!"
-                          ~ dStringLiteral(pathInD(path)) ~ "()` : `" ~ pathInD(path) ~ "`)";
+                choice ~= "`" ~ followed ~ "`";
+
+            readings ~= "mixin(" ~ choice ~ ")";
         }
 
         return withPaths(value, readings);
+    }
+
+    /// The class of a part that has this variable.
+    static string describedPart(string part)
+    {
+        return "juiceDescribed!(typeof(" ~ part ~ "))";
     }
 
     /// Has every name in it checked: it is a source, or a constant.
@@ -1158,12 +1182,16 @@ private:
                 if (first.length == path.length)
                     refuse(line, "`" ~ first ~ "` is a part; name a property of it");
 
-                control = "juiceDescribed!(typeof(" ~ partNamed(first) ~ "))";
+                control = describedPart(partNamed(first));
                 rest = path[first.length + 1 .. $];
                 constant = null;
             }
 
-            immutable source = "juiceIsSource!(" ~ control ~ ", " ~ dStringLiteral(pathInD(rest)) ~ ")";
+            string source = "juiceIsSource!(" ~ control ~ ", " ~ dStringLiteral(pathInD(rest)) ~ ")";
+
+            if (immutable declared = declaredIn(pathInD(rest)))
+                source = "(" ~ declared.isKeptIn(control) ~ " ? " ~ declared.isSourceIn(control)
+                       ~ " : " ~ source ~ ")";
 
             result ~= "static assert(" ~ source ~ constant ~ ", juiceNotFollowed!(" ~ control ~ ", "
                     ~ dStringLiteral(pathInD(rest)) ~ ")(__fn, " ~ text(line) ~ "));";
@@ -1278,6 +1306,90 @@ private:
     }
 
    /*
+    * A path in D that may lead to what a class has declared and another object keeps.
+    *
+    * `palette.Rating.star` is the colour of that name that Rating has declared, as it
+    * is in the palette; in D that is `palette.of!Rating.star`.  Whether it is one of
+    * these or just a path shows where the types are, so wherever a path is read both
+    * are written out.
+    */
+    struct Declared
+    {
+        string way;  // to the object that keeps it
+        string by;   // the class
+        string name;
+
+        bool opCast(T : bool)() const
+        {
+            return by.length != 0;
+        }
+
+        /// The place itself, as D.
+        string place() const
+        {
+            return way ~ ".of!(" ~ by ~ ")." ~ name;
+        }
+
+        /// The condition for it to be one, where the generated code lands.
+        string isHere() const
+        {
+            return "(is(" ~ by ~ " == class) && is(typeof(juiceKeeper(" ~ way ~ "))))";
+        }
+
+        /// ditto, in a style or a template for a control of this class.
+        string isKeptIn(string control) const
+        {
+            return "(is(" ~ by ~ " == class) && juiceKeeps!(" ~ keeperIn(control) ~ "))";
+        }
+
+        /// The condition for it to be a source there.  The object stays as it is, so
+        /// what is there changes when the way to it does.
+        string isSourceIn(string control) const
+        {
+            return "(is(typeof(" ~ keeperIn(control) ~ ".init.of!(" ~ by ~ ")." ~ name
+                 ~ ")) && juiceIsSource!(" ~ control ~ ", " ~ dStringLiteral(way) ~ "))";
+        }
+
+        private string keeperIn(string control) const
+        {
+            return "juiceTypeAt!(" ~ control ~ ", " ~ dStringLiteral(way) ~ ")";
+        }
+    }
+
+    /// What a path is taken apart into, or nothing if it is too short for that.
+    static Declared declaredIn(string path)
+    {
+        auto names = linksOf(path);
+
+        if (names.length < 3)
+            return Declared.init;
+
+        immutable by = names[$ - 2], name = names[$ - 1];
+        return Declared(path[0 .. $ - by.length - name.length - 2], by, name);
+    }
+
+    /// A path in D, as an expression where the generated code lands.
+    static string pathHere(string path)
+    {
+        immutable declared = declaredIn(path);
+
+        return declared
+            ? "mixin(" ~ declared.isHere ~ " ? `" ~ declared.place ~ "` : `" ~ path ~ "`)"
+            : path;
+    }
+
+    /// The object that what is at the end of a path belongs to, in the same way.
+    static string ownerHere(string path)
+    {
+        immutable declared = declaredIn(path);
+        immutable owner = path[0 .. $ - lastOf(path).length - 1];
+
+        return declared
+            ? "mixin(" ~ declared.isHere ~ " ? `" ~ declared.way ~ "` : `" ~ owner ~ "`)"
+            : owner;
+    }
+
+   /*
     * The stack is shortened by re-slicing and never by popBack.
     *
     * `popBack` on a member array is not interpretable at compile time: append
@@ -1383,7 +1495,12 @@ private:
         string place = ", __fn, " ~ text(line);
 
         if (_stack[$-1].owner.length)
+        {
             target = attachedProperty();
+            result ~= "static assert(!juiceKeeps!(typeof(" ~ obj ~ ")), juiceNotBindableTarget(__fn, "
+                   ~ text(line, ", typeof(", obj, ").stringof, ",
+                          dStringLiteral(_stack[$-1].owner ~ "." ~ prop)) ~ "));\n";
+        }
         else
         {
             convert = "juiceBoxed!(" ~ typeOfProperty() ~ ")(";
@@ -1405,7 +1522,7 @@ private:
             immutable path = pathInD(value.text[name.start .. name.start + name.length]);
             readings ~= readPath(path);
 
-            result ~= "static assert(is(typeof(" ~ path ~ ")), juiceNoPath(__fn, "
+            result ~= "static assert(is(typeof(" ~ pathHere(path) ~ ")), juiceNoPath(__fn, "
                     ~ text(line, ", ", dStringLiteral(path)) ~ "));\n";
 
             if (anySource.length)
@@ -1423,6 +1540,15 @@ private:
         if (twoWay)
         {
             immutable source = pathInD(value.text);
+
+            if (linksOf(source).length > 1)
+            {
+                immutable from = ownerHere(source);
+                result ~= "static assert(!juiceIsFixed!(typeof(" ~ from ~ ")), juiceNotWritable(__fn, "
+                        ~ text(line, ", ", dStringLiteral(value.text), ", typeof(", from, ").stringof")
+                        ~ "));\n";
+            }
+
             write = "(Value __v) { " ~ source ~ " = __v.get!(typeof(" ~ source ~ ")); }";
         }
 
@@ -1507,6 +1633,12 @@ private:
         immutable names = linksOf(path).idup;
 
         string result = "mixin(";
+
+        if (immutable declared = declaredIn(path))
+            result ~= declared.isHere ~ " ? "
+                    ~ dStringLiteral("__trail.followOf!(" ~ declared.by ~ ", " ~ dStringLiteral(declared.name)
+                                     ~ ")(" ~ readPath(declared.way) ~ ")") ~ " : ";
+
         string prefix;
 
         foreach (i, name; names)
@@ -1547,6 +1679,9 @@ private:
                    ~ ") || juiceIsCopy!(" ~ type ~ ") && " ~ result ~ "))";
             owner ~= "." ~ name;
         }
+
+        if (immutable declared = declaredIn(path))
+            return "(" ~ declared.isHere ~ " ? " ~ isSource(declared.way) ~ " : " ~ result ~ ")";
 
         return result;
     }
@@ -1646,12 +1781,32 @@ private:
                      ".stringof, ", dStringLiteral(name)) ~ "));";
     }
 
-    /// Gives the innermost property, which is an attached one, its value.
-    string assignAttached(string expr)
+   /*
+    * Gives the innermost property, which has the name of a class before its own, its
+    * value.
+    *
+    * It is an attached one, or in an object that keeps what classes declare one of
+    * those: `Rating.star` in a palette.  For these there is a statement of its own,
+    * as they have a type to convert the value to.
+    */
+    string assignAttached(string expr, string assignDeclared)
     {
-        return "setJuiceProperty(" ~ owner() ~ ", getRtti!(" ~ _stack[$-1].owner
-            ~ ")(), " ~ dStringLiteral(_stack[$-1].name) ~ ", " ~ expr ~ ", __fn,"
-            ~ text(_stack[$-1].line) ~ ");";
+        immutable line = _stack[$-1].line;
+        immutable by = _stack[$-1].owner;
+        immutable name = _stack[$-1].name;
+
+        return "static if (juiceKeeps!(typeof(" ~ owner() ~ "))) {\n"
+             ~ "static assert(is(typeof(" ~ placeDeclared() ~ ")), juiceNoMember(__fn, "
+             ~ text(line, ", typeof(", owner(), ").stringof, ", dStringLiteral(by ~ "." ~ name)) ~ "));\n"
+             ~ lineAt(line) ~ "\n" ~ assignDeclared ~ "\n} else\n" ~ lineAt(line) ~ "\n"
+             ~ "setJuiceProperty(" ~ owner() ~ ", getRtti!(" ~ by ~ ")(), " ~ dStringLiteral(name)
+             ~ ", " ~ expr ~ ", __fn," ~ text(line) ~ ");";
+    }
+
+    /// The innermost property as one that a class has declared.
+    string placeDeclared()
+    {
+        return Declared(owner(), _stack[$-1].owner, _stack[$-1].name).place;
     }
 
     /// The same property by itself.
