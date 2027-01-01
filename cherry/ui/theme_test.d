@@ -218,6 +218,15 @@ unittest
     assert(w.window.palette.control.colorOf == hex("#010203"));
     assert(w.window.palette.isWhole);
 
+    // Under the mouse and pressed are two things, and both can be told from the window.
+    with (w.window.palette)
+    {
+        assert(controlHot.colorOf == system.highlightText && controlBorderHot.colorOf == system.highlight);
+        assert(controlTextHot.colorOf == system.highlight);
+        assert(controlPressed.colorOf == system.highlight && controlBorderPressed.colorOf == system.highlight);
+        assert(controlTextPressed.colorOf == system.highlightText);
+    }
+
     // The controls find theirs among these.
     auto check = w.window.palette.of!CheckBox;
     assert(check.background.colorOf == system.button && check.border.colorOf == system.buttonText);

@@ -253,9 +253,10 @@ AeroTheme {
                         horizontalAlignment: @horizontalContentAlignment,
                         verticalAlignment: @verticalContentAlignment
                     }
+                    // On the button and not around it, so it has to be seen where the text is.
                     Border => ring {
                         margin: 1,
-                        borderBrush: @palette.focus,
+                        borderBrush: @foreground,
                         borderThickness: 1,
                         borderDash: "dot",
                         isHitTestVisible: false,
@@ -334,7 +335,7 @@ AeroTheme {
                     }
                     Border => ring {
                         margin: 1,
-                        borderBrush: @palette.focus,
+                        borderBrush: @foreground,
                         borderThickness: 1,
                         borderDash: "dot",
                         isHitTestVisible: false,

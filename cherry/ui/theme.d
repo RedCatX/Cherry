@@ -303,8 +303,10 @@ private:
    /*
     * The colours of a contrast theme, which has seven and means them to be used for
     * what they are for.  So it is the same palette in every theme.  Who has which
-    * is taken from the Fluent theme of WPF, but for what stands out: that has always the
-    * two that are sure to be told apart, whatever the mouse does.
+    * is taken from the Fluent theme of WPF, but for what stands out and for what is
+    * pressed: those have always the two that are sure to be told apart.  In WPF a button
+    * that is pressed has neither a border nor a filling of its own to be seen, where the
+    * window is as light as the text on the highlight.
     *
     * What controls have declared for themselves is not here.  It comes out of these by
     * what each of them is like.
@@ -333,17 +335,17 @@ private:
 
         palette.control = solid(system.button);
         palette.controlHot = highlightText;
-        palette.controlPressed = highlightText;
+        palette.controlPressed = highlight;
         palette.controlDisabled = window;
 
         palette.controlBorder = buttonText;
         palette.controlBorderHot = highlight;
-        palette.controlBorderPressed = highlightText;
+        palette.controlBorderPressed = highlight;
         palette.controlBorderDisabled = grayText;
 
         palette.controlText = buttonText;
         palette.controlTextHot = highlight;
-        palette.controlTextPressed = highlight;
+        palette.controlTextPressed = highlightText;
         palette.controlTextDisabled = grayText;
 
         return palette;

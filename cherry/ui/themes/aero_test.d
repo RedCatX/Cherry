@@ -22,7 +22,7 @@ import cherry.ui.controls.togglebutton : ToggleButton;
 import cherry.ui.controls.track : Track;
 import cherry.ui.element;
 import cherry.ui.input : Key, ModifierKeys, MouseButton;
-import cherry.ui.media.brush : Brush;
+import cherry.ui.media.brush : Brush, SolidColorBrush;
 import cherry.ui.palette : Palette;
 import cherry.ui.testing : makeWindow, TestWindow;
 import cherry.ui.theme;
@@ -56,6 +56,13 @@ private void show(TestWindow w, ButtonBase button)
     button.height = 30;
     w.window.content = button;
     w.window.updateLayout();
+}
+
+private Color colorOf(Brush brush)
+{
+    auto solid = cast(SolidColorBrush) brush;
+    assert(solid !is null);
+    return solid.color;
 }
 
 /// Whether it is drawn like something that has been pressed in.
@@ -143,7 +150,7 @@ unittest
         assert(inner.borderBrush is palette.of!AeroTheme.innerBorder);
         host.onKeyDown(Key.tab, ModifierKeys.none, false);
         w.window.updateLayout();
-        assert(ring.visible && ring.borderBrush is palette.focus && ring.borderDash == DashStyle.dot);
+        assert(ring.visible && ring.borderBrush is button.foreground && ring.borderDash == DashStyle.dot);
 
         // Inside, each next to the other: the border, the line of light and the dots.
         assert(button.arrangedRect == Rect(20, 20, 100, 30));
@@ -640,8 +647,11 @@ unittest
     // A contrast theme has no light and no shadows, and what matters is still to be seen.
     SystemColors system;
     system.isContrast = true;
-    system.window = system.button = Color.black;
-    system.windowText = system.buttonText = Color.white;
+    system.window = system.button = Color.white;
+    system.windowText = system.buttonText = Color.black;
+    system.highlight = Color.fromJuice("#37006e");
+    system.highlightText = Color.white;
+    system.grayText = Color.fromJuice("#600000");
 
     inAero((TestWindow w) {
         auto palette = w.window.palette;
@@ -686,8 +696,19 @@ unittest
 
         w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
         assert(button.part!Border("ring").visible);
-        assert(button.part!Border("ring").borderBrush is palette.focus && palette.focus !is null);
+        assert(button.part!Border("ring").borderBrush is palette.controlText);
         assert(button.borderBrush is palette.controlBorder && palette.controlBorder !is null);
+
+        // One that is down has no shadow to tell it by, and so a filling.
+        auto toggle = new ToggleButton;
+        toggle.checked = true;
+        show(w, toggle);
+        w.platform.host.onKeyDown(Key.tab, ModifierKeys.none, false);
+        assert(colorOf(toggle.background) == system.highlight);
+        assert(colorOf(toggle.borderBrush) == system.highlight);
+        assert(colorOf(toggle.foreground) == system.highlightText);
+        assert(toggle.part!Border("ring").visible);
+        assert(toggle.part!Border("ring").borderBrush is toggle.foreground);
     }, system);
 }
 
