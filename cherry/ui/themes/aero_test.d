@@ -21,6 +21,7 @@ import cherry.ui.controls.thumb : Thumb;
 import cherry.ui.controls.togglebutton : ToggleButton;
 import cherry.ui.controls.track : Track;
 import cherry.ui.element;
+import cherry.ui.event : RoutedEventArgs;
 import cherry.ui.input : Key, ModifierKeys, MouseButton;
 import cherry.ui.media.brush : Brush, SolidColorBrush;
 import cherry.ui.palette : Palette;
@@ -731,5 +732,132 @@ unittest
             assert(button.part!Border("inner") !is null && !isDown(button));
             assert(button.background is Theme.current.light.control);
         }
+    });
+}
+
+unittest
+{
+    // Whatever somebody is doing with a button goes on in the new theme.
+    inAero((TestWindow w) {
+        auto host = w.platform.host;
+        auto box = new CheckBox;
+        auto own = new SolidColorBrush(Color.white);
+        box.background = own;
+        show(w, box);
+
+        int clicks;
+        box.onClick ~= (Element sender, RoutedEventArgs args) { ++clicks; };
+
+        host.onKeyDown(Key.tab, ModifierKeys.none, false);
+        assert(box.isFocused && box.part!Border("ring").visible);
+
+        host.onMouseMove(25, 35);
+        host.onMouseDown(MouseButton.left, 25, 35);
+        assert(box.isPressed);
+
+        foreach (Theme other; [new FluentTheme, new AeroTheme])
+        {
+            auto former = box.part!Border("ring");
+            Theme.current = other;
+            w.window.updateLayout();
+            assert(box.part!Border("ring") !is former);
+            assert(box.isPressed && box.isMouseOver && box.isFocused && clicks == 0);
+            assert(box.background is own, "the program has said so");
+        }
+
+        host.onMouseUp(MouseButton.left, 25, 35);
+        assert(!box.isPressed && box.checked && clicks == 1);
+    });
+}
+
+unittest
+{
+    // A viewer stays where it is, as far as there is as much to scroll in the new theme.
+    inAero((TestWindow w) {
+        auto host = w.platform.host;
+        auto sheet = new Border;
+        sheet.width = 400;
+        sheet.height = 300;
+
+        auto viewer = new ScrollViewer;
+        viewer.horizontalBar = ScrollBarMode.asNeeded;
+        viewer.horizontalAlignment = HorizontalAlignment.left;
+        viewer.verticalAlignment = VerticalAlignment.top;
+        viewer.width = 200;
+        viewer.height = 100;
+        viewer.content = sheet;
+        w.window.content = viewer;
+        w.window.updateLayout();
+
+        void change(Theme other)
+        {
+            Theme.current = other;
+            w.window.updateLayout();
+        }
+
+        viewer.offset = Point(20, 30);
+        change(new FluentTheme);
+        assert(viewer.offset == Point(20, 30) && viewer.viewport == Size(200, 100));
+        change(new AeroTheme);
+        assert(viewer.offset == Point(20, 30) && viewer.viewport == Size(183, 83));
+        assert(viewer.part!ScrollBar("down").value == 30);
+        assert(viewer.part!ScrollBar("across").value == 20);
+
+        // With the bars over the content there is less to scroll.  At the end it is in
+        // both of them.
+        viewer.offset = Point(217, 217);
+        change(new FluentTheme);
+        assert(viewer.offset == Point(200, 200) && sheet.arrangedRect.y == -200);
+        change(new AeroTheme);
+        assert(viewer.offset == Point(217, 217) && viewer.part!ScrollBar("down").value == 217);
+
+        // The thumb is gone that somebody had hold of, and the new one waits to be taken.
+        viewer.offset = Point(0, 0);
+        w.window.updateLayout();
+        auto thumb = viewer.part!ScrollBar("down").part!Thumb("thumb");
+        host.onMouseMove(191, 25);
+        host.onMouseDown(MouseButton.left, 191, 25);
+        host.onMouseMove(191, 30);
+        assert(thumb.isDragging && viewer.offset.y > 0);
+
+        immutable there = viewer.offset;
+        change(new FluentTheme);
+        assert(!thumb.isDragging && !w.platform.mouseCaptured && viewer.offset == there);
+        change(new AeroTheme);
+        host.onMouseMove(191, 45);
+        assert(viewer.offset == there);
+        host.onMouseUp(MouseButton.left, 191, 45);
+
+        thumb = viewer.part!ScrollBar("down").part!Thumb("thumb");
+        immutable top = cast(int) thumb.toRootSpace(Point(0, 0)).y;
+        host.onMouseDown(MouseButton.left, 191, top + 5);
+        host.onMouseMove(191, 90);
+        host.onMouseUp(MouseButton.left, 191, 90);
+        assert(viewer.offset == Point(0, 217));
+    });
+}
+
+unittest
+{
+    // It can also be there for a part of a window only, whose palette comes along.
+    inAero((TestWindow w) {
+        Theme.current = new FluentTheme;
+        Theme.mode = ThemeMode.dark;
+
+        auto corner = new Border;
+        auto aero = new AeroTheme;
+        auto button = new Button;
+        corner.theme = aero;
+        corner.child = button;
+        w.window.content = corner;
+        w.window.updateLayout();
+
+        assert(w.window.palette.isDark && !button.palette.isDark);
+        assert(button.part!Border("inner") !is null && button.background is aero.light.control);
+
+        corner.clearValue(Element.themeProperty);
+        w.window.updateLayout();
+        assert(button.part!Border("inner") is null);
+        assert(button.palette is w.window.palette && button.background is w.window.palette.control);
     });
 }
