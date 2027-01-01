@@ -9,6 +9,8 @@ import cherry.core.property;
 import cherry.core.rtti;
 import cherry.core.value;
 import cherry.ui.controls.togglebutton;
+import cherry.ui.media.brush : Brush;
+import cherry.ui.palette : like;
 
 /**
  * A box to tick, with words beside it that say what for.
@@ -40,6 +42,21 @@ import cherry.ui.controls.togglebutton;
  */
 class CheckBox : ToggleButton
 {
+    /// The box while it is off, and the circle of a RadioButton, which goes by the same.
+    /// On, they have the colours of what stands out.
+    static struct Colors
+    {
+        @like("buttonBackground")         Brush background;
+        @like("buttonBackgroundHot")      Brush backgroundHot;
+        @like("accentPressed")            Brush backgroundPressed;
+        @like("buttonBackgroundDisabled") Brush backgroundDisabled;
+
+        @like("buttonBorder")             Brush border;
+        @like("buttonBorderHot")          Brush borderHot;
+        @like("accentPressed")            Brush borderPressed;
+        @like("buttonBorderDisabled")     Brush borderDisabled;
+    }
+
     shared static this()
     {
         PropertyMetadata mixedMeta;

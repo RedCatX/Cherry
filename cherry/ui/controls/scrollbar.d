@@ -16,6 +16,8 @@ import cherry.ui.controls.thumb;
 import cherry.ui.controls.track;
 import cherry.ui.element;
 import cherry.ui.event;
+import cherry.ui.media.brush : Brush;
+import cherry.ui.palette : like;
 
 /**
  * A scroll bar.  Its value is how far something has been scrolled, and the range is
@@ -61,6 +63,16 @@ import cherry.ui.event;
  */
 class ScrollBar : RangeBase
 {
+    /// What is behind it, at rest and under the mouse, the thumb in it and the arrows at
+    /// its ends.
+    static struct Colors
+    {
+        Brush background;
+        @like("window")     Brush backgroundHot;
+        @like("buttonText") Brush thumb;
+        @like("buttonText") Brush arrow;
+    }
+
     shared static this()
     {
         PropertyMetadata orientationMeta;

@@ -76,16 +76,7 @@ final class Palette
         // A button, and what it is like under the mouse, pressed and disabled.
         "buttonBackground", "buttonBackgroundHot", "buttonBackgroundPressed", "buttonBackgroundDisabled",
         "buttonBorder",     "buttonBorderHot",     "buttonBorderPressed",     "buttonBorderDisabled",
-        "buttonText",       "buttonTextHot",       "buttonTextPressed",       "buttonTextDisabled",
-
-        // The box of a check box and the circle of a radio button while they are off.  On,
-        // they have the colours of what stands out.
-        "checkBackground", "checkBackgroundHot", "checkBackgroundPressed", "checkBackgroundDisabled",
-        "checkBorder",     "checkBorderHot",     "checkBorderPressed",     "checkBorderDisabled",
-
-        // A scroll bar, and what it is like under the mouse, the thumb in it and the
-        // arrows at its ends.
-        "scrollBarBackground", "scrollBarBackgroundHot", "scrollBarThumb", "scrollBarArrow"
+        "buttonText",       "buttonTextHot",       "buttonTextPressed",       "buttonTextDisabled"
     ];
 
     static foreach (i, name; names)

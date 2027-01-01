@@ -305,6 +305,9 @@ private:
     * what they are for.  So it is the same palette in every theme.  Who has which
     * is taken from the Fluent theme of WPF, but for what stands out: that has always the
     * two that are sure to be told apart, whatever the mouse does.
+    *
+    * What controls have declared for themselves is not here.  It comes out of these by
+    * what each of them is like.
     */
     static Palette contrast(ref const SystemColors system)
     {
@@ -342,21 +345,6 @@ private:
         palette.buttonTextHot = highlight;
         palette.buttonTextPressed = highlight;
         palette.buttonTextDisabled = grayText;
-
-        palette.checkBackground = solid(system.button);
-        palette.checkBackgroundHot = highlightText;
-        palette.checkBackgroundPressed = highlight;
-        palette.checkBackgroundDisabled = window;
-
-        palette.checkBorder = buttonText;
-        palette.checkBorderHot = highlight;
-        palette.checkBorderPressed = highlight;
-        palette.checkBorderDisabled = grayText;
-
-        palette.scrollBarBackground = solid(Color.transparent);
-        palette.scrollBarBackgroundHot = window;
-        palette.scrollBarThumb = buttonText;
-        palette.scrollBarArrow = buttonText;
 
         return palette;
     }

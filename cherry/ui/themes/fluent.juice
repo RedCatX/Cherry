@@ -29,19 +29,19 @@ FluentTheme {
         buttonTextPressed: "#9e000000",
         buttonTextDisabled: "#5c000000",
 
-        checkBackground: "#06000000",
-        checkBackgroundHot: "#0f000000",
-        checkBackgroundPressed: "#18000000",
-        checkBackgroundDisabled: "#00ffffff",
-        checkBorder: "#72000000",
-        checkBorderHot: "#72000000",
-        checkBorderPressed: "#37000000",
-        checkBorderDisabled: "#37000000",
+        CheckBox.background: "#06000000",
+        CheckBox.backgroundHot: "#0f000000",
+        CheckBox.backgroundPressed: "#18000000",
+        CheckBox.backgroundDisabled: "#00ffffff",
+        CheckBox.border: "#72000000",
+        CheckBox.borderHot: "#72000000",
+        CheckBox.borderPressed: "#37000000",
+        CheckBox.borderDisabled: "#37000000",
 
-        scrollBarBackground: "#00ffffff",
-        scrollBarBackgroundHot: "#f9f9f9",
-        scrollBarThumb: "#72000000",
-        scrollBarArrow: "#72000000"
+        ScrollBar.background: "#00ffffff",
+        ScrollBar.backgroundHot: "#f9f9f9",
+        ScrollBar.thumb: "#72000000",
+        ScrollBar.arrow: "#72000000"
     },
 
     dark: Palette {
@@ -74,19 +74,19 @@ FluentTheme {
         buttonTextPressed: "#c5ffffff",
         buttonTextDisabled: "#5dffffff",
 
-        checkBackground: "#19000000",
-        checkBackgroundHot: "#0bffffff",
-        checkBackgroundPressed: "#12ffffff",
-        checkBackgroundDisabled: "#00ffffff",
-        checkBorder: "#8bffffff",
-        checkBorderHot: "#8bffffff",
-        checkBorderPressed: "#28ffffff",
-        checkBorderDisabled: "#28ffffff",
+        CheckBox.background: "#19000000",
+        CheckBox.backgroundHot: "#0bffffff",
+        CheckBox.backgroundPressed: "#12ffffff",
+        CheckBox.backgroundDisabled: "#00ffffff",
+        CheckBox.border: "#8bffffff",
+        CheckBox.borderHot: "#8bffffff",
+        CheckBox.borderPressed: "#28ffffff",
+        CheckBox.borderDisabled: "#28ffffff",
 
-        scrollBarBackground: "#00ffffff",
-        scrollBarBackgroundHot: "#2c2c2c",
-        scrollBarThumb: "#8bffffff",
-        scrollBarArrow: "#8bffffff"
+        ScrollBar.background: "#00ffffff",
+        ScrollBar.backgroundHot: "#2c2c2c",
+        ScrollBar.thumb: "#8bffffff",
+        ScrollBar.arrow: "#8bffffff"
     },
 
     Style {
@@ -184,7 +184,7 @@ FluentTheme {
         State {
             when: @{ checked && !isEnabled },
             background: @palette.accentDisabled,
-            borderBrush: @palette.checkBorderDisabled,
+            borderBrush: @palette.CheckBox.borderDisabled,
             foreground: @palette.accentTextDisabled
         }
     }
@@ -194,8 +194,8 @@ FluentTheme {
     boxes: Style {
         target: ToggleButton,
 
-        background: @palette.checkBackground,
-        borderBrush: @palette.checkBorder,
+        background: @palette.CheckBox.background,
+        borderBrush: @palette.CheckBox.border,
         foreground: @palette.text,
         borderThickness: 1,
         padding: "8,8,4,8",
@@ -206,18 +206,18 @@ FluentTheme {
 
         State {
             when: @isMouseOver,
-            background: @palette.checkBackgroundHot,
-            borderBrush: @palette.checkBorderHot
+            background: @palette.CheckBox.backgroundHot,
+            borderBrush: @palette.CheckBox.borderHot
         }
         State {
             when: @isPressed,
-            background: @palette.checkBackgroundPressed,
-            borderBrush: @palette.checkBorderPressed
+            background: @palette.CheckBox.backgroundPressed,
+            borderBrush: @palette.CheckBox.borderPressed
         }
         State {
             when: @{ !isEnabled },
-            background: @palette.checkBackgroundDisabled,
-            borderBrush: @palette.checkBorderDisabled,
+            background: @palette.CheckBox.backgroundDisabled,
+            borderBrush: @palette.CheckBox.borderDisabled,
             foreground: @palette.buttonTextDisabled
         }
         State {
@@ -238,7 +238,7 @@ FluentTheme {
         State {
             when: @{ checked && !isEnabled },
             background: @palette.accentDisabled,
-            borderBrush: @palette.checkBorderDisabled
+            borderBrush: @palette.CheckBox.borderDisabled
         }
     },
 
@@ -332,7 +332,7 @@ FluentTheme {
         State {
             when: @{ mixed && !isEnabled },
             background: @palette.accentDisabled,
-            borderBrush: @palette.checkBorderDisabled
+            borderBrush: @palette.CheckBox.borderDisabled
         }
     }
 
@@ -402,7 +402,7 @@ FluentTheme {
     Style {
         target: ScrollBar,
 
-        background: @palette.scrollBarBackground,
+        background: @palette.ScrollBar.background,
         cornerRadius: 6,
 
         template: Template {
@@ -467,7 +467,7 @@ FluentTheme {
                         template: Template {
                             Border {
                                 padding: @padding,
-                                Border { background: @palette.scrollBarThumb, cornerRadius: 4 }
+                                Border { background: @palette.ScrollBar.thumb, cornerRadius: 4 }
                             }
                         }
                     },
@@ -501,8 +501,8 @@ FluentTheme {
             }
             State {
                 when: @{ isMouseOver || isDragging },
-                backArrow.fill: @palette.scrollBarArrow,
-                forwardArrow.fill: @palette.scrollBarArrow,
+                backArrow.fill: @palette.ScrollBar.arrow,
+                forwardArrow.fill: @palette.ScrollBar.arrow,
                 thumb.padding: "2,0"
             }
             State {
@@ -516,7 +516,7 @@ FluentTheme {
 
         State {
             when: @{ isMouseOver || isDragging },
-            background: @palette.scrollBarBackgroundHot
+            background: @palette.ScrollBar.backgroundHot
         }
     }
 

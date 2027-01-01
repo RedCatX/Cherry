@@ -14,8 +14,10 @@ import cherry.platform.render : Color, SolidPaint, Thickness;
 import cherry.ui.controls.border : Border;
 import cherry.ui.controls.button : Button;
 import cherry.ui.controls.buttonbase : ButtonBase;
+import cherry.ui.controls.checkbox : CheckBox;
 import cherry.ui.controls.contentpresenter : ContentPresenter;
 import cherry.ui.controls.control : Control;
+import cherry.ui.controls.scrollbar : ScrollBar;
 import cherry.ui.controls.stackpanel : StackPanel;
 import cherry.ui.controls.textblock : TextBlock;
 import cherry.ui.element : Element;
@@ -208,12 +210,24 @@ unittest
     system.windowText = hex("#ffffff");
     system.button = hex("#010203");
     system.buttonText = hex("#ffee32");
+    system.highlight = hex("#00ffff");
+    system.highlightText = hex("#101010");
+    system.grayText = hex("#a6a6a6");
     Theme.useSystem(system);
     assert(w.window.background.colorOf == hex("#2d3236") && w.window.palette.isDark);
     assert(w.window.palette.buttonBackground.colorOf == hex("#010203"));
-    assert(w.window.palette.scrollBarBackgroundHot.colorOf == hex("#2d3236"));
-    assert(w.window.palette.scrollBarThumb.colorOf == hex("#ffee32"));
     assert(w.window.palette.isWhole);
+
+    // The controls find theirs among these.
+    auto check = w.window.palette.of!CheckBox;
+    assert(check.background.colorOf == system.button && check.border.colorOf == system.buttonText);
+    assert(check.backgroundHot.colorOf == system.highlightText && check.borderHot.colorOf == system.highlight);
+    assert(check.backgroundPressed.colorOf == system.highlight && check.borderPressed.colorOf == system.highlight);
+    assert(check.backgroundDisabled.colorOf == system.window && check.borderDisabled.colorOf == system.grayText);
+
+    auto bar = w.window.palette.of!ScrollBar;
+    assert(bar.background is null && bar.backgroundHot.colorOf == system.window);
+    assert(bar.thumb.colorOf == system.buttonText && bar.arrow.colorOf == system.buttonText);
 
     // Nothing has changed, so nobody hears of it.
     auto palette = w.window.palette;

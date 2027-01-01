@@ -38,6 +38,7 @@ unittest
 {
     // The two palettes have every colour, apart from the ones the user picks.
     import std.algorithm : among;
+    import std.meta : AliasSeq;
 
     auto theme = new FluentTheme;
 
@@ -45,6 +46,19 @@ unittest
         static foreach (name; Palette.names)
             static if (!name.among("accent", "accentHot", "accentPressed", "accentText"))
                 assert(__traits(getMember, palette, name) !is null, name);
+
+    // So they have for the controls, with nothing standing in for anything.
+    foreach (palette; [theme.light, theme.dark])
+        static foreach (Owner; AliasSeq!(CheckBox, ScrollBar))
+            static foreach (color; Owner.Colors.tupleof)
+            {{
+                enum own = __traits(identifier, color);
+                auto brush = __traits(getMember, palette.of!Owner, own);
+                assert(brush !is null, own);
+
+                static foreach (name; Palette.names)
+                    assert(brush !is __traits(getMember, palette, name), own);
+            }}
 
     assert(!theme.light.isDark && theme.dark.isDark);
     assert(theme.palette.isWhole);
@@ -211,7 +225,7 @@ unittest
         button.checked = true;
         looks(palette.accent, palette.accent, palette.accentText);
         button.enabled = false;
-        looks(palette.accentDisabled, palette.checkBorderDisabled, palette.accentTextDisabled);
+        looks(palette.accentDisabled, palette.of!CheckBox.borderDisabled, palette.accentTextDisabled);
         button.checked = false;
         looks(palette.buttonBackgroundDisabled, palette.buttonBorderDisabled, palette.buttonTextDisabled);
     });
@@ -233,24 +247,24 @@ private void checkColors(TestWindow w, ToggleButton button, Border box, void del
     foreach (on; [false, true])
     {
         turn(on);
-        looks(on ? palette.accent : palette.checkBackground,
-              on ? palette.accent : palette.checkBorder, palette.text);
+        looks(on ? palette.accent : palette.of!CheckBox.background,
+              on ? palette.accent : palette.of!CheckBox.border, palette.text);
 
         host.onMouseMove(10, 16);
-        looks(on ? palette.accentHot : palette.checkBackgroundHot,
-              on ? palette.accentHot : palette.checkBorderHot, palette.text);
+        looks(on ? palette.accentHot : palette.of!CheckBox.backgroundHot,
+              on ? palette.accentHot : palette.of!CheckBox.borderHot, palette.text);
 
         // Let go of somewhere else, so that it is no click.
         host.onMouseDown(MouseButton.left, 10, 16);
-        looks(on ? palette.accentPressed : palette.checkBackgroundPressed,
-              on ? palette.accentPressed : palette.checkBorderPressed, palette.text);
+        looks(on ? palette.accentPressed : palette.of!CheckBox.backgroundPressed,
+              on ? palette.accentPressed : palette.of!CheckBox.borderPressed, palette.text);
         host.onMouseMove(190, 90);
         host.onMouseUp(MouseButton.left, 190, 90);
         host.onMouseLeave();
 
         button.enabled = false;
-        looks(on ? palette.accentDisabled : palette.checkBackgroundDisabled,
-              palette.checkBorderDisabled, palette.buttonTextDisabled);
+        looks(on ? palette.accentDisabled : palette.of!CheckBox.backgroundDisabled,
+              palette.of!CheckBox.borderDisabled, palette.buttonTextDisabled);
         button.enabled = true;
     }
 
@@ -477,22 +491,22 @@ unittest
 
         void isLine()
         {
-            assert(bar.background is palette.scrollBarBackground);
+            assert(bar.background is palette.of!ScrollBar.background);
             assert(backArrow.fill is null && forwardArrow.fill is null);
             assert(line.arrangedRect == rect(0, 4, 36, 4));
         }
 
         void isWide()
         {
-            assert(bar.background is palette.scrollBarBackgroundHot);
-            assert(backArrow.fill is palette.scrollBarArrow && forwardArrow.fill is palette.scrollBarArrow);
+            assert(bar.background is palette.of!ScrollBar.backgroundHot);
+            assert(backArrow.fill is palette.of!ScrollBar.arrow && forwardArrow.fill is palette.of!ScrollBar.arrow);
             assert(line.arrangedRect == rect(0, 2, 36, 8));
         }
 
         assert(bar.arrangedRect == rect(0, 0, 100, 12));
         assert(track.arrangedRect == rect(14, 0, 72, 12));
         assert(thumb.arrangedRect == rect(0, 0, 36, 12));
-        assert(line.background is palette.scrollBarThumb);
+        assert(line.background is palette.of!ScrollBar.thumb);
         isLine();
 
         move(50, 1);
@@ -656,6 +670,6 @@ unittest
 
         assert(w.window.palette.isDark != was);
         assert(viewer.part!ScrollBar("down") is down && viewer.offset == Point(0, 50));
-        assert(down.background is w.window.palette.scrollBarBackground);
+        assert(down.background is w.window.palette.of!ScrollBar.background);
     });
 }
