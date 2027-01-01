@@ -279,8 +279,7 @@ struct Value
                 else
                 {
                     // Store in heap
-                    auto buffer = (cast(ubyte*)&value)[0 .. T.sizeof].dup;
-                    _value.heap = cast(void[]) buffer;
+                    _value.heap = heapCopy(&value, T.sizeof, hasIndirections!T);
                 }
             }
 
@@ -660,6 +659,22 @@ private:
     ValueStorage _value;
 
    /*
+    * Copies a value that does not fit into the storage.
+    *
+    * The memory is asked for directly and not as an array of bytes: the garbage
+    * collector does not look for references in one of those, and would free what
+    * the value refers to while it is still held here.
+    */
+    static void[] heapCopy(const(void)* value, size_t size, bool hasReferences = true)
+    {
+        import core.memory : GC;
+
+        auto copy = GC.malloc(size, hasReferences ? 0 : GC.BlkAttr.NO_SCAN)[0 .. size];
+        copy[] = value[0 .. size];
+        return copy;
+    }
+
+   /*
     * Returns a view over the raw storage bytes of a directly-stored value
     * (small values live inline; larger ones live on the heap).
     */
@@ -876,7 +891,7 @@ private:
             * of type.  We'll store the static array type and cope with it
             * in isImplicitly(S) and get(S).
             */
-            r._value.heap = ptr[0 .. typeinfo.size].dup;
+            r._value.heap = heapCopy(ptr, typeinfo.size);
         }
         else
         {
@@ -899,8 +914,7 @@ private:
                 else
                 {
                     // Store in heap
-                    auto buffer = (cast(ubyte*)ptr)[0 .. typeinfo.size].dup;
-                    r._value.heap = cast(void[]) buffer;
+                    r._value.heap = heapCopy(ptr, typeinfo.size);
                 }
             }
         }
@@ -1282,6 +1296,31 @@ unittest
     assert(Value(true) == Value(true) && Value('a') == Value('a'));
     assert(Value(Fruit.pear) == Value(Fruit.pear));
     assert(Value(false) < Value(true) && Value('a') < Value('b'));
+}
+
+unittest
+{
+    // What does not fit into the storage is looked through for references, unless
+    // its type has none.
+    import core.memory : GC;
+
+    static struct Large { Object object; size_t[3] rest; }
+    static struct Numbers { size_t[4] numbers; }
+
+    static bool isScanned(ref Value value)
+    {
+        return (GC.getAttr(GC.addrOf(value.ptr)) & GC.BlkAttr.NO_SCAN) == 0;
+    }
+
+    auto object = new Object;
+    auto value = Value(Large(object));
+
+    assert(value.get!Large.object is object);
+    assert(isScanned(value));
+
+    value = Numbers([1, 2, 3, 4]);
+    assert(value.get!Numbers.numbers == [1, 2, 3, 4]);
+    assert(!isScanned(value));
 }
 
 unittest
