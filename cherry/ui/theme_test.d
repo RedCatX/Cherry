@@ -37,19 +37,19 @@ class PlainTheme : Theme
     this()
     {
         mixin(JuiceCompiler.loadFromText(`PlainTheme {
-            light: { window: "#ffffff", buttonBackground: "#eeeeee", buttonBackgroundHot: "#dddddd" },
-            dark: { window: "#000000", buttonBackground: "#333333", buttonBackgroundHot: "#444444" },
+            light: { window: "#ffffff", control: "#eeeeee", controlHot: "#dddddd" },
+            dark: { window: "#000000", control: "#333333", controlHot: "#444444" },
 
             Style { target: Window, background: @palette.window }
             Style {
                 target: ButtonBase,
-                background: @palette.buttonBackground,
+                background: @palette.control,
                 foreground: "#00ff00",
                 padding: 3,
                 template: Template {
                     Border { background: @background, ContentPresenter { margin: @padding } }
                 }
-                State { when: @isMouseOver, background: @palette.buttonBackgroundHot }
+                State { when: @isMouseOver, background: @palette.controlHot }
             }
         }`, "theme.juice", __LINE__));
     }
@@ -215,7 +215,7 @@ unittest
     system.grayText = hex("#a6a6a6");
     Theme.useSystem(system);
     assert(w.window.background.colorOf == hex("#2d3236") && w.window.palette.isDark);
-    assert(w.window.palette.buttonBackground.colorOf == hex("#010203"));
+    assert(w.window.palette.control.colorOf == hex("#010203"));
     assert(w.window.palette.isWhole);
 
     // The controls find theirs among these.
@@ -254,7 +254,7 @@ Palette painted(Brush window)
 /// Whether the buttons in this place have the colours of the theme.
 bool isColoredBy(Element element, Theme theme)
 {
-    return element.palette.buttonBackground is theme.palette.buttonBackground;
+    return element.palette.control is theme.palette.control;
 }
 
 unittest
@@ -329,7 +329,7 @@ unittest
     auto w = makeWindow();
     auto button = new Button;
     auto red = new Palette;
-    red.buttonBackgroundHot = Brush.fromJuice("#ff0000");
+    red.controlHot = Brush.fromJuice("#ff0000");
     button.palette = red;
     w.window.content = button;
     w.window.updateLayout();
@@ -350,7 +350,7 @@ class Rating : Control
     static struct Colors
     {
         @like("accent")       Brush star;
-        @like("buttonBorder") Brush empty;
+        @like("controlBorder") Brush empty;
         Brush glow;
     }
 
@@ -388,7 +388,7 @@ class StarTheme : Theme
         mixin(JuiceCompiler.loadFromText(`StarTheme {
             light: {
                 window: "#ffffff",
-                buttonBorder: "#808080",
+                controlBorder: "#808080",
                 Rating.star: "#ffaa00",
                 Rating.glow: "#ffeecc",
                 StarTheme.gloss: SolidColorBrush { color: "#abcdef" }
@@ -436,7 +436,7 @@ unittest
 
     // One that does not know it has an accent for the stars, and nothing that glows.
     assert(first.background is w.window.palette.accent && first.background.colorOf == hex("#112233"));
-    assert(first.foreground is w.window.palette.buttonBorder);
+    assert(first.foreground is w.window.palette.controlBorder);
     w.platform.host.onMouseMove(5, 5);
     assert(first.isMouseOver && first.borderBrush is null);
 
@@ -516,8 +516,8 @@ unittest
 
     auto shared_ = new Palette;
     shared_.window = Brush.fromJuice("#123456");
-    shared_.buttonBackground = Brush.fromJuice("#654321");
-    shared_.buttonBackgroundHot = Brush.fromJuice("#abcdef");
+    shared_.control = Brush.fromJuice("#654321");
+    shared_.controlHot = Brush.fromJuice("#abcdef");
     shared_.freeze();
 
     static void show(Palette palette)
@@ -543,7 +543,7 @@ unittest
         {
             immutable isHot = i % 2 == 1;
             w.platform.host.onMouseMove(isHot ? 5 : -5, 5);
-            assert(button.background is (isHot ? palette.buttonBackgroundHot : palette.buttonBackground));
+            assert(button.background is (isHot ? palette.controlHot : palette.control));
 
             auto context = new RecordingContext;
             w.window.renderSubtree(context);

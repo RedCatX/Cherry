@@ -69,8 +69,8 @@ class ScrollBar : RangeBase
     {
         Brush background;
         @like("window")     Brush backgroundHot;
-        @like("buttonText") Brush thumb;
-        @like("buttonText") Brush arrow;
+        @like("controlText") Brush thumb;
+        @like("controlText") Brush arrow;
     }
 
     shared static this()

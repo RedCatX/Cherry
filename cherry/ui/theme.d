@@ -29,12 +29,12 @@ enum ThemeMode
  *
  * ---
  * Theme {
- *     light: Palette { window: "#fafafa", buttonBackground: "#ffffff" },
- *     dark: Palette { window: "#202020", buttonBackground: "#333333" },
+ *     light: Palette { window: "#fafafa", control: "#ffffff" },
+ *     dark: Palette { window: "#202020", control: "#333333" },
  *
  *     Style {
  *         target: Button,
- *         background: @palette.buttonBackground
+ *         background: @palette.control
  *     }
  * }
  * ---
@@ -331,20 +331,20 @@ private:
         palette.accentTextDisabled = grayText;
         palette.focus = text;
 
-        palette.buttonBackground = solid(system.button);
-        palette.buttonBackgroundHot = highlightText;
-        palette.buttonBackgroundPressed = highlightText;
-        palette.buttonBackgroundDisabled = window;
+        palette.control = solid(system.button);
+        palette.controlHot = highlightText;
+        palette.controlPressed = highlightText;
+        palette.controlDisabled = window;
 
-        palette.buttonBorder = buttonText;
-        palette.buttonBorderHot = highlight;
-        palette.buttonBorderPressed = highlightText;
-        palette.buttonBorderDisabled = grayText;
+        palette.controlBorder = buttonText;
+        palette.controlBorderHot = highlight;
+        palette.controlBorderPressed = highlightText;
+        palette.controlBorderDisabled = grayText;
 
-        palette.buttonText = buttonText;
-        palette.buttonTextHot = highlight;
-        palette.buttonTextPressed = highlight;
-        palette.buttonTextDisabled = grayText;
+        palette.controlText = buttonText;
+        palette.controlTextHot = highlight;
+        palette.controlTextPressed = highlight;
+        palette.controlTextDisabled = grayText;
 
         return palette;
     }

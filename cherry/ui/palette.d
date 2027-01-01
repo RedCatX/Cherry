@@ -10,7 +10,7 @@ import cherry.ui.media.brush : Brush;
 /**
  * The colours a theme paints with, by name.
  *
- * A theme says which of them goes where, `background: @palette.buttonBackground`,
+ * A theme says which of them goes where, `background: @palette.control`,
  * and not what it is.  So a dark window has the same buttons as a light one and
  * another palette, and a style of the program can use the colours of the theme:
  * ---
@@ -29,7 +29,7 @@ import cherry.ui.media.brush : Brush;
  * ---
  * Button {
  *     content: "Delete",
- *     palette: { buttonBackgroundHot: "#c42b1c", buttonTextHot: "#ffffff" }
+ *     palette: { controlHot: "#c42b1c", controlTextHot: "#ffffff" }
  * }
  * ---
  *
@@ -73,10 +73,11 @@ final class Palette
         // The ring round whatever has the keyboard.
         "focus",
 
-        // A button, and what it is like under the mouse, pressed and disabled.
-        "buttonBackground", "buttonBackgroundHot", "buttonBackgroundPressed", "buttonBackgroundDisabled",
-        "buttonBorder",     "buttonBorderHot",     "buttonBorderPressed",     "buttonBorderDisabled",
-        "buttonText",       "buttonTextHot",       "buttonTextPressed",       "buttonTextDisabled"
+        // A control, such as a button: what it is filled with, its edge and the text on it,
+        // also under the mouse, pressed and disabled.
+        "control",       "controlHot",       "controlPressed",       "controlDisabled",
+        "controlBorder", "controlBorderHot", "controlBorderPressed", "controlBorderDisabled",
+        "controlText",   "controlTextHot",   "controlTextPressed",   "controlTextDisabled"
     ];
 
     static foreach (i, name; names)
@@ -250,7 +251,7 @@ private:
  *     static struct Colors
  *     {
  *         @like("accent")       Brush star;
- *         @like("buttonBorder") Brush empty;
+ *         @like("controlBorder") Brush empty;
  *         Brush glow;
  *     }
  * }
@@ -332,10 +333,10 @@ unittest
     // One colour of its own, and the others from whatever lies under it.
     auto red = new Palette;
     auto brush = new SolidColorBrush(Color.rgb(1, 0, 0));
-    red.buttonBackgroundHot = brush;
+    red.controlHot = brush;
 
     assert(!red.isWhole && red.window is null && !red.isDark);
-    assert(red.over(light).buttonBackgroundHot is brush);
+    assert(red.over(light).controlHot is brush);
     assert(red.over(light).window is light.window && red.over(dark).window is dark.window);
     assert(red.over(dark).isWhole && red.over(dark).isDark);
 

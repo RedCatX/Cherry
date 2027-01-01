@@ -46,15 +46,15 @@ class CheckBox : ToggleButton
     /// On, they have the colours of what stands out.
     static struct Colors
     {
-        @like("buttonBackground")         Brush background;
-        @like("buttonBackgroundHot")      Brush backgroundHot;
-        @like("accentPressed")            Brush backgroundPressed;
-        @like("buttonBackgroundDisabled") Brush backgroundDisabled;
+        @like("control")               Brush background;
+        @like("controlHot")            Brush backgroundHot;
+        @like("accentPressed")         Brush backgroundPressed;
+        @like("controlDisabled")       Brush backgroundDisabled;
 
-        @like("buttonBorder")             Brush border;
-        @like("buttonBorderHot")          Brush borderHot;
-        @like("accentPressed")            Brush borderPressed;
-        @like("buttonBorderDisabled")     Brush borderDisabled;
+        @like("controlBorder")         Brush border;
+        @like("controlBorderHot")      Brush borderHot;
+        @like("accentPressed")         Brush borderPressed;
+        @like("controlBorderDisabled") Brush borderDisabled;
     }
 
     shared static this()

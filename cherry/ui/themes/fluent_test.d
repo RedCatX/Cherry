@@ -90,23 +90,23 @@ unittest
     auto host = w.platform.host;
 
     assert(w.window.background is palette.window && w.window.foreground is palette.text);
-    assert(button.background is palette.buttonBackground);
-    assert(button.borderBrush is palette.buttonBorder);
+    assert(button.background is palette.control);
+    assert(button.borderBrush is palette.controlBorder);
 
     // The shadow along the lower edge is three deep, whatever the height.
     auto shadow = cast(GradientPaint) button.borderBrush;
     assert(shadow.length == 3 && shadow.start == Point(0, 1) && shadow.stops.length == 2);
 
     host.onMouseMove(50, 35);
-    assert(button.background is palette.buttonBackgroundHot);
+    assert(button.background is palette.controlHot);
     host.onMouseDown(MouseButton.left, 50, 35);
-    assert(button.background is palette.buttonBackgroundPressed);
-    assert(button.foreground is palette.buttonTextPressed);
-    assert(button.borderBrush is palette.buttonBorderPressed);
+    assert(button.background is palette.controlPressed);
+    assert(button.foreground is palette.controlTextPressed);
+    assert(button.borderBrush is palette.controlBorderPressed);
     host.onMouseUp(MouseButton.left, 50, 35);
-    assert(button.background is palette.buttonBackgroundHot);
+    assert(button.background is palette.controlHot);
     host.onMouseLeave();
-    assert(button.background is palette.buttonBackground);
+    assert(button.background is palette.control);
 
     // The ring is for those who use the keyboard.  It is outside of the button, which
     // stays as big as it was, and is not the button for the mouse.
@@ -124,8 +124,8 @@ unittest
     assert(button.isMouseOver);
 
     button.enabled = false;
-    assert(button.background is palette.buttonBackgroundDisabled);
-    assert(button.foreground is palette.buttonTextDisabled);
+    assert(button.background is palette.controlDisabled);
+    assert(button.foreground is palette.controlTextDisabled);
 
     // A background of the program is there in every state.
     auto own = Brush.fromJuice("#ff0000");
@@ -147,7 +147,7 @@ unittest
     auto repeat = new RepeatButton;
     w.window.content = repeat;
     w.window.updateLayout();
-    assert(repeat.background is palette.buttonBackground && repeat.part!Border("ring") !is null);
+    assert(repeat.background is palette.control && repeat.part!Border("ring") !is null);
 }
 
 /// Runs it with a window of 200 by 100 in the Fluent theme, light and then dark.
@@ -207,12 +207,12 @@ unittest
         }
 
         assert(button.part!Border("ring") !is null && button.padding == Thickness(11, 5, 11, 6));
-        looks(palette.buttonBackground, palette.buttonBorder, palette.buttonText);
+        looks(palette.control, palette.controlBorder, palette.controlText);
 
         host.onMouseMove(50, 15);
-        looks(palette.buttonBackgroundHot, palette.buttonBorderHot, palette.buttonTextHot);
+        looks(palette.controlHot, palette.controlBorderHot, palette.controlTextHot);
         host.onMouseDown(MouseButton.left, 50, 15);
-        looks(palette.buttonBackgroundPressed, palette.buttonBorderPressed, palette.buttonTextPressed);
+        looks(palette.controlPressed, palette.controlBorderPressed, palette.controlTextPressed);
         host.onMouseUp(MouseButton.left, 50, 15);
         assert(button.checked);
         looks(palette.accentHot, palette.accentHot, palette.accentText);
@@ -227,7 +227,7 @@ unittest
         button.enabled = false;
         looks(palette.accentDisabled, palette.of!CheckBox.borderDisabled, palette.accentTextDisabled);
         button.checked = false;
-        looks(palette.buttonBackgroundDisabled, palette.buttonBorderDisabled, palette.buttonTextDisabled);
+        looks(palette.controlDisabled, palette.controlBorderDisabled, palette.controlTextDisabled);
     });
 }
 
@@ -264,7 +264,7 @@ private void checkColors(TestWindow w, ToggleButton button, Border box, void del
 
         button.enabled = false;
         looks(on ? palette.accentDisabled : palette.of!CheckBox.backgroundDisabled,
-              palette.of!CheckBox.borderDisabled, palette.buttonTextDisabled);
+              palette.of!CheckBox.borderDisabled, palette.controlTextDisabled);
         button.enabled = true;
     }
 

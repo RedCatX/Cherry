@@ -381,25 +381,25 @@ unittest
         styles: [
             Style {
                 target: Button,
-                background: @palette.buttonBackground,
+                background: @palette.control,
                 foreground: @palette.text,
                 minHeight: 20,
                 template: Template {
                     Border => border { background: @background, borderBrush: @palette.focus }
                 }
-                State { when: @isMouseOver, background: @palette.buttonBackgroundHot }
+                State { when: @isMouseOver, background: @palette.controlHot }
             }
         ],
         Button => one { }
-        Button => two { palette: { focus: "#00ff00", buttonBackgroundHot: "#ff0000" } }
+        Button => two { palette: { focus: "#00ff00", controlHot: "#ff0000" } }
     }`;
 
     static Palette plain(string window, string button, string hot)
     {
         auto palette = new Palette;
         palette.window = Brush.fromJuice(window);
-        palette.buttonBackground = Brush.fromJuice(button);
-        palette.buttonBackgroundHot = Brush.fromJuice(hot);
+        palette.control = Brush.fromJuice(button);
+        palette.controlHot = Brush.fromJuice(hot);
         return palette;
     }
 
@@ -413,11 +413,11 @@ unittest
     w.window.content = page;
     w.window.updateLayout();
 
-    assert(page.one.palette is light && page.one.background is light.buttonBackground);
+    assert(page.one.palette is light && page.one.background is light.control);
     assert(page.one.foreground is null, "a colour nobody has filled in is none");
 
     // The second one has two colours of its own, and shares the rest.
-    assert(page.two.background is light.buttonBackground);
+    assert(page.two.background is light.control);
     assert(page.one.part!Border("border").borderBrush is null);
     assert(page.two.part!Border("border").borderBrush.colorOf == Color.fromJuice("#00ff00"));
     assert(page.two.palette.window is light.window);
@@ -428,15 +428,15 @@ unittest
     auto dark = plain("#000000", "#333333", "#444444");
     w.window.palette = dark;
 
-    assert(page.one.background is dark.buttonBackground && page.two.background is dark.buttonBackground);
+    assert(page.one.background is dark.control && page.two.background is dark.control);
     assert(page.two.part!Border("border") is border);
-    assert(border.background is dark.buttonBackground);
+    assert(border.background is dark.control);
     assert(border.borderBrush.colorOf == Color.fromJuice("#00ff00"));
 
     w.platform.host.onMouseMove(5, 5);
-    assert(page.one.background is dark.buttonBackgroundHot);
+    assert(page.one.background is dark.controlHot);
     w.platform.host.onMouseMove(5, 25);
-    assert(page.one.background is dark.buttonBackground);
+    assert(page.one.background is dark.control);
     assert(page.two.background.colorOf == Color.fromJuice("#ff0000"));
 
     // Out of the window it has what it had before.

@@ -7,27 +7,27 @@ FluentTheme {
         accentTextDisabled: "#ffffff",
         focus: "#be000000",
 
-        buttonBackground: "#b3ffffff",
-        buttonBackgroundHot: "#80f9f9f9",
-        buttonBackgroundPressed: "#4df9f9f9",
-        buttonBackgroundDisabled: "#4df9f9f9",
+        control: "#b3ffffff",
+        controlHot: "#80f9f9f9",
+        controlPressed: "#4df9f9f9",
+        controlDisabled: "#4df9f9f9",
 
         // Darker along the bottom edge, as if it cast a shadow.
-        buttonBorder: LinearGradientBrush {
+        controlBorder: LinearGradientBrush {
             start: "0,1", end: "0,0", length: 3,
             stops: ["#29000000 0.33", "#0f000000 1"]
         },
-        buttonBorderHot: LinearGradientBrush {
+        controlBorderHot: LinearGradientBrush {
             start: "0,1", end: "0,0", length: 3,
             stops: ["#29000000 0.33", "#0f000000 1"]
         },
-        buttonBorderPressed: "#0f000000",
-        buttonBorderDisabled: "#0f000000",
+        controlBorderPressed: "#0f000000",
+        controlBorderDisabled: "#0f000000",
 
-        buttonText: "#e4000000",
-        buttonTextHot: "#e4000000",
-        buttonTextPressed: "#9e000000",
-        buttonTextDisabled: "#5c000000",
+        controlText: "#e4000000",
+        controlTextHot: "#e4000000",
+        controlTextPressed: "#9e000000",
+        controlTextDisabled: "#5c000000",
 
         CheckBox.background: "#06000000",
         CheckBox.backgroundHot: "#0f000000",
@@ -52,27 +52,27 @@ FluentTheme {
         accentTextDisabled: "#87ffffff",
         focus: "#87ffffff",
 
-        buttonBackground: "#0fffffff",
-        buttonBackgroundHot: "#15ffffff",
-        buttonBackgroundPressed: "#08ffffff",
-        buttonBackgroundDisabled: "#0bffffff",
+        control: "#0fffffff",
+        controlHot: "#15ffffff",
+        controlPressed: "#08ffffff",
+        controlDisabled: "#0bffffff",
 
         // Lighter along the top edge, where the light falls.
-        buttonBorder: LinearGradientBrush {
+        controlBorder: LinearGradientBrush {
             start: "0,0", end: "0,1", length: 3,
             stops: ["#18ffffff 0.33", "#12ffffff 1"]
         },
-        buttonBorderHot: LinearGradientBrush {
+        controlBorderHot: LinearGradientBrush {
             start: "0,0", end: "0,1", length: 3,
             stops: ["#18ffffff 0.33", "#12ffffff 1"]
         },
-        buttonBorderPressed: "#12ffffff",
-        buttonBorderDisabled: "#12ffffff",
+        controlBorderPressed: "#12ffffff",
+        controlBorderDisabled: "#12ffffff",
 
-        buttonText: "#ffffff",
-        buttonTextHot: "#ffffff",
-        buttonTextPressed: "#c5ffffff",
-        buttonTextDisabled: "#5dffffff",
+        controlText: "#ffffff",
+        controlTextHot: "#ffffff",
+        controlTextPressed: "#c5ffffff",
+        controlTextDisabled: "#5dffffff",
 
         CheckBox.background: "#19000000",
         CheckBox.backgroundHot: "#0bffffff",
@@ -98,9 +98,9 @@ FluentTheme {
     Style => buttons {
         target: ButtonBase,
 
-        background: @palette.buttonBackground,
-        borderBrush: @palette.buttonBorder,
-        foreground: @palette.buttonText,
+        background: @palette.control,
+        borderBrush: @palette.controlBorder,
+        foreground: @palette.controlText,
         borderThickness: 1,
         cornerRadius: 4.5,
         padding: "11,5,11,6",
@@ -141,21 +141,21 @@ FluentTheme {
         // mouse over it as well.
         State {
             when: @isMouseOver,
-            background: @palette.buttonBackgroundHot,
-            borderBrush: @palette.buttonBorderHot,
-            foreground: @palette.buttonTextHot
+            background: @palette.controlHot,
+            borderBrush: @palette.controlBorderHot,
+            foreground: @palette.controlTextHot
         }
         State {
             when: @isPressed,
-            background: @palette.buttonBackgroundPressed,
-            borderBrush: @palette.buttonBorderPressed,
-            foreground: @palette.buttonTextPressed
+            background: @palette.controlPressed,
+            borderBrush: @palette.controlBorderPressed,
+            foreground: @palette.controlTextPressed
         }
         State {
             when: @{ !isEnabled },
-            background: @palette.buttonBackgroundDisabled,
-            borderBrush: @palette.buttonBorderDisabled,
-            foreground: @palette.buttonTextDisabled
+            background: @palette.controlDisabled,
+            borderBrush: @palette.controlBorderDisabled,
+            foreground: @palette.controlTextDisabled
         }
     }
 
@@ -218,7 +218,7 @@ FluentTheme {
             when: @{ !isEnabled },
             background: @palette.CheckBox.backgroundDisabled,
             borderBrush: @palette.CheckBox.borderDisabled,
-            foreground: @palette.buttonTextDisabled
+            foreground: @palette.controlTextDisabled
         }
         State {
             when: @checked,
